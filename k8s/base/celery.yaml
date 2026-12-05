@@ -88,10 +88,10 @@ spec:
             - qad
             - worker
             - --loglevel=INFO
-            - --concurrency=8
+            - --concurrency=2
             - --prefetch-multiplier=1
             - --max-tasks-per-child=500
-            - --max-memory-per-child=512000
+            - --max-memory-per-child=384000
             - --without-gossip
             - --without-mingle
             - --without-heartbeat

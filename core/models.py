@@ -63,7 +63,22 @@ class SystemConfiguration(models.Model):
     password_require_lowercase = models.BooleanField(default=True)
     password_require_special = models.BooleanField(default=True)
     password_history_count = models.PositiveIntegerField(default=10)
-    password_expire_days = models.PositiveIntegerField(default=90)
+    require_password_change_on_login = models.BooleanField(
+        default=True,
+        help_text="Require users with a pending first-login or reset flag to change their password before continuing.",
+    )
+    password_expiry_enabled = models.BooleanField(
+        default=True,
+        help_text="Require password changes after the configured expiry interval.",
+    )
+    password_policy_apply_to_superusers = models.BooleanField(
+        default=False,
+        help_text="Include superuser accounts in the forced-change and expiry policies.",
+    )
+    password_expire_days = models.PositiveIntegerField(
+        default=30,
+        help_text="Password validity period in days (30 days is one month).",
+    )
 
     # Session Policy
     session_timeout_minutes = models.PositiveIntegerField(default=30)

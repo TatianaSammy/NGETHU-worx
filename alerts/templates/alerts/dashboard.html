@@ -46,8 +46,29 @@
         <div class="panel__body"><div class="chart-wrap"><canvas id="deliveryChannelChart"></canvas></div></div>
     </div>
     <div class="panel">
-        <div class="panel__header"><span class="panel__title"><i class="fa-solid fa-volume-high"></i> Persistent voice queue</span></div>
-        <div class="panel__body"><div class="voice-queue-stat"><strong>{{ pending_voice }}</strong><span>unplayed voice alerts in the visible alert scope</span></div></div>
+        <div class="panel__header">
+            <span class="panel__title"><i class="fa-solid fa-volume-high"></i> Persistent voice queue</span>
+            <span style="display:flex;gap:6px;">
+                <a href="/admin/alerts/voicealert/" class="pill pill--cyan" style="text-decoration:none;">Voice Alerts</a>
+                <a href="/admin/alerts/voicesetting/" class="pill pill--slate" style="text-decoration:none;">Voice Settings</a>
+            </span>
+        </div>
+        <div class="panel__body">
+            <div class="voice-queue-stat"><strong>{{ pending_voice }}</strong><span>unplayed voice alerts in the visible alert scope</span></div>
+            {% if recent_voice_alerts %}
+            <ul class="activity-feed" style="margin-top:8px;max-height:170px;overflow-y:auto;">
+                {% for va in recent_voice_alerts %}
+                <li class="activity-feed__item" style="flex-direction:column;align-items:stretch;gap:4px;">
+                    <div style="display:flex;justify-content:space-between;font-size:0.75rem;">
+                        <strong>{{ va.title|truncatechars:42 }}</strong>
+                        <span class="activity-feed__time">{{ va.created_at }}</span>
+                    </div>
+                    <audio controls preload="none" src="{{ va.audio_url }}" style="width:100%;height:28px;"></audio>
+                </li>
+                {% endfor %}
+            </ul>
+            {% endif %}
+        </div>
     </div>
     <!-- Recent Alerts -->
     <div class="panel">

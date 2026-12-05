@@ -1,20 +1,16 @@
-"""Shared audit, custody, hold, and stock-ledger helpers for CA workflow actions."""
+"""Shared audit and stock-ledger helpers for CA workflow actions."""
 
 from __future__ import annotations
 
 from collections import defaultdict
 from statistics import median
 
-from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.utils import timezone
 
 from ca.models import (
-    ChemicalBatchHold,
-    ChemicalCustodyEvent,
     ChemicalInventoryMovement,
     ChemicalWorkflowEvent,
-    ChemicalWorkflowAlert,
     ChemicalAnalysisProcess,
 )
 
@@ -78,115 +74,6 @@ def record_workflow_event(
         # Audit data is already durable; live dashboard refresh is best-effort.
         pass
     return event
-
-
-def record_custody_event(
-    batch,
-    *,
-    event_type,
-    actor=None,
-    from_location="",
-    to_location="",
-    seal_number="",
-    remarks="",
-    evidence=None,
-):
-    if batch is None:
-        return None
-    event = ChemicalCustodyEvent(
-        batch=batch,
-        event_type=event_type,
-        actor=actor if getattr(actor, "is_authenticated", False) else None,
-        from_location=str(from_location or ""),
-        to_location=str(to_location or ""),
-        seal_number=str(seal_number or ""),
-        remarks=str(remarks or ""),
-        evidence=evidence,
-    )
-    event.save()
-    return event
-
-
-def record_intake_holds(batch, *, issues, details, actor):
-    issues = list(dict.fromkeys(issues or []))
-    if not issues:
-        return []
-    details = str(details or "").strip()
-    if not details:
-        raise ValidationError("Describe the intake discrepancy before placing the batch on hold.")
-    holds = [
-        ChemicalBatchHold.objects.create(
-            batch=batch,
-            issue=issue,
-            details=details,
-            opened_by=actor,
-        )
-        for issue in issues
-    ]
-    from ca.services.workflow_notifications import create_workflow_alert
-
-    for hold in holds:
-        create_workflow_alert(
-            batch=batch,
-            alert_type="ca_batch_hold",
-            title="Chemical batch is on intake hold",
-            message=f"{hold.get_issue_display()}: {hold.details}",
-            url=f"/ca/batches/{batch.pk}/",
-            severity="high",
-            dedupe_key=f"intake-hold:{hold.pk}",
-            permissions=("ca.resolve_chemical_batch_hold", "ca.view_chemicalanalysisprocess"),
-        )
-    return holds
-
-
-@transaction.atomic
-def resolve_batch_hold(hold, *, actor, resolution, reject=False):
-    hold = ChemicalBatchHold.objects.select_for_update().select_related("batch").get(pk=hold.pk)
-    if not actor or not actor.is_authenticated:
-        raise PermissionDenied("Sign in to resolve a chemical batch hold.")
-    if not actor.is_superuser:
-        if not actor.has_perm("ca.resolve_chemical_batch_hold"):
-            raise PermissionDenied("You do not have permission to resolve this hold.")
-        plant_id = getattr(actor, "assigned_treatment_plant_id", None)
-        if plant_id != hold.batch.treatment_plant_id:
-            raise PermissionDenied("This batch is outside your treatment-plant scope.")
-    result = hold.resolve(actor=actor, resolution=resolution, reject=reject)
-    ChemicalWorkflowAlert.objects.filter(
-        batch=hold.batch,
-        alert_type="ca_batch_hold",
-        dedupe_key=f"intake-hold:{hold.pk}",
-        acknowledged_at__isnull=True,
-    ).update(acknowledged_at=timezone.now(), acknowledged_by=actor)
-    try:
-        process = hold.batch.analysis_process
-    except ChemicalAnalysisProcess.DoesNotExist:
-        process = None
-    if process:
-        old_status = process.status
-        if reject:
-            process.mark_rejected(
-                performed_by=actor,
-                reason=resolution,
-                permission="ca.resolve_chemical_batch_hold",
-            )
-            if process.analysis_request_id and process.analysis_request.status in {
-                process.analysis_request.Status.PENDING,
-                process.analysis_request.Status.IN_PROGRESS,
-            }:
-                process.analysis_request.transition_to(
-                    process.analysis_request.Status.CANCELLED,
-                    performed_by=actor,
-                )
-        record_workflow_event(
-            process,
-            event_type="batch_hold_closed",
-            action=result.status,
-            actor=actor,
-            from_status=old_status,
-            to_status=process.status if reject else "HOLD_RELEASED",
-            details={"hold_id": result.pk, "issue": result.issue, "resolution": result.resolution},
-        )
-    return result
 
 
 def record_inventory_movement(batch, *, movement_type, quantity, actor, idempotency_key, notes=""):

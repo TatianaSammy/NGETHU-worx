@@ -74,56 +74,6 @@
 
         </a>
 
-
-        <a
-            href="{% url 'ca:dashboard2' %}"
-            class="ca-dashboard-button{% if request.resolver_match.url_name == 'dashboard2' %} is-active{% endif %}"
-            {% if request.resolver_match.url_name == 'dashboard2' %}
-                aria-current="page"
-            {% endif %}
-        >
-
-            <span class="ca-dashboard-button-index">
-                02
-            </span>
-
-            <span class="ca-dashboard-button-content">
-                <strong>
-                    Operations
-                </strong>
-
-                <small>
-                    Workflow &amp; workload
-                </small>
-            </span>
-
-        </a>
-
-
-        <a
-            href="{% url 'ca:dashboard3' %}"
-            class="ca-dashboard-button{% if request.resolver_match.url_name == 'dashboard3' %} is-active{% endif %}"
-            {% if request.resolver_match.url_name == 'dashboard3' %}
-                aria-current="page"
-            {% endif %}
-        >
-
-            <span class="ca-dashboard-button-index">
-                03
-            </span>
-
-            <span class="ca-dashboard-button-content">
-                <strong>
-                    Analytics
-                </strong>
-
-                <small>
-                    Quality &amp; intelligence
-                </small>
-            </span>
-
-        </a>
-
     </nav>
 
 

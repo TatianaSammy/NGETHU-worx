@@ -1,23 +1,41 @@
 {% extends "ca/dashboard/layout/app.html" %}
 {% load static %}
 
-{% block title %}My Assigned Tasks | Chemical Analysis{% endblock %}
+{% block title %}My Tasks | Chemical Analysis{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'ca/css/pages/my-tasks.css' %}?v=20261114-ca-theme-v2">
+<link rel="stylesheet" href="{% static 'ca/css/pages/my-tasks.css' %}?v=20261128-ca-permission-aware-queue-v1">
 {% endblock %}
 
 {% block content %}
 <div class="ca-my-work" id="ca-my-tasks" data-page="my-tasks">
+    <header class="my-work-page-heading">
+        <div>
+            <div class="my-work-section-label"><span></span> CHEMICAL ANALYSIS · WORK QUEUE</div>
+            <h1>My Tasks</h1>
+            <p>Tasks assigned to you and workflow steps you’re permitted to claim in this plant scope.</p>
+        </div>
+        <span class="my-work-page-heading__updated"><i class="fa fa-clock" aria-hidden="true"></i> Updated {{ now|date:"d M Y · H:i" }}</span>
+    </header>
+
     <section class="my-work-metrics" aria-label="Filter tasks by status and stage">
         <article class="my-work-metric my-work-metric--total is-active" role="button" tabindex="0" data-filter-trigger="all" title="Show all executable tasks">
             <span class="my-work-metric__icon"><i class="fa fa-layer-group"></i></span>
             <div>
-                <span class="my-work-metric__label">All assigned</span>
+                <span class="my-work-metric__label">All available</span>
                 <strong>{{ task_count }}</strong>
-                <small>executable</small>
+                <small>{{ assigned_task_count }} assigned · {{ claimable_task_count }} claimable</small>
             </div>
             <span class="my-work-metric__accent">ALL</span>
+        </article>
+        <article class="my-work-metric my-work-metric--intake" role="button" tabindex="0" data-filter-trigger="intake" title="Filter by Intake tasks">
+            <span class="my-work-metric__icon"><i class="fa fa-boxes-stacked"></i></span>
+            <div>
+                <span class="my-work-metric__label">Intake</span>
+                <strong>{{ pending_intake }}</strong>
+                <small>receipt &amp; checklist</small>
+            </div>
+            <span class="my-work-metric__accent">00</span>
         </article>
         <article class="my-work-metric my-work-metric--analysis" role="button" tabindex="0" data-filter-trigger="analysis" title="Filter by Analysis tasks">
             <span class="my-work-metric__icon"><i class="fa fa-flask-vial"></i></span>
@@ -67,7 +85,7 @@
                 <label class="my-work-search">
                     <i class="fa fa-magnifying-glass" aria-hidden="true"></i>
                     <span class="sr-only">Search assigned tasks</span>
-                    <input type="search" placeholder="Search batch, chemical, stage…" data-my-work-search>
+                    <input type="search" placeholder="Search task, batch, chemical, assignee…" data-my-work-search>
                 </label>
                 <label class="sr-only" for="my-work-stage">Filter by workflow stage</label>
                 <select id="my-work-stage" data-my-work-filter>
@@ -86,7 +104,7 @@
         </header>
 
         <div class="my-work-board__meta">
-            <span><i class="fa fa-circle-check"></i> Showing <strong data-my-work-count>{{ task_count }}</strong> of {{ task_count }} active item{{ task_count|pluralize }}</span>
+            <span><i class="fa fa-circle-check"></i> Showing <strong data-my-work-count>{{ task_count }}</strong> executable task{{ task_count|pluralize }} · {{ assigned_task_count }} assigned to you · {{ claimable_task_count }} available to claim</span>
             <span class="my-work-filter-tag" data-my-work-active-filter hidden>Filtered by: <b>All</b> <button type="button" data-my-work-clear-filter title="Clear filter">&times;</button></span>
             <span><i class="fa fa-lock"></i> Strict execution permissions applied</span>
         </div>
@@ -94,7 +112,7 @@
         {% if tasks %}
         <div class="my-work-list" data-my-work-list>
             {% for item in tasks %}
-            <article class="my-work-card{% if item.overdue %} is-overdue{% elif item.due_soon %} is-due-soon{% endif %}" data-my-work-card data-stage="{{ item.stage }}" data-is-attention="{% if item.overdue or item.due_soon %}true{% else %}false{% endif %}" data-search="{{ item.batch_label }} {{ item.chemical }} {{ item.title }} {{ item.stage_label }} {{ item.plant }} {{ item.sample_id }}">
+            <article class="my-work-card{% if item.overdue %} is-overdue{% elif item.due_soon %} is-due-soon{% endif %}" data-my-work-card data-stage="{{ item.stage }}" data-is-attention="{% if item.overdue or item.due_soon %}true{% else %}false{% endif %}" data-search="{{ item.batch_label }} {{ item.chemical }} {{ item.title }} {{ item.stage_label }} {{ item.plant }} {{ item.sample_id }} {{ item.assignee }} {{ item.ownership_label }}">
                 <div class="my-work-card__rail">
                     <span class="my-work-card__step">{% if forloop.counter < 10 %}0{% endif %}{{ forloop.counter }}</span>
                     <span class="my-work-card__line"></span>
@@ -104,6 +122,7 @@
                     <div class="my-work-card__topline">
                         <span class="my-work-stage my-work-stage--{{ item.stage }}">{{ item.stage_label }}</span>
                         <span class="my-work-task-status"><span></span>{{ item.status_label }}</span>
+                        <span class="my-work-ownership{% if item.is_claimable %} is-claimable{% endif %}">{{ item.ownership_label }}</span>
                         {% if item.overdue %}
                         <span class="my-work-sla my-work-sla--overdue"><i class="fa fa-triangle-exclamation"></i> Overdue</span>
                         {% elif item.due_soon %}
@@ -142,14 +161,25 @@
                         {% endif %}
                     </div>
                     {% if item.action_url %}
+                    {% if item.is_claimable %}
+                    <form method="post" action="{{ item.action_url }}" class="my-work-execute-form">
+                        {% csrf_token %}
+                        <button type="submit" class="my-work-execute my-work-execute--claim">
+                    {% else %}
                     <a class="my-work-execute" href="{{ item.action_url }}">
-                        <span class="my-work-execute__icon"><i class="fa fa-play"></i></span>
+                    {% endif %}
+                        <span class="my-work-execute__icon"><i class="fa {% if item.is_claimable %}fa-hand-pointer{% else %}fa-play{% endif %}"></i></span>
                         <span>
                             <strong>{{ item.action_label }}</strong>
-                            <small>Execute step</small>
+                            <small>{% if item.is_claimable %}Permission-eligible workflow step{% else %}Assigned workflow step{% endif %}</small>
                         </span>
                         <i class="fa fa-arrow-up-right-from-square my-work-execute__arrow"></i>
+                    {% if item.is_claimable %}
+                        </button>
+                    </form>
+                    {% else %}
                     </a>
+                    {% endif %}
                     {% else %}
                     <div class="my-work-execute my-work-execute--disabled" aria-disabled="true" title="{{ item.action_hint }}">
                         <span class="my-work-execute__icon"><i class="fa fa-hourglass-half"></i></span>
@@ -174,7 +204,7 @@
             <div class="my-work-empty__icon"><i class="fa fa-check-double"></i></div>
             <div class="my-work-section-label"><span></span> QUEUE CLEAR</div>
             <h3>You’re all caught up</h3>
-            <p>There are no active workflow tasks assigned to you that you can execute right now.</p>
+            <p>There are no active workflow tasks assigned to you or available for you to claim in this plant scope.</p>
             <a class="my-work-button my-work-button--primary" href="{% url 'ca:dashboard' %}"><i class="fa fa-arrow-left"></i> Return to command center</a>
         </div>
         {% endif %}

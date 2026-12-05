@@ -1,0 +1,136 @@
+{% extends "ca/base.html" %}
+{% load static %}
+
+{% block title %}Committee inspection report · {{ batch.sample_id }}{% endblock %}
+
+{% block extra_styles %}
+    {{ block.super }}
+    <style>
+        .ca-committee-report{max-width:1320px;margin:1.25rem auto 2.5rem;padding:0 1.1rem;color:#e8f1fb}
+        .ca-committee-report__hero{position:relative;overflow:hidden;display:flex;align-items:flex-start;justify-content:space-between;gap:1.2rem;padding:1.35rem;border:1px solid rgba(95,206,223,.26);border-radius:22px;background:radial-gradient(circle at 90% 0,rgba(29,172,190,.16),transparent 34%),linear-gradient(125deg,#102039,#173b55);box-shadow:0 22px 54px rgba(3,15,30,.22)}
+        .ca-committee-report__eyebrow{margin:0 0 .55rem;color:#54d5df;font-size:.68rem;font-weight:850;letter-spacing:.14em;text-transform:uppercase}
+        .ca-committee-report__hero h1{margin:0;color:#f5f9ff;font-size:clamp(1.3rem,2.4vw,2rem);letter-spacing:-.035em}
+        .ca-committee-report__hero p:last-child{margin:.45rem 0 0;color:#b9cce0;font-size:.82rem}
+        .ca-committee-report__status{display:inline-flex;align-items:center;gap:.5rem;margin-top:.8rem;padding:.4rem .7rem;border:1px solid rgba(241,116,113,.36);border-radius:999px;background:rgba(164,46,46,.17);color:#ffb7b3;font-size:.72rem;font-weight:800;text-transform:uppercase}
+        .ca-committee-report__actions{display:flex;align-items:center;justify-content:flex-end;gap:.6rem;flex-wrap:wrap}
+        .ca-committee-report__button,.ca-committee-export summary{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;min-height:40px;padding:.65rem .85rem;border:1px solid rgba(171,197,224,.28);border-radius:11px;background:rgba(6,22,38,.44);color:#e8f5ff;text-decoration:none;font-size:.74rem;font-weight:800;cursor:pointer;list-style:none}
+        .ca-committee-report__button--primary{border-color:#14aeb9;background:linear-gradient(135deg,#087f91,#15a7ad);box-shadow:0 8px 24px rgba(6,142,157,.23)}
+        .ca-committee-export{position:relative}.ca-committee-export summary::-webkit-details-marker{display:none}
+        .ca-committee-export__menu{position:absolute;z-index:25;top:calc(100% + .45rem);right:0;min-width:205px;padding:.35rem;border:1px solid rgba(171,197,224,.22);border-radius:13px;background:#12263b;box-shadow:0 15px 40px rgba(0,0,0,.32)}
+        .ca-committee-export__menu a{display:flex;gap:.55rem;padding:.65rem;border-radius:9px;color:#d9e8f6;text-decoration:none;font-size:.73rem}.ca-committee-export__menu a:hover{background:rgba(82,179,202,.13);color:white}
+        .ca-committee-report__tabs{display:flex;gap:.45rem;margin:1rem 0;padding:.4rem;border:1px solid rgba(153,181,211,.18);border-radius:13px;background:rgba(11,26,43,.76)}
+        .ca-committee-report__tabs a{padding:.65rem .85rem;border-radius:9px;color:#c7d7e9;text-decoration:none;font-size:.75rem;font-weight:750}.ca-committee-report__tabs a[aria-selected=true]{background:linear-gradient(130deg,#13617d,#118997);color:#fff}
+        .ca-committee-report__grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:.85rem}
+        .ca-committee-report__card{min-width:0;padding:1rem;border:1px solid rgba(151,179,208,.19);border-radius:17px;background:linear-gradient(145deg,rgba(26,45,65,.92),rgba(15,29,45,.94));box-shadow:0 12px 30px rgba(3,13,26,.12)}
+        .ca-committee-report__card h2{display:flex;align-items:center;gap:.55rem;margin:0 0 .8rem;color:#edf5ff;font-size:.85rem}.ca-committee-report__card h2 i{color:#5bd1dc}
+        .ca-committee-report__batch{grid-column:span 12}.ca-committee-report__inspection{grid-column:span 5}.ca-committee-report__checklist{grid-column:span 7}.ca-committee-report__samples{grid-column:span 12}.ca-committee-report__disposition{grid-column:span 7}.ca-committee-report__committee{grid-column:span 5}
+        .ca-committee-report__facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.7rem}
+        .ca-committee-report__fact{min-width:0;padding:.65rem .72rem;border:1px solid rgba(155,184,214,.13);border-radius:11px;background:rgba(6,18,32,.27)}
+        .ca-committee-report__fact span{display:block;margin-bottom:.25rem;color:#91a9c2;font-size:.62rem;font-weight:800;letter-spacing:.07em;text-transform:uppercase}.ca-committee-report__fact strong{display:block;overflow-wrap:anywhere;color:#e8f3ff;font-size:.76rem;line-height:1.45}
+        .ca-committee-report__checklist-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.4rem .7rem}
+        .ca-committee-report__check{display:flex;align-items:flex-start;justify-content:space-between;gap:.65rem;padding:.55rem .62rem;border:1px solid rgba(155,184,214,.13);border-radius:10px;background:rgba(6,18,32,.25);color:#d2e0ee;font-size:.68rem;line-height:1.4}.ca-committee-report__check span:last-child{flex:0 0 auto;font-size:.62rem;font-weight:850}.is-fail{color:#ff9f9a}.is-pass{color:#64ddb0}.is-na{color:#f1c274}
+        .ca-committee-report__table-wrap{overflow:auto;border:1px solid rgba(155,184,214,.16);border-radius:11px}.ca-committee-report table{width:100%;border-collapse:collapse;font-size:.7rem}.ca-committee-report th,.ca-committee-report td{padding:.62rem .7rem;border-bottom:1px solid rgba(155,184,214,.12);text-align:left;white-space:nowrap}.ca-committee-report th{background:rgba(9,24,40,.64);color:#95aec8;font-size:.61rem;letter-spacing:.07em;text-transform:uppercase}.ca-committee-report td{color:#e3edf8}.ca-committee-report tbody tr:last-child td{border-bottom:0}
+        .ca-committee-report__attachments{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.75rem}.ca-committee-report__attachments a{padding:.45rem .6rem;border:1px solid rgba(94,190,211,.24);border-radius:8px;color:#8ee3e8;text-decoration:none;font-size:.68rem}
+        .ca-committee-report__failure{margin:.55rem 0 0;padding-left:1.1rem;color:#ffb2ad;font-size:.72rem;line-height:1.6}.ca-committee-report__empty{color:#aac0d5;font-size:.75rem;line-height:1.55}
+        @media(max-width:900px){.ca-committee-report__inspection,.ca-committee-report__checklist,.ca-committee-report__disposition,.ca-committee-report__committee{grid-column:span 12}.ca-committee-report__hero{flex-direction:column}.ca-committee-report__actions{justify-content:flex-start}}
+        @media(max-width:600px){.ca-committee-report{padding:0 .65rem}.ca-committee-report__checklist-list{grid-template-columns:1fr}.ca-committee-report__actions{width:100%}.ca-committee-report__actions>*{flex:1}.ca-committee-report__button,.ca-committee-export summary{width:100%}}
+    </style>
+{% endblock %}
+
+{% block accounts_content %}
+<main class="ca-committee-report" aria-labelledby="committee-report-title">
+    <header class="ca-committee-report__hero">
+        <div>
+            <p class="ca-committee-report__eyebrow">Chemical analysis · committee evidence</p>
+            <h1 id="committee-report-title">Failed inspection report</h1>
+            <p>{{ batch.sample_id }} · {{ batch.chemical.name }} · {{ batch.treatment_plant.name }}</p>
+            <span class="ca-committee-report__status"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Inspection failed · Attempt {{ inspection.attempt }}</span>
+        </div>
+        <div class="ca-committee-report__actions">
+            <details class="ca-committee-export">
+                <summary><i class="fa-solid fa-arrow-up-from-bracket" aria-hidden="true"></i> Export <i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
+                <div class="ca-committee-export__menu">
+                    <a href="?format=pdf&amp;download=1"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i> Single-page PDF</a>
+                </div>
+            </details>
+            <a class="ca-committee-report__button ca-committee-report__button--primary" href="?format=pdf" target="_blank" rel="noopener"><i class="fa-solid fa-print" aria-hidden="true"></i> Print report</a>
+            <a class="ca-committee-report__button" href="{% url 'ca:batch-detail' batch.pk %}?stage=receipt"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Batch record</a>
+        </div>
+    </header>
+
+    <nav class="ca-committee-report__tabs" role="tablist" aria-label="Committee report views">
+        <a role="tab" aria-selected="true" href="#committee-report-data"><i class="fa-solid fa-file-lines" aria-hidden="true"></i> View committee report</a>
+        <a role="tab" aria-selected="false" href="{% url 'ca:batch-detail' batch.pk %}?stage=receipt"><i class="fa-solid fa-box" aria-hidden="true"></i> Batch details</a>
+    </nav>
+
+    <div id="committee-report-data" class="ca-committee-report__grid">
+        <section class="ca-committee-report__card ca-committee-report__batch">
+            <h2><i class="fa-solid fa-boxes-stacked" aria-hidden="true"></i> Batch details</h2>
+            <div class="ca-committee-report__facts">
+                <div class="ca-committee-report__fact"><span>Sample / batch</span><strong>{{ batch.sample_id }} · {{ batch.batch_number }}</strong></div>
+                <div class="ca-committee-report__fact"><span>Chemical / grade</span><strong>{{ chemical_label|default:batch.chemical.name }}</strong></div>
+                <div class="ca-committee-report__fact"><span>Supplier</span><strong>{{ batch.supplier.name }}</strong></div>
+                <div class="ca-committee-report__fact"><span>Treatment plant</span><strong>{{ batch.treatment_plant.name }}</strong></div>
+                <div class="ca-committee-report__fact"><span>Delivery note</span><strong>{{ batch.delivery_note_number|default:"—" }}</strong></div>
+                <div class="ca-committee-report__fact"><span>Receipt</span><strong>{{ batch.received_date|date:"d M Y" }}{% if batch.received_at %} · {{ batch.received_at|date:"H:i" }}{% endif %}</strong></div>
+                <div class="ca-committee-report__fact"><span>Quantity / package count</span><strong>{{ package_quantity }}</strong></div>
+                <div class="ca-committee-report__fact"><span>Storage location</span><strong>{{ batch.location.name|default:"—" }}</strong></div>
+            </div>
+        </section>
+
+        <section class="ca-committee-report__card ca-committee-report__inspection">
+            <h2><i class="fa-solid fa-clipboard-check" aria-hidden="true"></i> Inspection form</h2>
+            <div class="ca-committee-report__facts">
+                <div class="ca-committee-report__fact"><span>Vehicle / seal</span><strong>{{ inspection.vehicle_registration }} · {{ inspection.vehicle_seal_number|default:"Not recorded" }}</strong></div>
+                <div class="ca-committee-report__fact"><span>Manufacturer batch</span><strong>{{ inspection.manufacturer_batch_number|default:"—" }}</strong></div>
+                <div class="ca-committee-report__fact"><span>Manufacture / expiry</span><strong>{{ inspection.manufacture_date|date:"d M Y"|default:"—" }} / {{ inspection.expiry_date|date:"d M Y"|default:"—" }}</strong></div>
+                <div class="ca-committee-report__fact"><span>Count verification</span><strong>{{ inspection.observed_package_count|default:"—" }} observed / {{ inspection.package_count }} expected</strong></div>
+                <div class="ca-committee-report__fact"><span>Declared package weight</span><strong>{{ inspection.declared_package_weight }} {{ batch.unit }}</strong></div>
+                <div class="ca-committee-report__fact"><span>Allowed tolerance</span><strong>±{{ inspection.weight_tolerance }} {{ batch.unit }}</strong></div>
+                <div class="ca-committee-report__fact"><span>Storage conditions</span><strong>{{ inspection.observed_storage_conditions|default:"—" }}</strong></div>
+                <div class="ca-committee-report__fact"><span>Completed</span><strong>{{ completed_at_local|date:"d M Y · H:i"|default:"—" }} by {{ completed_by_label }}</strong></div>
+            </div>
+            <div class="ca-committee-report__attachments" aria-label="Inspection labels">
+                {% if inspection.expiry_label_attachment %}<a href="{{ inspection.expiry_label_attachment.url }}" target="_blank" rel="noopener"><i class="fa-solid fa-image" aria-hidden="true"></i> Expiry label</a>{% endif %}
+                {% if inspection.batch_number_label_attachment %}<a href="{{ inspection.batch_number_label_attachment.url }}" target="_blank" rel="noopener"><i class="fa-solid fa-image" aria-hidden="true"></i> Batch number label</a>{% endif %}
+                {% if not inspection.expiry_label_attachment and not inspection.batch_number_label_attachment %}<span class="ca-committee-report__empty">No labels attached.</span>{% endif %}
+            </div>
+        </section>
+
+        <section class="ca-committee-report__card ca-committee-report__checklist">
+            <h2><i class="fa-solid fa-list-check" aria-hidden="true"></i> Committee checklist</h2>
+            <div class="ca-committee-report__checklist-list">
+                {% for item in checklist %}<div class="ca-committee-report__check"><span>{{ item.label }}</span><span class="{% if item.result == 'FAIL' %}is-fail{% elif item.result == 'PASS' %}is-pass{% else %}is-na{% endif %}">{{ item.result }}</span></div>{% endfor %}
+            </div>
+            {% if failure_reasons %}<ul class="ca-committee-report__failure">{% for reason in failure_reasons %}<li>{{ reason }}</li>{% endfor %}</ul>{% endif %}
+            {% if inspection.inspection_notes %}<p class="ca-committee-report__empty"><strong>Committee notes:</strong> {{ inspection.inspection_notes }}</p>{% endif %}
+        </section>
+
+        <section class="ca-committee-report__card ca-committee-report__samples">
+            <h2><i class="fa-solid fa-scale-balanced" aria-hidden="true"></i> Systematic random sample · {{ samples|length }} of {{ inspection.package_count }} packages</h2>
+            <div class="ca-committee-report__table-wrap">
+                <table>
+                    <thead><tr><th>Package</th><th>Declared</th><th>Measured</th><th>Difference</th><th>Tolerance</th><th>Result</th></tr></thead>
+                    <tbody>{% for sample in samples %}<tr><td>#{{ sample.package_number }}</td><td>{{ sample.declared_weight }} {{ batch.unit }}</td><td>{{ sample.measured_weight|default:"—" }}{% if sample.measured_weight != None %} {{ batch.unit }}{% endif %}</td><td>{{ sample.weight_difference|default:"—" }}{% if sample.weight_difference != None %} {{ batch.unit }}{% endif %}</td><td>±{{ inspection.weight_tolerance }} {{ batch.unit }}</td><td class="{% if sample.within_tolerance %}is-pass{% elif sample.within_tolerance == False %}is-fail{% else %}is-na{% endif %}">{% if sample.within_tolerance %}PASS{% elif sample.within_tolerance == False %}FAIL{% else %}Pending{% endif %}</td></tr>{% empty %}<tr><td colspan="6">No package samples are recorded.</td></tr>{% endfor %}</tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="ca-committee-report__card ca-committee-report__disposition">
+            <h2><i class="fa-solid fa-scale-balanced" aria-hidden="true"></i> Supply Chain disposition</h2>
+            {% if reviewed_at_local %}
+                <div class="ca-committee-report__facts">
+                    <div class="ca-committee-report__fact"><span>Decision</span><strong>{{ inspection.get_supply_chain_decision_display }}</strong></div>
+                    <div class="ca-committee-report__fact"><span>Reviewed by / date</span><strong>{{ reviewed_by_label }} · {{ reviewed_at_local|date:"d M Y · H:i" }}</strong></div>
+                    <div class="ca-committee-report__fact" style="grid-column:1/-1"><span>Decision remarks</span><strong>{{ inspection.supply_chain_remarks|default:"—" }}</strong></div>
+                </div>
+            {% else %}<p class="ca-committee-report__empty">Pending manager decision. The failed inspection is routed to Supply Chain for review.</p>{% endif %}
+        </section>
+        <section class="ca-committee-report__card ca-committee-report__committee">
+            <h2><i class="fa-solid fa-users" aria-hidden="true"></i> Committee record</h2>
+            {% if committee_members %}<div class="ca-committee-report__facts">{% for member in committee_members %}<div class="ca-committee-report__fact"><span>Committee member {{ forloop.counter }}</span><strong>{{ member.get_full_name|default:member.get_username }}</strong></div>{% endfor %}</div>{% else %}<p class="ca-committee-report__empty">No committee roster was attached.</p>{% endif %}
+            <p class="ca-committee-report__empty">Generated {{ generated_at|date:"d M Y · H:i" }} · controlled workflow record</p>
+        </section>
+    </div>
+</main>
+{% endblock %}

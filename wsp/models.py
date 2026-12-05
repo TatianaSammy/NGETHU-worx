@@ -456,3 +456,27 @@ class DashboardWidgetLayout(models.Model):
 
     def __str__(self):
         return f"{self.user.username} – {self.widget_name} ({self.x},{self.y})"
+
+
+# ------------------------------------------------------------------------------
+# WSP Operational Command Suite Models
+# ------------------------------------------------------------------------------
+from .models_ops import (  # noqa: E402,F401
+    WSPAssessment,
+    WaterSafetyIncident,
+    ChemicalDosageWorkOrder,
+    ChemicalFlowLog,
+    WSPEquipmentStatus,
+    WSPChemicalStock,
+    CatchmentWQI,
+    ChemicalMSDS,
+    OSHIncident,
+    OSHBriefing,
+    DisinfectionCTRecord,
+    CCPTelemetryReading,
+    SanitarySurveyRecord,
+    ComplianceMonitoringRecord,
+    CustomerSurveyResponse,
+    WSPComplaint,
+)
+

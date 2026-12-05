@@ -154,10 +154,10 @@ patches:
         value: "False"
       - op: replace
         path: /data/CSRF_TRUSTED_ORIGINS
-        value: "http://localhost,http://localhost:8000,http://qad.local,http://127.0.0.1,http://127.0.0.1:8000,https://localhost,https://qad.local,http://localhost:8080,http://127.0.0.1:8080"
+        value: "http://localhost,http://localhost:8000,http://qad.local,http://127.0.0.1,http://127.0.0.1:8000,https://localhost,https://qad.local,http://localhost:8080,http://127.0.0.1:8080,http://192.168.100.8:8000"
       - op: replace
         path: /data/PUBLIC_ORIGIN
-        value: "http://localhost:8000"
+        value: "http://192.168.100.8:8000"
     target:
       kind: ConfigMap
       name: qad-config

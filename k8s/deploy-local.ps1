@@ -47,6 +47,11 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
     Write-Host "[ERROR] docker is not installed or Docker Desktop is not running." -ForegroundColor Red
     return
 }
+$dockerServerVersion = & docker.exe info --format '{{.ServerVersion}}' 2>$null
+if ($LASTEXITCODE -ne 0 -or -not $dockerServerVersion) {
+    Write-Host "[ERROR] Docker Desktop's Linux engine is unavailable. Start/restart Docker Desktop, wait for Engine running, then verify with 'docker version'." -ForegroundColor Red
+    return
+}
 Write-Success "Prerequisites verified."
 
 # 2. Build Docker images if missing

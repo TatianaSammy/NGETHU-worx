@@ -105,8 +105,8 @@
                         </div>
                     </td>
                     <td>
-                        <div class="ca-custody-cell">
-                            <span class="ca-custody-user"><i class="fa fa-user-circle"></i> {{ r.requested_by.get_full_name|default:r.requested_by.username|default:"Lab Tech" }}</span>
+                        <div class="ca-requestor-cell">
+                            <span class="ca-requestor-user"><i class="fa fa-user-circle"></i> {{ r.requested_by.get_full_name|default:r.requested_by.username|default:"Lab Tech" }}</span>
                             {% if r.received_by %}
                             <span class="ca-sub-note">Rcvr: {{ r.received_by.get_full_name|default:r.received_by.username }}</span>
                             {% endif %}

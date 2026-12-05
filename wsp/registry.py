@@ -79,6 +79,33 @@ GROUPS = {
 
 
 # ==========================================================
+# WSP COMMAND SUITE REGISTRY EXTENSIONS
+# ==========================================================
+_OPS_SPECS = [
+    ("WSPAssessment", "clipboard-list", "assessment", ["operational_unit_name", "station_head_name"], ["phase", "department"]),
+    ("WaterSafetyIncident", "triangle-exclamation", "operations", ["incident_code", "location_name", "description"], ["category", "alert_zone", "resolution_status"]),
+    ("ChemicalDosageWorkOrder", "flask", "chemicals", ["work_order_no", "treatment_plant_name", "assigned_operator_name"], ["chemical_type", "stage", "season"]),
+    ("ChemicalFlowLog", "gauge-high", "chemicals", ["treatment_plant_name", "remarks"], ["chemical_type", "shift_name", "supervisor_confirmed"]),
+    ("WSPEquipmentStatus", "microscope", "laboratory", ["equipment_name", "current_lab_location", "serial_number"], ["status", "qac_failure_flag"]),
+    ("WSPChemicalStock", "vials", "laboratory", ["chemical_name", "lab_location"], ["lab_location"]),
+    ("CatchmentWQI", "water", "catchment", ["catchment_name", "rating_band"], ["catchment_name", "rating_band"]),
+    ("ChemicalMSDS", "shield-halved", "safety", ["chemical_code", "chemical_name"], ["hazard_class"]),
+    ("OSHIncident", "helmet-safety", "safety", ["facility_name", "injury_or_hazard"], ["severity", "alert_sent"]),
+    ("OSHBriefing", "chalkboard-user", "safety", ["title", "target_section"], ["target_section"]),
+    ("DisinfectionCTRecord", "stopwatch", "verification", ["treatment_plant_name"], ["treatment_plant_name", "year", "compliant"]),
+    ("CCPTelemetryReading", "wave-square", "monitoring", ["plant_name", "parameter_name", "source_tag"], ["plant_name", "status"]),
+    ("SanitarySurveyRecord", "map-location-dot", "verification", ["facility_name", "facility_code"], ["survey_year", "risk_band"]),
+    ("ComplianceMonitoringRecord", "check-double", "verification", ["location_name", "location_group"], ["location_group", "year", "quarter"]),
+    ("CustomerSurveyResponse", "face-smile", "verification", ["region_name", "respondent_name"], ["region_name", "survey_year"]),
+    ("WSPComplaint", "comments", "verification", ["region", "nature_of_complaint"], ["region", "resolution_status", "resampling_needed"]),
+]
+
+for _model_name, _icon, _grp, _search, _filters in _OPS_SPECS:
+    ICONS[_model_name] = _icon
+    GROUPS[_model_name] = _grp
+
+
+# ==========================================================
 # DISPLAY HELPERS
 # ==========================================================
 def humanize_model_name(model) -> str:
@@ -347,6 +374,12 @@ safe_register(
     select_related=["user", "unit"],
     queryset_factory=dashboard_layout_qs,
 )
+
+for _model_name, _icon, _grp, _search, _filters in _OPS_SPECS:
+    try:
+        safe_register(get_model(_model_name), search_fields=_search, filter_fields=_filters)
+    except Exception as _exc:
+        logger.debug("[wsp.registry] skip %s: %s", _model_name, _exc)
 
 
 # ==========================================================

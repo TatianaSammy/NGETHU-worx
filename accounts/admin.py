@@ -50,15 +50,17 @@ class SystemConfigurationAdmin(admin.ModelAdmin):
             )
         }),
         ("Password Policy", {
-            "classes": ("collapse",),
             "fields": (
+                "require_password_change_on_login",
+                "password_expiry_enabled",
+                "password_policy_apply_to_superusers",
+                "password_expire_days",
                 "password_min_length",
                 "password_require_digit",
                 "password_require_uppercase",
                 "password_require_lowercase",
                 "password_require_special",
                 "password_history_count",
-                "password_expire_days",
             ),
         }),
         ("Cache Policy", {"classes": ("collapse",), "fields": ("cache_timeout_seconds",)}),
@@ -134,6 +136,7 @@ class CustomUserAdmin(DjangoUserAdmin):
         "assigned_treatment_plant",
         "assigned_lab",
         "password_status",
+        "password_change_status",
         "group_summary",
         "last_login",
     )
@@ -160,6 +163,7 @@ class CustomUserAdmin(DjangoUserAdmin):
         "date_joined",
         "last_login",
         "password_last_set",
+        "must_change_password",
         "failed_login_attempts",
         "deactivated_at",
         "profile_picture_preview",
@@ -219,6 +223,7 @@ class CustomUserAdmin(DjangoUserAdmin):
                 "classes": ("collapse",),
                 "fields": (
                     "password_last_set",
+                    "must_change_password",
                     "is_locked",
                     "failed_login_attempts",
                     "active_session_count",
@@ -338,7 +343,9 @@ class CustomUserAdmin(DjangoUserAdmin):
             Uppercase: {config.password_require_uppercase} |
             Lowercase: {config.password_require_lowercase} |
             Special: {config.password_require_special} |
-            Expiry: {config.password_expire_days} days
+            Change on login: {config.require_password_change_on_login} |
+            Expiry: {config.password_expiry_enabled and f'{config.password_expire_days} days' or 'Disabled'} |
+            Applies to superusers: {config.password_policy_apply_to_superusers}
             <hr>
 
             <strong>Session Policy</strong><br>
@@ -375,12 +382,22 @@ class CustomUserAdmin(DjangoUserAdmin):
     )
 
     def password_status(self, obj):
+        config = SystemConfiguration.current()
         if (
-            hasattr(obj, "is_password_expired")
-            and obj.is_password_expired()
+            config.require_password_change_on_login
+            and obj.must_change_password
+            and (not obj.is_superuser or config.password_policy_apply_to_superusers)
         ):
             return mark_safe(
+                '<span style="color:#a15c00;font-weight:bold;">Change Required</span>'
+            )
+        if obj.is_password_expired():
+            return mark_safe(
                 '<span style="color:red;font-weight:bold;">Expired</span>'
+            )
+        if obj.is_superuser and not config.password_policy_apply_to_superusers:
+            return mark_safe(
+                '<span style="color:#536579;font-weight:bold;">Exempt</span>'
             )
 
         return mark_safe(
@@ -391,6 +408,16 @@ class CustomUserAdmin(DjangoUserAdmin):
         "Password Status"
     )
 
+    @admin.display(description="First-login / reset status")
+    def password_change_status(self, obj):
+        if obj.require_password_change():
+            return mark_safe(
+                '<span style="color:#a15c00;font-weight:bold;">Required</span>'
+            )
+        return mark_safe(
+            '<span style="color:green;font-weight:bold;">Complete</span>'
+        )
+
     def risk_status(self, obj):
         failed = (
             getattr(obj, "failed_login_attempts", 0)
@@ -399,11 +426,8 @@ class CustomUserAdmin(DjangoUserAdmin):
 
         if (
             getattr(obj, "is_locked", False)
+            or obj.require_password_change()
             or failed >= 5
-            or (
-                hasattr(obj, "is_password_expired")
-                and obj.is_password_expired()
-            )
         ):
             return mark_safe(
                 '<span style="color:red;font-weight:bold;">High Risk</span>'

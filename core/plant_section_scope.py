@@ -19,7 +19,7 @@ MODEL_SCOPE_PATHS = {
     "sc.auditlog": {"owner": "user_id"},
     "sc.shift": {"plant": ("treatment_plant_id",), "section": ("section_requirements__section_id",)},
     "sc.shiftsectionrequirement": {"plant": ("shift__treatment_plant_id",), "section": ("section_id",)},
-    "sc.shiftsupervisor": {"plant": ("treatment_plant_id", "shift__treatment_plant_id", "user__assigned_treatment_plant_id"), "section": ("section_id", "shift__section_requirements__section_id", "user__section_id")},
+    "sc.shiftsupervisor": {"plant": ("treatment_plant_id", "user__assigned_treatment_plant_id"), "section": ("section_id", "user__section_id")},
     "sc.annualleave": {"plant": ("treatment_plant_id", "staff__assigned_treatment_plant_id"), "section": ("staff__section_id",)},
     "sc.monthlydutyroster": {"plant": ("treatment_plant_id",), "section": ("assignments__staff__section_id",)},
     "sc.weeklyshiftteam": {"plant": ("duty_roster__treatment_plant_id",), "section": ("section_id",)},

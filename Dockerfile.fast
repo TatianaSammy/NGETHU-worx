@@ -1,0 +1,19 @@
+# syntax=docker/dockerfile:1
+# Fast code-only overlay build on top of an existing qad-backend image.
+# Use when Python dependencies (requirements.txt) and OS packages have not changed.
+ARG BASE_IMAGE=qad-backend:latest
+FROM ${BASE_IMAGE}
+
+USER root
+
+WORKDIR /app
+
+COPY --chown=appuser:appuser . /app
+COPY --chown=appuser:appuser wait-for-services.sh /usr/local/bin/entrypoint.sh
+
+RUN set -eux; \
+    rm -f /usr/lib/x86_64-linux-gnu/espeak-ng-data/lang/gmw/en-KE; \
+    chmod 750 /usr/local/bin/entrypoint.sh
+
+USER appuser
+

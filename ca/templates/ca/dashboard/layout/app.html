@@ -106,12 +106,6 @@ chemical-analysis
                         <span>My Tasks</span>
                     </a>
                     {% endif %}
-                    {% if plant_context.is_superuser or perms.ca.start_chemical_analysis or perms.ca.record_chemical_result or perms.ca.complete_chemical_analysis %}
-                    <a href="{% url 'ca:my-tasks' %}?stage=analysis" class="ca-btn-context ca-btn-context--outline">
-                        <i class="fa fa-play" aria-hidden="true"></i>
-                        <span>Start analysis</span>
-                    </a>
-                    {% endif %}
                     {% if plant_context.is_superuser or perms.ca.receive_chemical_batch %}
                     <a href="{% url 'ca:batch-create' %}" class="ca-btn-context ca-btn-context--primary" data-open-modal="receive-batch-modal">
                         <i class="fa fa-plus"></i>

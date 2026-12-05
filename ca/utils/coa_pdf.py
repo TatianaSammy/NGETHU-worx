@@ -2484,7 +2484,7 @@ def _draw_compact_coa_body(c, coa, qr_reader, footer_reader, watermark_reader):
         _draw_paragraph(c, value, cell_x, identity_top - 19, cell_width - 15, font_size=7, leading=8, color=NAVY, bold=True)
     identity_bottom = identity_top - identity_height
 
-    # Compact, complete custody and delivery information.
+    # Compact, complete receipt and delivery information.
     trace_top = identity_bottom - 7
     trace_height = 74
     _draw_card(c, margin, trace_top, content_width, trace_height, fill=LIGHT)

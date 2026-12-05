@@ -1,29 +1,38 @@
 """
-wsp/ViewDashboard.py — Water Safety Plan (WSP) Telemetry Cockpit
-Data-driven risk assessment, thematic compliance scoring, survey completion metrics, and WHO/NCWSC risk benchmarking.
+wsp/ViewDashboard.py — Ultra-Advanced Water Safety Plan (WSP) Command & Compliance Cockpit
+Integrates all core WSP taxonomy/survey models (`Category`, `ThematicArea`, `ThematicGroup`,
+`OperationalUnit`, `Survey`, `Question`, `Option`, `Response`, `ResponseHistory`,
+`DashboardWidgetLayout`, `CeleryTaskMetric`) with the 7-tool NCWSC Operational Suite.
 """
+
+from __future__ import annotations
+
 import json
 import logging
-from datetime import timedelta
 
 from django.core.serializers.json import DjangoJSONEncoder
-from django.db.models import Count, Avg, Sum, Max, Min, Q
+from django.db.models import Avg
 from django.http import HttpResponse, JsonResponse
 from django.template.loader import render_to_string
-from django.utils import timezone
 from django.views import View
 
 from core.mixins import WanjalaMixin
 from core.registry import registry
 
 from .models import (
-    Survey,
     Category,
-    ThematicArea,
+    DashboardWidgetLayout,
+    OperationalUnit,
+    Option,
     Question,
     Response,
-    OperationalUnit,
+    ResponseHistory,
+    Survey,
+    ThematicArea,
+    ThematicGroup,
 )
+from .models_metrics import CeleryTaskMetric
+from .views_ops import build_wsp_command_state
 
 logger = logging.getLogger(__name__)
 
@@ -54,9 +63,17 @@ class DashboardView(WanjalaMixin, View):
         total_surveys = surveys.count()
         categories = Category.objects.all()
         thematic_areas = ThematicArea.objects.all()
+        thematic_groups = ThematicGroup.objects.all()
         units = OperationalUnit.objects.all()
+        questions_count = Question.objects.count()
+        options_count = Option.objects.count()
         responses = Response.objects.all()
         total_responses = responses.count()
+        history_count = ResponseHistory.objects.count()
+        widget_count = DashboardWidgetLayout.objects.count()
+        task_metrics = list(
+            CeleryTaskMetric.objects.values("name", "status", "runtime", "timestamp", "worker")[:8]
+        )
 
         # Overall average score
         avg_score_agg = surveys.aggregate(avg=Avg("average_score"))["avg"] or 0.0
@@ -66,13 +83,17 @@ class DashboardView(WanjalaMixin, View):
         comp_rates = [s.completion_rate for s in surveys[:50]]
         avg_comp_rate = round(sum(comp_rates) / len(comp_rates), 1) if comp_rates else 0.0
 
+        # Full Operational Command Suite state
+        ops_state = build_wsp_command_state(request=request, seed_if_needed=True)
+        ops_kpis = ops_state["kpis"]
+
         kpis = [
-            {"label": "WSP Surveys", "value": total_surveys, "icon": "fa-clipboard-list", "color": "cyan"},
-            {"label": "Safety Index", "value": f"{avg_wsp_index}%", "icon": "fa-shield-halved", "color": "emerald" if avg_wsp_index >= 80 else "amber"},
-            {"label": "Thematic Areas", "value": thematic_areas.count(), "icon": "fa-layer-group", "color": "purple"},
-            {"label": "Audit Responses", "value": total_responses, "icon": "fa-list-check", "color": "blue"},
-            {"label": "Mean Completion", "value": f"{avg_comp_rate}%", "icon": "fa-chart-pie", "color": "emerald"},
-            {"label": "Operational Units", "value": units.count(), "icon": "fa-building", "color": "amber"},
+            {"label": "WSP Dev Score", "value": f"{ops_kpis['dev_score']:.1f}%", "icon": "fa-clipboard-check", "color": "cyan"},
+            {"label": "Compliance", "value": f"{ops_kpis['compliance_pct']:.1f}%", "icon": "fa-shield-halved", "color": "emerald"},
+            {"label": "Open / Total Inc", "value": f"{ops_kpis['total_incidents']}", "icon": "fa-triangle-exclamation", "color": "amber"},
+            {"label": "Resolved Rate", "value": f"{ops_kpis['resolved_pct']:.0f}%", "icon": "fa-check-double", "color": "emerald"},
+            {"label": "Active Work Orders", "value": ops_kpis["work_orders_active"], "icon": "fa-flask", "color": "blue"},
+            {"label": "CCP Breaches", "value": ops_kpis["ccp_breaches"], "icon": "fa-wave-square", "color": "red" if ops_kpis["ccp_breaches"] else "emerald"},
         ]
 
         # Category scores
@@ -86,12 +107,37 @@ class DashboardView(WanjalaMixin, View):
         recent_surveys = []
         for s in surveys.order_by("-created_at")[:10]:
             recent_surveys.append({
+                "id": str(s.id),
                 "name": s.name,
                 "unit": str(s.unit),
                 "score": f"{float(s.average_score):.1f}%",
                 "completion": f"{s.completion_rate:.0f}%",
+                "status": s.get_status_display(),
                 "date": s.created_at.strftime("%Y-%m-%d"),
             })
+
+        # Unit catalog (combine DB OperationalUnit + Plant names)
+        operational_units_db = [
+            {"id": str(u.id), "slug": u.slug, "name": u.name, "meta": u.meta or {}}
+            for u in units[:30]
+        ]
+
+        model_telemetry = {
+            "categories": categories.count(),
+            "thematic_areas": thematic_areas.count(),
+            "thematic_groups": thematic_groups.count(),
+            "operational_units": units.count(),
+            "surveys": total_surveys,
+            "questions": questions_count,
+            "options": options_count,
+            "responses": total_responses,
+            "response_history": history_count,
+            "widgets": widget_count,
+            "safety_index": avg_wsp_index,
+            "mean_completion": avg_comp_rate,
+            "task_metrics": task_metrics,
+            "operational_units_db": operational_units_db,
+        }
 
         charts_payload = {
             "categories": {
@@ -102,6 +148,8 @@ class DashboardView(WanjalaMixin, View):
                 "labels": [s["name"][:16] for s in recent_surveys[:6]],
                 "data": [float(s["score"].replace("%", "")) for s in recent_surveys[:6]],
             },
+            "ops_state": ops_state,
+            "model_telemetry": model_telemetry,
         }
 
         try:
@@ -110,11 +158,14 @@ class DashboardView(WanjalaMixin, View):
             entries = []
 
         return {
-            "dashboard_title": "Water Safety Plan (WSP)",
-            "dashboard_subtitle": "WHO/NCWSC Risk Audits & Compliance Cockpit",
+            "dashboard_title": "WSP Operational Command",
+            "dashboard_subtitle": "NCWSC Risk Audits, Chemical Dosing, WQI, CT & SCADA Verification",
             "dashboard_icon": "shield-halved",
+            "header_app_label": "WSP Command",
             "app_groups": registry.sidebar(self.app_label) if entries else [],
             "kpis": kpis,
+            "ops": ops_state,
+            "model_telemetry": model_telemetry,
             "recent_surveys": recent_surveys,
             "charts_json": json.dumps(charts_payload, cls=DjangoJSONEncoder, default=str),
             "dashboard_json_payload": charts_payload,

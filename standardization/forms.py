@@ -33,14 +33,14 @@ class StandardizationForm(forms.ModelForm):
         }
         labels = {
             "titrant": "Titrant reagent",
-            "standard": "Aliquot (titrand)",
-            "standard_normality": "Known titrand normality",
+            "standard": "Reference standard reagent",
+            "standard_normality": "Known reference normality",
             "aliquot_volume_ml": "Aliquot volume (mL)",
             "preparation_date": "Preparation date",
         }
         help_texts = {
-            "standard": "Select the reagent solution used as the titrand.",
-            "standard_normality": "Enter the known normality of the selected titrand.",
+            "standard": "Select the known reference reagent used to standardize the titrant.",
+            "standard_normality": "Enter the known normality of the selected reference standard.",
         }
 
     def __init__(self, *args, **kwargs):
@@ -59,7 +59,7 @@ class StandardizationForm(forms.ModelForm):
         titrant = cleaned.get("titrant")
         standard = cleaned.get("standard")
         if titrant and standard and titrant.pk == standard.pk:
-            self.add_error("standard", "Choose a different reagent for the aliquot (titrand).")
+            self.add_error("standard", "Choose a different reagent for the reference standard.")
 
         aliquot = cleaned.get("aliquot_volume_ml")
         if aliquot is not None and aliquot <= 0:
@@ -67,7 +67,7 @@ class StandardizationForm(forms.ModelForm):
 
         standard_normality = cleaned.get("standard_normality")
         if standard_normality is not None and standard_normality <= 0:
-            self.add_error("standard_normality", "Known titrand normality must be greater than zero.")
+            self.add_error("standard_normality", "Known reference normality must be greater than zero.")
 
         titres = [cleaned.get(name) for name in ("titre1", "titre2", "titre3")]
         if all(value is not None for value in titres) and sum(titres) <= 0:
@@ -82,3 +82,59 @@ class StandardizationForm(forms.ModelForm):
             instance.save()
             self.save_m2m()
         return instance
+
+
+class WorkflowStandardizationForm(StandardizationForm):
+    """Compact Receive-Batch-style standardization form without remarks or verbose help."""
+
+    class Meta(StandardizationForm.Meta):
+        fields = (
+            "standard",
+            "titrant",
+            "standard_normality",
+            "aliquot_volume_ml",
+            "preparation_date",
+            "titre1",
+            "titre2",
+            "titre3",
+        )
+        widgets = {
+            "standard": forms.Select(attrs={"class": "ca-compact-select"}),
+            "titrant": forms.Select(attrs={"class": "ca-compact-select"}),
+            "standard_normality": forms.NumberInput(
+                attrs={"class": "ca-compact-input", "step": "0.0001", "min": "0.0001", "placeholder": "e.g. 0.0100"}
+            ),
+            "aliquot_volume_ml": forms.NumberInput(
+                attrs={"class": "ca-compact-input", "step": "0.01", "min": "0.01", "placeholder": "e.g. 25.00"}
+            ),
+            "preparation_date": forms.DateInput(attrs={"class": "ca-compact-input", "type": "date"}),
+            "titre1": forms.NumberInput(
+                attrs={"class": "ca-compact-input", "step": "0.01", "min": "0", "placeholder": "0.00"}
+            ),
+            "titre2": forms.NumberInput(
+                attrs={"class": "ca-compact-input", "step": "0.01", "min": "0", "placeholder": "0.00"}
+            ),
+            "titre3": forms.NumberInput(
+                attrs={"class": "ca-compact-input", "step": "0.01", "min": "0", "placeholder": "0.00"}
+            ),
+        }
+        labels = {
+            "standard": "Reference standard",
+            "titrant": "Titrant reagent",
+            "standard_normality": "Ref. normality (N)",
+            "aliquot_volume_ml": "Aliquot (mL)",
+            "preparation_date": "Prep date",
+            "titre1": "Titre 1 (mL)",
+            "titre2": "Titre 2 (mL)",
+            "titre3": "Titre 3 (mL)",
+        }
+        help_texts = {
+            "standard": "",
+            "standard_normality": "",
+            "aliquot_volume_ml": "",
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            field.help_text = ""

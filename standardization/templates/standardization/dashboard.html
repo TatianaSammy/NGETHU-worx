@@ -14,7 +14,7 @@
             <div class="std-hero-copy">
                 <div class="std-eyebrow"><span class="std-eyebrow-mark"></span> LABORATORY QUALITY · REAGENT CONTROL</div>
                 <h1>Standardization <span>dashboard</span></h1>
-                <p>Standardize titrants from a known aliquot (titrand) and keep every run traceable.</p>
+                <p>Calculate titrant normality from a known reference standard and keep every run traceable.</p>
             </div>
             <div class="std-hero-actions">
                 <a class="std-button std-button-quiet" href="{% url 'standardization:dashboard' %}?period={{ selected_period }}&amp;titrant={{ selected_titrant|urlencode }}&amp;q={{ search_query|urlencode }}&amp;export=csv">
@@ -44,7 +44,7 @@
                 <small>Distinct titrants in this view</small>
             </article>
             <article class="std-metric">
-                <div class="std-metric-top"><span>Mean actual titrant normality</span><span class="std-metric-icon"><i class="fa-solid fa-chart-line" aria-hidden="true"></i></span></div>
+                <div class="std-metric-top"><span>Mean calculated titrant normality</span><span class="std-metric-icon"><i class="fa-solid fa-chart-line" aria-hidden="true"></i></span></div>
                 <strong>{% if average_normality != None %}{{ average_normality|floatformat:4 }}{% else %}—{% endif %}</strong>
                 <small>Calculated titrant normality from the average titre</small>
             </article>
@@ -52,15 +52,15 @@
 
         <section class="std-analysis-grid">
             <article class="std-panel std-definition-panel">
-                <div class="std-panel-heading"><div><span class="std-kicker">CALCULATION MODEL</span><h2>Titrant normality</h2><p>Calculated from the known titrand and three titre readings</p></div></div>
+                <div class="std-panel-heading"><div><span class="std-kicker">CALCULATION MODEL</span><h2>Titrant normality</h2><p>Calculated from the known reference standard and three titre readings</p></div></div>
                 <div class="std-formula-card"><span>AVERAGE TITRE</span><strong>(T₁ + T₂ + T₃) ÷ 3</strong><small>mL · rounded to 2 decimal places</small></div>
-                <div class="std-formula-card"><span>ACTUAL TITRANT NORMALITY</span><strong>(N<sub>titrand</sub> × V<sub>aliquot</sub>) ÷ V<sub>titre avg</sub></strong><small>Calculated from the known titrand normality and recorded titre readings</small></div>
+                <div class="std-formula-card"><span>CALCULATED TITRANT NORMALITY</span><strong>(N<sub>reference</sub> × V<sub>aliquot</sub>) ÷ V<sub>titre avg</sub></strong><small>Calculated from the known reference normality and recorded titre readings</small></div>
                 <div class="std-quality-note"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span>Each run retains its reagents, preparer, date and raw titre readings.</span></div>
             </article>
         </section>
 
         <details class="std-entry-panel" id="new-standardization" {% if show_entry %}open{% endif %}>
-            <summary><span class="std-entry-icon"><i class="fa-solid fa-flask-vial" aria-hidden="true"></i></span><span><strong>Standardize a titrant</strong><small>Select the titrand and titrant, then enter the run readings</small></span><i class="fa-solid fa-chevron-down std-entry-chevron" aria-hidden="true"></i></summary>
+            <summary><span class="std-entry-icon"><i class="fa-solid fa-flask-vial" aria-hidden="true"></i></span><span><strong>Standardize a titrant</strong><small>Select the reference standard and titrant, then enter the run readings</small></span><i class="fa-solid fa-chevron-down std-entry-chevron" aria-hidden="true"></i></summary>
             <form method="post" class="std-entry-form" novalidate>
                 {% csrf_token %}
                 {% if form.non_field_errors %}<div class="std-form-errors">{{ form.non_field_errors }}</div>{% endif %}
@@ -74,7 +74,7 @@
                     </div>
                     {% endfor %}
                 </div>
-                <div class="std-entry-footer"><span><i class="fa-solid fa-circle-info" aria-hidden="true"></i> Average titre and actual titrant normality are calculated automatically.</span><button class="std-button std-button-primary" type="submit"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save standardization</button></div>
+                <div class="std-entry-footer"><span><i class="fa-solid fa-circle-info" aria-hidden="true"></i> Average titre and calculated titrant normality are calculated automatically.</span><button class="std-button std-button-primary" type="submit"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save standardization</button></div>
             </form>
         </details>
 
@@ -90,7 +90,7 @@
                 <div class="std-filter-actions"><button class="std-button std-button-primary" type="submit"><i class="fa-solid fa-sliders" aria-hidden="true"></i> Apply</button><a class="std-button std-button-quiet" href="{% url 'standardization:dashboard' %}">Reset</a></div>
             </form>
             {% if records %}
-            <div class="std-table-wrap"><table class="std-table"><thead><tr><th>Run date</th><th>Titrant</th><th>Aliquot (titrand)</th><th>Known titrand normality</th><th>Aliquot volume</th><th>Avg titre</th><th>Actual titrant normality</th><th>Prepared by</th></tr></thead><tbody>
+            <div class="std-table-wrap"><table class="std-table"><thead><tr><th>Run date</th><th>Titrant</th><th>Reference standard</th><th>Known reference normality</th><th>Aliquot volume</th><th>Avg titre</th><th>Calculated titrant normality</th><th>Prepared by</th></tr></thead><tbody>
             {% for record in records %}<tr><td><strong>{{ record.preparation_date|date:"d M Y" }}</strong><small>{{ record.created_at|date:"H:i" }}</small></td><td><span class="std-reagent-name">{{ record.titrant.rname }}</span></td><td>{{ record.standard.rname }}</td><td>{{ record.standard_normality|floatformat:4 }} N</td><td>{{ record.aliquot_volume_ml|floatformat:2 }} <small>mL</small></td><td>{{ record.average_titre|floatformat:2 }} <small>mL</small></td><td><strong>{{ record.actual_normality|floatformat:4 }} N</strong></td><td>{% if record.prepared_by %}{{ record.prepared_by.get_full_name|default:record.prepared_by.username }}{% else %}<span class="std-muted">—</span>{% endif %}</td></tr>{% endfor %}
             </tbody></table></div>
             {% if page_obj.paginator.num_pages > 1 %}<nav class="std-pagination" aria-label="Standardization history pages"><span>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span><div>{% if page_obj.has_previous %}<a href="?period={{ selected_period }}&amp;titrant={{ selected_titrant|urlencode }}&amp;q={{ search_query|urlencode }}&amp;page={{ page_obj.previous_page_number }}">Previous</a>{% endif %}{% if page_obj.has_next %}<a href="?period={{ selected_period }}&amp;titrant={{ selected_titrant|urlencode }}&amp;q={{ search_query|urlencode }}&amp;page={{ page_obj.next_page_number }}">Next</a>{% endif %}</div></nav>{% endif %}

@@ -8,6 +8,9 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from django.utils import timezone
 from django.db.models import Q
+from django.contrib.auth.decorators import login_required
+from django.http import HttpResponse
+from django.views.decorators.http import require_GET
 
 from core.engine.super_user import SuperUserEngine
 from .models import (
@@ -20,6 +23,8 @@ from .models import (
     AlarmAcknowledgment,
     AlertLog,
     UserAlertPreference,
+    VoiceSetting,
+    synthesize_simple_tts,
 )
 from .serializers import (
     AlertTemplateSerializer,
@@ -31,6 +36,7 @@ from .serializers import (
     AlarmAcknowledgmentSerializer,
     AlertLogSerializer,
     UserAlertPreferenceSerializer,
+    VoiceSettingSerializer,
 )
 from .engine import AlertEngine
 
@@ -238,3 +244,74 @@ class UserAlertPreferenceViewSet(viewsets.ModelViewSet):
             return Response(serializer.data, status=status.HTTP_200_OK)
         serializer = self.get_serializer(pref)
         return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class VoiceSettingViewSet(viewsets.ModelViewSet):
+    """Manage customizable TTS and notification voice profiles."""
+
+    serializer_class = VoiceSettingSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        user = self.request.user
+        qs = VoiceSetting.objects.select_related("user")
+        if SuperUserEngine.is_superuser(user):
+            return qs.order_by("-is_default", "user__username", "name")
+        return qs.filter(Q(user=user) | Q(user__isnull=True, is_active=True))
+
+    @action(detail=False, methods=["get"])
+    def active(self, request):
+        setting = VoiceSetting.get_active_for_user(request.user)
+        if not setting:
+            return Response(VoiceSetting.default_client_dict(), status=status.HTTP_200_OK)
+        return Response(self.get_serializer(setting).data, status=status.HTTP_200_OK)
+
+
+def _clamp_int(val, default, lo, hi):
+    try:
+        return max(lo, min(hi, int(val)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _clamp_float(val, default, lo, hi):
+    try:
+        return max(lo, min(hi, float(val)))
+    except (TypeError, ValueError):
+        return default
+
+
+@login_required
+@require_GET
+def voice_setting_preview(request):
+    """Synthesize a live sample audio clip using query params or active VoiceSetting."""
+    setting_id = (request.GET.get("setting_id") or "").strip()
+    base = (
+        VoiceSetting.objects.filter(pk=setting_id).first()
+        if setting_id.isdecimal()
+        else VoiceSetting.get_active_for_user(request.user)
+    )
+    preview_setting = VoiceSetting(
+        name=(base.name if base else "Preview Voice"),
+        engine_mode=request.GET.get("engine_mode") or (base.engine_mode if base else VoiceSetting.EngineMode.AUTO),
+        language=request.GET.get("language") or (base.language if base else VoiceSetting.LanguageChoices.EN_GB),
+        gtts_tld=request.GET.get("gtts_tld") or (base.gtts_tld if base else VoiceSetting.GTtsTldChoices.UK),
+        voice_gender=request.GET.get("voice_gender") or (base.voice_gender if base else VoiceSetting.GenderChoices.FEMALE),
+        voice_variant=request.GET.get("voice_variant") if "voice_variant" in request.GET else (base.voice_variant if base else ""),
+        browser_voice_name=request.GET.get("browser_voice_name") or (base.browser_voice_name if base else ""),
+        speaking_rate_wpm=_clamp_int(request.GET.get("speaking_rate_wpm"), base.speaking_rate_wpm if base else 160, 80, 300),
+        pitch=_clamp_int(request.GET.get("pitch"), base.pitch if base else 50, 0, 99),
+        word_gap_ms=_clamp_int(request.GET.get("word_gap_ms"), base.word_gap_ms if base else 1, 0, 20),
+        volume=_clamp_float(request.GET.get("volume"), base.volume if base else 1.0, 0.0, 1.0),
+        speech_prefix=request.GET.get("speech_prefix") if "speech_prefix" in request.GET else (base.speech_prefix if base else ""),
+    )
+    sample_text = (request.GET.get("text") or "").strip() or (
+        "This is a sample notification from Nairobi Water Quality Assurance Lab."
+    )
+    audio_bytes, ext = synthesize_simple_tts(sample_text, voice_setting=preview_setting)
+    if not audio_bytes:
+        return HttpResponse(status=204)
+    content_type = "audio/wav" if ext == "wav" else "audio/mpeg"
+    resp = HttpResponse(audio_bytes, content_type=content_type)
+    resp["Cache-Control"] = "no-store, max-age=0"
+    return resp

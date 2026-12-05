@@ -196,9 +196,9 @@
                         <span class="ca-date-text">{{ c.created_at|date:"M d, Y H:i"|default:"—" }}</span>
                     </td>
                     <td>
-                        <div class="ca-custody-cell">
+                        <div class="ca-approval-user-cell">
                             {% if c.approved_by %}
-                            <span class="ca-custody-user"><i class="fa fa-user-check text-emerald"></i> {{ c.approved_by.get_full_name|default:c.approved_by.username }}</span>
+                            <span class="ca-approval-user"><i class="fa fa-user-check text-emerald"></i> {{ c.approved_by.get_full_name|default:c.approved_by.username }}</span>
                             {% else %}
                             <span class="ca-sub-note text-amber"><i class="fa fa-clock"></i> Pending Authorization</span>
                             {% endif %}

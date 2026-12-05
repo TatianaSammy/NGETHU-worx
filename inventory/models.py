@@ -310,13 +310,62 @@ class WorkMaterialReservation(models.Model):
 
 
 class LaboratoryReagent(models.Model):
-    rname = models.CharField(max_length=100)
+    rname = models.CharField("Reagent Name", max_length=100)
     quantity = models.DecimalField(max_digits=12, decimal_places=2, default=0)
 
     category = models.ForeignKey(Category, on_delete=models.CASCADE)
 
+    # --- new fields ---
+    normality = models.DecimalField(
+        "Normality (N)",
+        max_digits=10,
+        decimal_places=4,
+        null=True,
+        blank=True,
+        help_text="Concentration in normality, e.g. 0.1000 N",
+    )
+    purpose = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Intended use / purpose of this reagent",
+    )
+    preparation_date = models.DateField(
+        "Preparation Date",
+        null=True,
+        blank=True,
+    )
+    prepared_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="prepared_reagents",
+        verbose_name="Prepared By",
+    )
+    expiry_date = models.DateField(
+        "Expiry / Best Before",
+        null=True,
+        blank=True,
+    )
+
+    class Meta:
+        ordering = ["rname"]
+
     def __str__(self):
         return self.rname
+
+    @property
+    def is_expired(self):
+        if self.expiry_date is None:
+            return False
+        return self.expiry_date < timezone.now().date()
+
+    @property
+    def days_to_expiry(self):
+        if self.expiry_date is None:
+            return None
+        return (self.expiry_date - timezone.now().date()).days
 
 
 # =========================================================

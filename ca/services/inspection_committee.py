@@ -31,6 +31,10 @@ def inspection_committee_setup_errors(plant_id):
         role=ChemicalInspectionCommitteeMember.Role.SECRETARY,
     ).exists():
         errors.append("Appoint an active Inspection Committee secretary before receiving a consignment.")
+    if members_exist and not active_committee.exclude(
+        role=ChemicalInspectionCommitteeMember.Role.SECRETARY,
+    ).exists():
+        errors.append("Appoint at least one active committee member in addition to the secretary before receiving a consignment.")
 
     network = ChemicalInspectionPlantNetwork.objects.filter(
         treatment_plant_id=plant_id
@@ -73,7 +77,11 @@ def committee_attendance_status(batch):
             user__is_active=True,
         ).select_related("user")
     )
-    required = (2 * len(members) + 2) // 3
+    quorum_members = [
+        member for member in members
+        if member.role != ChemicalInspectionCommitteeMember.Role.SECRETARY
+    ]
+    required = (2 * len(quorum_members) + 2) // 3
     network = ChemicalInspectionPlantNetwork.objects.filter(
         treatment_plant_id=batch.treatment_plant_id
     ).only("lan_cidr", "ip_restriction_enabled").first()
@@ -117,11 +125,22 @@ def committee_attendance_status(batch):
         ]
     present_by_id = {member.pk: member for member in present}
     present_members = [member for member in members if member.pk in present_by_id]
+    quorum_present_count = sum(
+        member.pk in present_by_id for member in quorum_members
+    )
+    secretary_present = any(
+        member.role == ChemicalInspectionCommitteeMember.Role.SECRETARY
+        for member in present_members
+    )
     return {
         "total_members": len(members),
         "present_count": len(present_members),
+        "quorum_member_count": len(quorum_members),
+        "quorum_present_count": quorum_present_count,
         "required_count": required,
-        "quorum_met": bool(members) and len(present_members) >= required,
+        "quorum_met": bool(quorum_members) and quorum_present_count >= required,
+        "quorum_possible": bool(quorum_members),
+        "secretary_present": secretary_present,
         "network_configured": bool(network and (not restriction_enabled or lan is not None)),
         "ip_restriction_enabled": restriction_enabled,
         "present_members": present_members,

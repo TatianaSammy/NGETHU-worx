@@ -254,14 +254,10 @@ def trigger_result_quality_alert(result):
     }
     events = []
     flags = set(result.quality_flags or [])
-    equipment_or_qc_failure = any(
-        flag in {"INSTRUMENT_UNCALIBRATED", "INSTRUMENT_UNAVAILABLE"}
-        or str(flag).startswith("QC_FAIL_")
-        for flag in flags
-    )
+    instrument_failure = bool(flags & {"INSTRUMENT_UNCALIBRATED", "INSTRUMENT_UNAVAILABLE"})
     is_oos = result.status == "FAIL" and (
         bool(flags & {"OUT_OF_SPEC_LOW", "OUT_OF_SPEC_HIGH"})
-        or not equipment_or_qc_failure
+        or not instrument_failure
     )
     if is_oos:
         events.extend(trigger_configured_alert(
@@ -287,52 +283,3 @@ def trigger_result_quality_alert(result):
                 source="chemical_analysis_result",
             ))
     return events
-
-
-def trigger_qc_alert(qc_result, *, alert_type, title, message, severity="medium", context_data=None):
-    batch = qc_result.batch
-    process = qc_result.process
-    context = {
-        "source": "chemical_method_qc",
-        "plant_id": batch.treatment_plant_id,
-        "batch_id": batch.pk,
-        "batch": batch.sample_id or batch.batch_number,
-        "chemical": batch.chemical.name if batch.chemical_id else "",
-        "parameter": qc_result.parameter.parameter_name,
-        "control": qc_result.control.code,
-        "control_name": qc_result.control.label,
-        "method": qc_result.control.plan.method.method,
-        "method_version": qc_result.control.plan.method.version,
-        "qc_status": qc_result.status,
-        "observed_value": str(qc_result.observed_value),
-        "evaluated_value": str(qc_result.evaluated_value),
-        "analyst": str(qc_result.analyst) if qc_result.analyst_id else "",
-        **(context_data or {}),
-    }
-    if qc_result.inventory_equipment_id:
-        snapshot = equipment_snapshot(qc_result.inventory_equipment)
-        context.update({
-            "inventory_equipment": snapshot.get("name", ""),
-            "equipment_serial_number": snapshot.get("serial_number", ""),
-            "calibration_status": snapshot.get("calibration_status", ""),
-        })
-    if qc_result.inventory_equipment_id:
-        trigger_equipment_alerts(
-            qc_result.inventory_equipment,
-            batch=batch,
-            process=process,
-            parameter=qc_result.parameter,
-            source="chemical_method_qc",
-        )
-    return trigger_configured_alert(
-        instance=qc_result,
-        alert_type=alert_type,
-        context_data=context,
-        batch=batch,
-        request=process.analysis_request if process.analysis_request_id else None,
-        title=title,
-        message=message,
-        severity=severity,
-        dedupe_key=f"{alert_type}:{qc_result.pk}",
-        permissions=("ca.review_chemical_analysis",),
-    )

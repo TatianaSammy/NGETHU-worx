@@ -1,5 +1,7 @@
 import io
 import os
+import subprocess
+import time
 import uuid
 import logging
 import shutil
@@ -15,6 +17,7 @@ from django.apps import apps
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
+from django.core.validators import MaxValueValidator, MinValueValidator
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.dispatch import receiver
@@ -94,10 +97,6 @@ class AlertConfig(models.Model):
         PHASE_ANOMALY = 'phase_anomaly', 'Treatment Phase Anomaly'
         CA_ASSIGNMENT_PENDING = 'ca_assignment_pending', 'CA analyst assignment pending'
         CA_ASSIGNMENT_ESCALATION = 'ca_assignment_escalation', 'CA analyst assignment escalation'
-        CA_QC_FAILURE = 'ca_qc_failure', 'Chemical analysis method QC failure'
-        CA_QC_DRIFT = 'ca_qc_drift', 'Chemical analysis QC drift'
-        CA_INTERLAB_DISAGREEMENT = 'ca_interlab_disagreement', 'Chemical interlaboratory disagreement'
-        CA_INTERLAB_RESULTS_READY = 'ca_interlab_results_ready', 'Chemical interlaboratory results ready'
         CA_OOS_RESULT = 'ca_oos_result', 'Chemical analysis out-of-specification result'
         CA_INSTRUMENT_UNAVAILABLE = 'ca_instrument_unavailable', 'Chemical laboratory instrument unavailable'
 
@@ -398,56 +397,508 @@ class UserAlertPreference(models.Model):
 
 
 # ============================================================
+# 🎚️ VOICE SETTINGS (CUSTOMIZABLE TTS & SPEECH PLAYBACK)
+# ============================================================
+class VoiceSetting(models.Model):
+    class EngineMode(models.TextChoices):
+        AUTO = "auto", "Auto (Online gTTS + Offline espeak-ng fallback)"
+        OFFLINE_ESPEAK = "offline_espeak", "Offline Engine (espeak-ng)"
+        ONLINE_GTTS = "online_gtts", "Online gTTS (with offline fallback)"
+        BROWSER_ONLY = "browser_only", "Browser Speech Only"
+
+    class LanguageChoices(models.TextChoices):
+        EN_GB = "en-gb", "English (UK)"
+        EN_US = "en-us", "English (US)"
+        EN_GB_RP = "en-gb-x-rp", "English (Received Pronunciation)"
+        EN_GB_SCOTLAND = "en-gb-scotland", "English (Scotland)"
+        EN_029 = "en-029", "English (Caribbean)"
+        SWAHILI = "sw", "Swahili"
+        FRENCH = "fr", "French"
+
+    class GTtsTldChoices(models.TextChoices):
+        UK = "co.uk", "United Kingdom (co.uk)"
+        US = "com", "United States / Default (com)"
+        ZA = "co.za", "South Africa (co.za)"
+        AU = "com.au", "Australia (com.au)"
+        IN = "co.in", "India (co.in)"
+        CA = "ca", "Canada (ca)"
+
+    class GenderChoices(models.TextChoices):
+        AUTO = "auto", "Auto / Neutral"
+        FEMALE = "female", "Female"
+        MALE = "male", "Male"
+
+    class VoiceVariantChoices(models.TextChoices):
+        AUTO = "", "Auto (based on Gender)"
+        F1 = "f1", "Female 1 (Clear)"
+        F2 = "f2", "Female 2 (Warm)"
+        F3 = "f3", "Female 3 (Smooth)"
+        F4 = "f4", "Female 4 (Bright)"
+        F5 = "f5", "Female 5 (Soft)"
+        ALICIA = "Alicia", "Alicia (Female)"
+        ANDREA = "Andrea", "Andrea (Female)"
+        LINDA = "linda", "Linda (Female)"
+        M1 = "m1", "Male 1 (Clear)"
+        M2 = "m2", "Male 2 (Deep)"
+        M3 = "m3", "Male 3 (Standard)"
+        M7 = "m7", "Male 7 (Firm)"
+        ALEX = "Alex", "Alex (Male)"
+        DAVID = "david", "David (Male)"
+        WHISPER = "whisper", "Whisper"
+
+    name = models.CharField(
+        max_length=100,
+        default="Standard English Female (Offline)",
+        help_text="Descriptive label for this voice profile.",
+    )
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="voice_setting",
+        help_text="Optional user-specific override. Leave blank for a system-wide voice setting.",
+    )
+    is_default = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text="Use as the active system default voice when a user has no personal override.",
+    )
+    is_active = models.BooleanField(
+        default=True,
+        db_index=True,
+    )
+    engine_mode = models.CharField(
+        max_length=24,
+        choices=EngineMode.choices,
+        default=EngineMode.OFFLINE_ESPEAK,
+        help_text="Choose how voice alerts are synthesized (online, offline espeak-ng, or browser speech).",
+    )
+    language = models.CharField(
+        max_length=24,
+        choices=LanguageChoices.choices,
+        default=LanguageChoices.EN_GB,
+        help_text="Primary voice language and regional accent.",
+    )
+    gtts_tld = models.CharField(
+        max_length=16,
+        choices=GTtsTldChoices.choices,
+        default=GTtsTldChoices.UK,
+        verbose_name="Online gTTS accent (TLD)",
+        help_text="Regional accent used when online gTTS is active.",
+    )
+    voice_gender = models.CharField(
+        max_length=12,
+        choices=GenderChoices.choices,
+        default=GenderChoices.FEMALE,
+        help_text="Preferred speaker gender for offline synthesis and browser speech fallback.",
+    )
+    voice_variant = models.CharField(
+        max_length=24,
+        choices=VoiceVariantChoices.choices,
+        blank=True,
+        default="f3",
+        help_text="Specific espeak-ng voice character/timbre (leave Auto to derive from Gender).",
+    )
+    browser_voice_name = models.CharField(
+        max_length=160,
+        blank=True,
+        default="",
+        help_text="Optional exact browser speech voice name (e.g. Microsoft Zira, Google UK English Female).",
+    )
+    speaking_rate_wpm = models.PositiveSmallIntegerField(
+        default=140,
+        validators=[MinValueValidator(80), MaxValueValidator(300)],
+        verbose_name="Speaking speed (WPM)",
+        help_text="Words per minute (80–300, default 140). Also scales browser speech speed.",
+    )
+    pitch = models.PositiveSmallIntegerField(
+        default=48,
+        validators=[MinValueValidator(0), MaxValueValidator(99)],
+        help_text="Voice pitch (0–99, default 48; lower sounds deeper).",
+    )
+    word_gap_ms = models.PositiveSmallIntegerField(
+        default=1,
+        validators=[MinValueValidator(0), MaxValueValidator(20)],
+        verbose_name="Word pause (×10 ms)",
+        help_text="Pause between spoken words in 10ms units (0–20).",
+    )
+    volume = models.FloatField(
+        default=1.0,
+        validators=[MinValueValidator(0.0), MaxValueValidator(1.0)],
+        help_text="Playback volume from 0.0 (muted) to 1.0 (full volume).",
+    )
+    speech_prefix = models.CharField(
+        max_length=120,
+        blank=True,
+        default="",
+        help_text="Optional phrase spoken before each alert (e.g. 'Attention:').",
+    )
+    auto_voice_enabled = models.BooleanField(
+        default=True,
+        help_text="Automatically announce incoming unread notifications.",
+    )
+    play_chime_before_voice = models.BooleanField(
+        default=True,
+        help_text="Play a gentle notification chime before speaking alerts.",
+    )
+    repeat_unread_enabled = models.BooleanField(
+        default=True,
+        help_text="Allow repeating persistent unacknowledged voice notifications.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Voice Setting"
+        verbose_name_plural = "Voice Settings"
+        ordering = ("-is_default", "user__username", "name")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("is_default",),
+                condition=models.Q(user__isnull=True, is_default=True),
+                name="alerts_single_global_default_voice_setting",
+            ),
+        ]
+
+    def __str__(self):
+        if self.user_id:
+            scope = self.user.get_username()
+        elif self.is_default:
+            scope = "System Default"
+        else:
+            scope = "Global Profile"
+        return f"{self.name} ({scope})"
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.user_id and self.is_default:
+            errors["is_default"] = "A user-specific override cannot be marked as the global system default."
+        if self.is_default and not self.is_active:
+            errors["is_active"] = "The active system default voice setting must remain active."
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        with transaction.atomic():
+            self.auto_voice_enabled = True
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = set(kwargs["update_fields"]) | {"auto_voice_enabled"}
+            self.full_clean()
+            if self.is_default and not self.user_id:
+                type(self).objects.filter(
+                    user__isnull=True,
+                    is_default=True,
+                ).exclude(pk=self.pk).update(is_default=False)
+            super().save(*args, **kwargs)
+
+    @classmethod
+    def get_active_for_user(cls, user=None) -> Optional["VoiceSetting"]:
+        try:
+            if user and getattr(user, "is_authenticated", False):
+                user_pref = cls.objects.filter(user_id=user.pk, is_active=True).first()
+                if user_pref:
+                    return user_pref
+            default_pref = cls.objects.filter(user__isnull=True, is_default=True, is_active=True).first()
+            if default_pref:
+                return default_pref
+            return cls.objects.filter(user__isnull=True, is_active=True).order_by("-updated_at").first()
+        except Exception:
+            return None
+
+    def get_gtts_lang(self) -> str:
+        lang = (self.language or "en").lower()
+        if lang.startswith("en"):
+            return "en"
+        if lang.startswith("fr"):
+            return "fr"
+        if lang.startswith("sw"):
+            return "sw"
+        return lang.split("-")[0] or "en"
+
+    def build_espeak_voice_spec(self) -> str:
+        base_lang = (self.language or "en-gb").strip() or "en-gb"
+        variant = (self.voice_variant or "").strip()
+        if not variant:
+            if self.voice_gender == self.GenderChoices.FEMALE:
+                variant = "f3"
+            elif self.voice_gender == self.GenderChoices.MALE:
+                variant = "m3"
+        if variant:
+            return f"{base_lang}+{variant}"
+        return base_lang
+
+    def get_espeak_amplitude(self) -> int:
+        vol = max(0.0, min(1.0, float(self.volume if self.volume is not None else 1.0)))
+        if vol <= 0.0:
+            return 0
+        return max(10, min(200, int(round(vol * 160))))
+
+    def build_spoken_text(self, message: str) -> str:
+        clean = (message or "").strip()
+        prefix = (self.speech_prefix or "").strip()
+        if prefix and clean and not clean.lower().startswith(prefix.lower()):
+            return f"{prefix} {clean}"
+        return clean
+
+    def profile_label(self) -> str:
+        return f"{self.get_language_display()} · {self.get_voice_gender_display()}"
+
+    @classmethod
+    def default_client_dict(cls) -> dict:
+        return {
+            "name": "Standard English Female (Offline)",
+            "enabled": True,
+            "engine_mode": cls.EngineMode.OFFLINE_ESPEAK,
+            "language": cls.LanguageChoices.EN_GB,
+            "voice_gender": cls.GenderChoices.FEMALE,
+            "voice_variant": "f3",
+            "browser_voice_name": "",
+            "speaking_rate_wpm": 140,
+            "pitch": 48,
+            "speech_rate": 0.88,
+            "speech_pitch": 0.96,
+            "volume": 1.0,
+            "play_chime": True,
+            "repeat_unread": True,
+            "speech_prefix": "",
+        }
+
+    def to_client_dict(self) -> dict:
+        wpm = max(80, min(300, int(self.speaking_rate_wpm or 160)))
+        pitch_val = max(0, min(99, int(self.pitch if self.pitch is not None else 50)))
+        vol = max(0.0, min(1.0, float(self.volume if self.volume is not None else 1.0)))
+        return {
+            "id": self.pk,
+            "name": self.name,
+            "enabled": bool(self.auto_voice_enabled and vol > 0.0),
+            "engine_mode": self.engine_mode,
+            "language": self.language,
+            "voice_gender": self.voice_gender,
+            "voice_variant": self.voice_variant,
+            "browser_voice_name": self.browser_voice_name,
+            "speaking_rate_wpm": wpm,
+            "pitch": pitch_val,
+            "speech_rate": round(max(0.5, min(2.0, wpm / 160.0)), 2),
+            "speech_pitch": round(max(0.1, min(2.0, pitch_val / 50.0)), 2),
+            "volume": round(vol, 2),
+            "play_chime": bool(self.play_chime_before_voice),
+            "repeat_unread": bool(self.repeat_unread_enabled),
+            "speech_prefix": self.speech_prefix or "",
+        }
+
+
+# ============================================================
 # 🎙️ LIGHTWEIGHT TEXT-TO-SPEECH (TTS) NOTIFICATION ENGINE
 # ============================================================
-def synthesize_simple_tts(message: str, lang: str = "en") -> tuple[bytes, str]:
+_GTTS_COOLDOWN_LOCK = threading.Lock()
+_GTTS_BACKOFF_UNTIL = 0.0
+_GTTS_BACKOFF_SECONDS = 300.0
+_GTTS_TIMEOUT_SECONDS = 2.0
+
+
+def _try_gtts_bounded(
+    clean_text: str,
+    lang: str = "en",
+    tld: str = "com",
+    slow: bool = False,
+    timeout: float = _GTTS_TIMEOUT_SECONDS,
+) -> Optional[tuple[bytes, str]]:
+    """Attempt gTTS within a strict wall-clock budget; back off when offline."""
+    global _GTTS_BACKOFF_UNTIL
+    with _GTTS_COOLDOWN_LOCK:
+        if time.monotonic() < _GTTS_BACKOFF_UNTIL:
+            return None
+
+    result: dict = {}
+
+    def _worker():
+        try:
+            from gtts import gTTS
+            fp = io.BytesIO()
+            tts = gTTS(text=clean_text, lang=lang or "en", tld=tld or "com", slow=bool(slow))
+            tts.write_to_fp(fp)
+            audio_bytes = fp.getvalue()
+            if audio_bytes and len(audio_bytes) > 100:
+                result["audio"] = (audio_bytes, "mp3")
+        except Exception as exc:
+            result["error"] = exc
+
+    thread = threading.Thread(target=_worker, daemon=True)
+    thread.start()
+    thread.join(timeout=timeout)
+
+    if thread.is_alive() or "audio" not in result:
+        with _GTTS_COOLDOWN_LOCK:
+            _GTTS_BACKOFF_UNTIL = time.monotonic() + _GTTS_BACKOFF_SECONDS
+        if "error" in result:
+            logger.debug("[TTS] gTTS unavailable (%s); backing off for %ss", result["error"], _GTTS_BACKOFF_SECONDS)
+        elif thread.is_alive():
+            logger.debug("[TTS] gTTS timed out after %ss; backing off for %ss", timeout, _GTTS_BACKOFF_SECONDS)
+        return None
+
+    return result["audio"]
+
+
+def _run_espeak_cli(
+    clean_text: str,
+    lang: str = "en",
+    voice_spec: Optional[str] = None,
+    speed: int = 160,
+    pitch: int = 50,
+    amplitude: int = 120,
+    word_gap: int = 1,
+) -> Optional[tuple[bytes, str]]:
+    """Synthesize offline WAV speech using espeak-ng or espeak CLI."""
+    binary = shutil.which("espeak-ng") or shutil.which("espeak")
+    if not binary:
+        return None
+
+    safe_speed = max(80, min(300, int(speed or 160)))
+    safe_pitch = max(0, min(99, int(pitch if pitch is not None else 50)))
+    safe_amp = max(0, min(200, int(amplitude if amplitude is not None else 120)))
+    safe_gap = max(0, min(20, int(word_gap if word_gap is not None else 1)))
+    chosen_voice = (voice_spec or lang or "en").strip()
+
+    tmp_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+            tmp_path = tmp.name
+        cmd = [
+            binary,
+            "-s", str(safe_speed),
+            "-p", str(safe_pitch),
+            "-a", str(safe_amp),
+            "-g", str(safe_gap),
+            "-v", chosen_voice,
+            "-w", tmp_path,
+            "--", clean_text,
+        ]
+        proc = subprocess.run(cmd, check=False, capture_output=True, timeout=15)
+        if proc.returncode != 0 and "en-ke" in chosen_voice.lower():
+            fallback_voice = chosen_voice.lower().replace("en-ke", "en-gb", 1)
+            if "+" in chosen_voice:
+                fallback_voice = f"en-gb+{chosen_voice.split('+', 1)[1]}"
+            cmd[cmd.index("-v") + 1] = fallback_voice
+            proc = subprocess.run(cmd, check=False, capture_output=True, timeout=15)
+        if proc.returncode != 0:
+            # Retry with base female voice if custom variant isn't present
+            proc = subprocess.run(
+                [binary, "-v", "en-gb+f3", "-s", str(safe_speed), "-p", str(safe_pitch), "-a", str(safe_amp), "-w", tmp_path, "--", clean_text],
+                check=False,
+                capture_output=True,
+                timeout=15,
+            )
+        if proc.returncode == 0 and os.path.exists(tmp_path):
+            with open(tmp_path, "rb") as f:
+                wav_bytes = f.read()
+            if wav_bytes.startswith(b"RIFF") and wav_bytes[8:12] == b"WAVE" and len(wav_bytes) > 44:
+                return wav_bytes, "wav"
+    except Exception as exc:
+        logger.debug("[TTS] espeak CLI synthesis failed: %s", exc)
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+    return None
+
+
+def synthesize_simple_tts(
+    message: str,
+    lang: str = "en",
+    voice_setting: Optional[VoiceSetting] = None,
+    speaker_user=None,
+) -> tuple[bytes, str]:
     """
-    Lightweight Text-To-Speech generator.
-    Uses standard gTTS for clean, natural speech (MP3) or local pyttsx3 fallback (WAV).
-    Extremely fast, zero heavy neural networks, zero voice cloning overhead.
+    Lightweight Text-To-Speech generator governed by active VoiceSetting.
+    Supports customizable online gTTS accents, offline espeak-ng pitch/speed/variants,
+    pyttsx3 fallback, and browser-only speech mode.
     Returns: (audio_bytes, format_extension)
     """
-    clean_text = (message or "").strip()
+    setting = voice_setting or VoiceSetting.get_active_for_user(speaker_user)
+    clean_text = setting.build_spoken_text(message) if setting else (message or "").strip()
     if not clean_text:
         return b"", "mp3"
 
-    # 1. Primary: gTTS (lightweight Google Text-to-Speech)
-    try:
-        from gtts import gTTS
-        fp = io.BytesIO()
-        tts = gTTS(text=clean_text, lang=lang, slow=False)
-        tts.write_to_fp(fp)
-        audio_bytes = fp.getvalue()
-        if audio_bytes and len(audio_bytes) > 100:
-            return audio_bytes, "mp3"
-    except Exception as gtts_err:
-        logger.debug("[TTS] gTTS skipped or unavailable: %s", gtts_err)
+    engine_mode = setting.engine_mode if setting else VoiceSetting.EngineMode.OFFLINE_ESPEAK
+    if engine_mode == VoiceSetting.EngineMode.BROWSER_ONLY:
+        return b"", "mp3"
 
-    # 2. Local speech-engine fallback for connected application workers
+    gtts_lang = setting.get_gtts_lang() if setting else lang
+    gtts_tld = setting.gtts_tld if setting else VoiceSetting.GTtsTldChoices.UK
+    gtts_slow = bool(setting and setting.speaking_rate_wpm <= 115)
+
+    voice_spec = setting.build_espeak_voice_spec() if setting else "en-gb+f3"
+    speed = setting.speaking_rate_wpm if setting else 140
+    pitch = setting.pitch if setting else 48
+    amplitude = setting.get_espeak_amplitude() if setting else 160
+    word_gap = setting.word_gap_ms if setting else 1
+
+    # 1. Online gTTS when engine mode permits
+    if engine_mode != VoiceSetting.EngineMode.OFFLINE_ESPEAK:
+        gtts_result = _try_gtts_bounded(
+            clean_text,
+            lang=gtts_lang,
+            tld=gtts_tld,
+            slow=gtts_slow,
+        )
+        if gtts_result:
+            return gtts_result
+
+    # 2. Offline Linux/container speech engine: espeak-ng / espeak CLI
+    espeak_result = _run_espeak_cli(
+        clean_text,
+        lang=gtts_lang,
+        voice_spec=voice_spec,
+        speed=speed,
+        pitch=pitch,
+        amplitude=amplitude,
+        word_gap=word_gap,
+    )
+    if espeak_result:
+        return espeak_result
+
+    # 3. Local pyttsx3 fallback (e.g., Windows SAPI5 environments)
+    tmp_path = ""
     try:
         import pyttsx3
         engine = pyttsx3.init()
+        try:
+            engine.setProperty("rate", speed)
+            if setting:
+                engine.setProperty("volume", max(0.0, min(1.0, float(setting.volume))))
+        except Exception:
+            pass
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
             tmp_path = tmp.name
-        try:
-            engine.save_to_file(clean_text, tmp_path)
-            engine.runAndWait()
-            with open(tmp_path, "rb") as f:
-                wav_bytes = f.read()
-            if wav_bytes.startswith(b"RIFF") and wav_bytes[8:12] == b"WAVE":
-                return wav_bytes, "wav"
-        finally:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
+        engine.save_to_file(clean_text, tmp_path)
+        engine.runAndWait()
+        with open(tmp_path, "rb") as f:
+            wav_bytes = f.read()
+        if wav_bytes.startswith(b"RIFF") and wav_bytes[8:12] == b"WAVE" and len(wav_bytes) > 44:
+            return wav_bytes, "wav"
     except Exception as pyttsx_err:
         logger.debug("[TTS] Local speech-engine fallback skipped or unavailable: %s", pyttsx_err)
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
     return b"", "mp3"
 
 
 def synthesize_alert_audio(message: str, **kwargs) -> tuple[bytes, bool]:
     """Backward-compatible helper returning (audio_bytes, is_cloned=False)."""
-    audio_bytes, _ = synthesize_simple_tts(message)
+    audio_bytes, _ = synthesize_simple_tts(
+        message,
+        voice_setting=kwargs.get("voice_setting"),
+        speaker_user=kwargs.get("speaker_user"),
+    )
     return audio_bytes, False
 
 
@@ -509,7 +960,12 @@ class VoiceAlert(models.Model):
 
     @property
     def profile_audio_ready(self):
-        return bool(self.audio_file)
+        if not self.audio_file or not self.audio_file.name:
+            return False
+        try:
+            return bool(self.audio_file.storage.exists(self.audio_file.name))
+        except Exception:
+            return bool(self.audio_file)
 
     @classmethod
     def generate_persistent_voice_alert(
@@ -520,6 +976,8 @@ class VoiceAlert(models.Model):
         alert_state: Optional[AlertState] = None,
         source_key: Optional[str] = None,
         speaker_user: Optional[User] = None,
+        voice_setting: Optional[VoiceSetting] = None,
+        force_regenerate: bool = False,
         **kwargs,
     ) -> Optional["VoiceAlert"]:
         """
@@ -530,13 +988,19 @@ class VoiceAlert(models.Model):
             return None
 
         existing = cls.objects.filter(source_key=source_key).first() if source_key else None
-        if existing and existing.profile_audio_ready:
+        if existing and existing.profile_audio_ready and not force_regenerate:
             return existing
 
-        audio_bytes, ext = synthesize_simple_tts(clean_message)
+        active_setting = voice_setting or VoiceSetting.get_active_for_user(speaker_user)
+        audio_bytes, ext = synthesize_simple_tts(
+            clean_message,
+            voice_setting=active_setting,
+            speaker_user=speaker_user,
+        )
 
         alert_uuid = existing.uuid if existing else uuid.uuid4()
-        filename = f"tts_alert_{alert_uuid.hex[:12]}.{ext}"
+        cache_bust = f"_{int(time.time())}" if force_regenerate else ""
+        filename = f"tts_alert_{alert_uuid.hex[:12]}{cache_bust}.{ext}"
 
         voice_alert = existing or cls(uuid=alert_uuid, source_key=source_key)
         previous_audio_name = voice_alert.audio_file.name if voice_alert.audio_file else ""
@@ -549,6 +1013,8 @@ class VoiceAlert(models.Model):
 
         if audio_bytes:
             voice_alert.audio_file.save(filename, ContentFile(audio_bytes), save=False)
+        elif force_regenerate:
+            voice_alert.audio_file = ""
 
         try:
             with transaction.atomic():

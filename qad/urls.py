@@ -7,6 +7,7 @@ from django.http import HttpResponse
 from django.core.cache import cache
 from django.db import connection
 from django.views.generic import RedirectView
+from django.views.static import serve as media_serve
 
 import json
 import os
@@ -151,3 +152,13 @@ if settings.DEBUG:
         settings.MEDIA_URL,
         document_root=settings.MEDIA_ROOT
     )
+else:
+    # Ensure uploaded voice alerts (/media/voice_alerts/...) and media remain playable
+    # when traffic reaches Django directly (e.g., kubectl port-forward to qad-web:8000).
+    urlpatterns += [
+        re_path(
+            r"^media/(?P<path>.*)$",
+            media_serve,
+            {"document_root": settings.MEDIA_ROOT},
+        ),
+    ]

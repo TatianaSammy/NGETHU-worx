@@ -23,17 +23,11 @@ from .models import (
     ChemicalAnalysisRequest,
     ChemicalBatch,
     ChemicalBatchInspection,
-    ChemicalBatchHold,
     ChemicalInspectionCommitteeMember,
+    CHEMICAL_INSPECTION_AUTOMATIC_CHECKLIST,
     CHEMICAL_INSPECTION_CHECKLIST,
     CHEMICAL_INSPECTION_OPTIONAL_CHECKLIST,
-    ChemicalLabComparisonResult,
-    ChemicalLabReferral,
-    ChemicalMethodQualityPlan,
-    ChemicalMethodQCControl,
-    ChemicalQCCheckResult,
     ChemicalOOSInvestigation,
-    ChemicalKEBSReferral,
     ChemicalCertApprover,
     ChemicalCoA,
     ChemicalLocation,
@@ -562,6 +556,12 @@ def _normalise_input_definitions(
                     _input_definition_value(definition, "help_text", "") or ""
                 ).strip(),
                 "choices": choices,
+                "uses_standardization": bool(
+                    _input_definition_value(definition, "uses_standardization", False)
+                ),
+                "standardization_value": str(
+                    _input_definition_value(definition, "standardization_value", "") or ""
+                ).strip(),
             }
         )
 
@@ -889,7 +889,6 @@ class ChemicalSpecificationForm(forms.ModelForm):
         model = ChemicalSpecification
         fields = (
             "chemical",
-            "treatment_plant",
             "parameter_name",
             "version",
             "min_limit",
@@ -935,40 +934,10 @@ class ChemicalSpecificationForm(forms.ModelForm):
             "name"
         )
 
-        plants = TreatmentPlant.objects.order_by(
-            "name"
-        )
-
-        if self.treatment_plant is not None:
-            plants = plants.filter(
-                pk=_plant_id(
-                    self.treatment_plant
-                )
-            )
-
-        self.fields[
-            "treatment_plant"
-        ].queryset = plants
-
-        if self.treatment_plant is not None:
-            self.fields[
-                "treatment_plant"
-            ].initial = self.treatment_plant
-
         apply_field_classes(self)
 
     def clean(self):
         cleaned = super().clean()
-
-        plant = cleaned.get(
-            "treatment_plant"
-        )
-
-        if plant:
-            _validate_plant_access(
-                self.user,
-                plant,
-            )
 
         minimum = cleaned.get(
             "min_limit"
@@ -1029,29 +998,16 @@ class ChemicalSpecificationRemarkForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         queryset = ChemicalSpecification.objects.select_related(
             "chemical",
-            "treatment_plant",
         ).order_by(
             "chemical__name",
             "parameter_name",
             "-version",
         )
-        queryset = _scope_plant_queryset(
-            queryset,
-            user=user,
-            treatment_plant=treatment_plant,
-        )
         self.fields["specification"].queryset = queryset
         apply_field_classes(self)
 
     def clean(self):
-        cleaned = super().clean()
-        specification = cleaned.get("specification")
-        if specification is not None:
-            _validate_plant_access(
-                self.user,
-                specification.treatment_plant,
-            )
-        return cleaned
+        return super().clean()
 
 
 class PackagingStatusForm(forms.ModelForm):
@@ -1636,16 +1592,14 @@ class ChemicalBatchReceiptForm(forms.ModelForm):
 
         if (
             chemical
-            and plant
             and not ChemicalSpecification.current_for(ChemicalSpecification.objects.filter(
                 chemical=chemical,
-                treatment_plant=plant,
                 is_required=True,
             )).exists()
         ):
             self._form_warnings = [
                 "No required analytical specifications are configured "
-                "for this chemical at the selected treatment plant."
+                "for this chemical."
             ]
 
         return cleaned
@@ -1922,54 +1876,10 @@ class ChemicalAnalysisRequestForm(forms.ModelForm):
 
 
 class ChecklistForm(forms.ModelForm):
-    net_weight = forms.DecimalField(
-        required=True,
-        min_value=Decimal("0.1"),
-        max_digits=12,
-        decimal_places=1,
-        widget=forms.NumberInput(attrs={"min": "0.1", "step": "0.1"}),
-    )
-
     class Meta:
         model = ChecklistForWaterTreatmentChemicalAnalysis
-        fields = (
-            "manufacturer_name_indicated",
-            "chemical_name_on_label",
-            "min_mass_indicated",
-            "grade",
-            "manufacture_date",
-            "expiry_date",
-            "chemical_label_photo",
-            "storage_conditions",
-            "net_weight",
-            "country_of_origin",
-            "handling_instructions",
-            "is_oxidizing",
-            "is_corrosive",
-            "may_cause_fire",
-            "contact_with_acids_liberates_toxic_gas",
-            "causes_burns",
-            "keep_out_of_reach_of_children",
-            "contact_with_eyes_action",
-            "fire_action_requires_respiratory_equipment",
-        )
-        widgets = {
-            "manufacture_date": forms.DateInput(
-                attrs={"type": "date"}
-            ),
-            "expiry_date": forms.DateInput(
-                attrs={"type": "date"}
-            ),
-            "net_weight": forms.NumberInput(
-                attrs={
-                    "min": "0",
-                    "step": "any",
-                }
-            ),
-            "handling_instructions": forms.Textarea(
-                attrs={"rows": 3}
-            ),
-        }
+        fields = ("records_verified",)
+        labels = {"records_verified": "I confirm the batch records are correct"}
 
     def __init__(
         self,
@@ -1990,120 +1900,17 @@ class ChecklistForm(forms.ModelForm):
             **kwargs,
         )
 
-        self.fields["chemical_label_photo"].required = True
-        for field_name in ("manufacture_date", "expiry_date", "storage_conditions", "net_weight"):
-            self.fields[field_name].required = True
-        self.fields["chemical_label_photo"].help_text = (
-            "Upload a clear photo of the container label with the expiry date visible."
-        )
-
-        # The analysis request is workflow context, not a user-editable field.
-        # Set it on the model instance before ModelForm validation so the
-        # model's clean() method can validate the checklist against its batch.
-        # Otherwise it raises a field error for this excluded FK and Django
-        # raises ValueError because the form has no such field.
         if request is not None:
             self.instance.chemical_analysis_request = request
         if self.batch is not None:
-            # The chemical identity comes from the confirmed receipt and is
-            # never re-selected during the analyst checklist.
             self.instance.chemical = self.batch.chemical
-
-        if request is not None and request.batch_id:
-            inspection = (
-                request.batch.inspections
-                .filter(status=ChemicalBatchInspection.Status.PASS)
-                .order_by("-attempt")
-                .first()
-            )
-            if inspection is not None:
-                captured_fields = {
-                    "manufacture_date": inspection.manufacture_date,
-                    "expiry_date": inspection.expiry_date,
-                    "storage_conditions": inspection.observed_storage_conditions,
-                }
-                for field_name, captured_value in captured_fields.items():
-                    if captured_value:
-                        self.initial[field_name] = captured_value
-                        setattr(self.instance, field_name, captured_value)
-                        self.fields[field_name].disabled = True
-
-                inspected_weight = inspection.declared_package_weight
-                if inspected_weight:
-                    inspected_weight = Decimal(str(inspected_weight)).quantize(Decimal("0.1"))
-                    self.initial["net_weight"] = inspected_weight
-                    self.instance.net_weight = inspected_weight
-                    self.fields["net_weight"].disabled = True
-        if (
-            self.batch is not None
-            and self.batch.package_weight is not None
-            and not self.fields["net_weight"].disabled
-        ):
-            package_weight = Decimal(str(self.batch.package_weight)).quantize(Decimal("0.1"))
-            self.initial["net_weight"] = package_weight
-            self.instance.net_weight = package_weight
-            self.fields["net_weight"].disabled = True
-
-        if not self.instance.pk:
-            self.fields[
-                "country_of_origin"
-            ].initial = "KE"
-
         apply_field_classes(self)
 
     def clean(self):
         cleaned = super().clean()
 
-        manufacture = cleaned.get(
-            "manufacture_date"
-        )
-        expiry = cleaned.get(
-            "expiry_date"
-        )
-        weight = cleaned.get(
-            "net_weight"
-        )
-
-        if (
-            manufacture
-            and manufacture > timezone.localdate()
-        ):
-            self.add_error(
-                "manufacture_date",
-                "Manufacture date cannot be in the future.",
-            )
-
-        if (
-            manufacture
-            and expiry
-            and expiry <= manufacture
-        ):
-            self.add_error(
-                "expiry_date",
-                "Expiry date must be later than manufacture date.",
-            )
-
-        if weight is None or weight <= 0:
-            self.add_error(
-                "net_weight",
-                "Net weight must be greater than zero.",
-            )
-
-        if self.analysis_request is not None:
-            chemical = cleaned.get(
-                "chemical"
-            )
-
-            if (
-                chemical
-                and chemical.pk
-                != self.analysis_request.batch.chemical_id
-            ):
-                self.add_error(
-                    "chemical",
-                    "Checklist chemical must match the batch chemical.",
-                )
-
+        if not cleaned.get("records_verified"):
+            self.add_error("records_verified", "Confirm the batch records before continuing.")
         return cleaned
 
     def save(self, commit=True):
@@ -2256,7 +2063,6 @@ class BatchTestResultForm(forms.ModelForm):
                 queryset = ChemicalSpecification.current_for(
                     ChemicalSpecification.objects.filter(
                         chemical_id=self.batch.chemical_id,
-                        treatment_plant_id=self.batch.treatment_plant_id,
                         is_required=True,
                     ).select_related("chemical", "method")
                 )
@@ -2301,15 +2107,6 @@ class BatchTestResultForm(forms.ModelForm):
             if parameter.chemical_id != self.batch.chemical_id:
                 raise ValidationError(
                     "The parameter does not belong to this chemical."
-                )
-
-            if (
-                self.batch.treatment_plant_id
-                and parameter.treatment_plant_id
-                != self.batch.treatment_plant_id
-            ):
-                raise ValidationError(
-                    "The parameter is not configured for this treatment plant."
                 )
 
         return parameter
@@ -2719,6 +2516,15 @@ class DynamicChemicalAnalysisInputForm(forms.Form):
         }
 
 
+class StandardizationChoiceField(forms.ModelChoiceField):
+    def label_from_instance(self, obj):
+        return (
+            f"{obj.titrant.rname} ({obj.actual_normality} N) · "
+            f"reference {obj.standard.rname} ({obj.standard_normality} N) · "
+            f"{obj.preparation_date:%Y-%m-%d}"
+        )
+
+
 class FormulaDrivenChemicalAnalysisForm(forms.Form):
     """Collect method measurements and leave result/status calculation to the system."""
 
@@ -2743,10 +2549,72 @@ class FormulaDrivenChemicalAnalysisForm(forms.Form):
             self.setup_errors.append(
                 "No analytical method is assigned to this specification. Configure its method before recording results."
             )
+        from .assay_procedures import is_alumina_parameter, is_ph_parameter, ph_reading_definition
+
+        self.is_ph_measurement = is_ph_parameter(parameter)
+        self.is_alumina_measurement = is_alumina_parameter(parameter)
         definitions = _normalise_input_definitions(
             method.get_input_definitions() if method is not None else None
         )
+        self.ph_input_name = None
+        if self.is_ph_measurement:
+            ph_definition = ph_reading_definition(definitions)
+            if ph_definition is None:
+                self.setup_errors.append(
+                    "The pH method must define one stabilized pH meter reading input."
+                )
+                definitions = []
+            else:
+                definitions = [ph_definition]
+                self.ph_input_name = ph_definition["name"]
         self.input_names = []
+        self.standardization_input_names = [
+            d["name"] for d in definitions
+            if d.get("uses_standardization") and not self.is_ph_measurement
+        ]
+        self.standardization_input_definitions = {
+            d["name"]: d for d in definitions
+            if d.get("uses_standardization") and not self.is_ph_measurement
+        }
+        self.standardization_mandatory = bool(
+            self.standardization_input_names and self.is_alumina_measurement
+        )
+
+        if self.standardization_input_names and not self.is_ph_measurement:
+            try:
+                from standardization.models import Standardization
+
+                std_qs = Standardization.objects.select_related("titrant", "standard").order_by(
+                    "-preparation_date", "-created_at", "-pk"
+                )
+                std_map = {
+                    str(item.pk): {
+                        "actual_normality": str(item.actual_normality) if item.actual_normality is not None else "",
+                        "standard_normality": str(item.standard_normality) if item.standard_normality is not None else "",
+                    }
+                    for item in std_qs
+                }
+                select_attrs = {"data-std-normalities": json.dumps(std_map)}
+                if self.standardization_mandatory:
+                    select_attrs["required"] = "required"
+                self.fields["standardization"] = StandardizationChoiceField(
+                    queryset=std_qs,
+                    required=self.standardization_mandatory,
+                    empty_label=(
+                        "Select a Standardization record"
+                        if self.standardization_mandatory
+                        else "Manual normality entry (or select a Standardization)"
+                    ),
+                    label="Reagent standardization (Standardization app)",
+                    help_text=(
+                        "Select a saved Standardization record (required)."
+                        if self.standardization_mandatory
+                        else "Select a Standardization record to auto-fill normality, or enter the normality manually below."
+                    ),
+                    widget=forms.Select(attrs=select_attrs),
+                )
+            except Exception:
+                pass
 
         for definition in definitions:
             name = definition["name"]
@@ -2760,33 +2628,36 @@ class FormulaDrivenChemicalAnalysisForm(forms.Form):
             help_text = definition["help_text"]
             minimum = definition["min_value"]
             maximum = definition["max_value"]
+            uses_std = bool(definition.get("uses_standardization"))
+            attrs = {"step": "any"}
+            if uses_std:
+                attrs["data-standardization-target"] = (
+                    definition.get("standardization_value") or "actual_normality"
+                )
+                if self.standardization_mandatory:
+                    attrs["readonly"] = "readonly"
+            if self.is_ph_measurement and name == self.ph_input_name:
+                attrs.update({"data-ph-reading": "true", "min": "0", "max": "14"})
             self.fields[name] = forms.DecimalField(
-                required=True,
-                label=label,
+                required=True if self.is_ph_measurement else not uses_std,
+                label=("Stabilized pH meter reading (pH)" if self.is_ph_measurement else label),
                 help_text=help_text,
                 max_digits=20,
                 decimal_places=8,
-                min_value=Decimal(str(minimum)) if minimum is not None else None,
-                max_value=Decimal(str(maximum)) if maximum is not None else None,
-                widget=forms.NumberInput(attrs={"step": "any"}),
+                min_value=(Decimal("0") if self.is_ph_measurement else Decimal(str(minimum)) if minimum is not None else None),
+                max_value=(Decimal("14") if self.is_ph_measurement else Decimal(str(maximum)) if maximum is not None else None),
+                widget=forms.NumberInput(attrs=attrs),
             )
             self.input_names.append(name)
 
-        self.fields["reference_standard_name"] = forms.CharField(required=False, max_length=180, label="Reference standard")
-        self.fields["reference_standard_lot"] = forms.CharField(required=False, max_length=120, label="Reference standard lot")
-        self.fields["reagent_lot_numbers"] = forms.CharField(required=False, max_length=500, label="Reagent lot numbers")
-        self.fields["expanded_uncertainty"] = forms.DecimalField(required=False, min_value=0, max_digits=24, decimal_places=12, label="Expanded measurement uncertainty")
-        self.fields["uncertainty_coverage_factor"] = forms.DecimalField(required=False, min_value=Decimal("0.0001"), max_digits=8, decimal_places=4, initial=Decimal("2"), label="Uncertainty coverage factor (k)")
-        quality_plan = (
-            ChemicalMethodQualityPlan.current_for(method, batch.treatment_plant if batch else None)
-            if method is not None else None
-        )
-        if quality_plan:
-            self.fields["reference_standard_lot"].required = quality_plan.require_reference_standard_lot
-            self.fields["reagent_lot_numbers"].required = quality_plan.require_reagent_lot_numbers
-            self.fields["expanded_uncertainty"].required = quality_plan.require_measurement_uncertainty
+        if not self.is_ph_measurement and not self.is_alumina_measurement:
+            self.fields["reference_standard_name"] = forms.CharField(required=False, max_length=180, label="Reference standard")
+            self.fields["reference_standard_lot"] = forms.CharField(required=False, max_length=120, label="Reference standard lot")
+            self.fields["reagent_lot_numbers"] = forms.CharField(required=False, max_length=500, label="Reagent lot numbers")
+            self.fields["expanded_uncertainty"] = forms.DecimalField(required=False, min_value=0, max_digits=24, decimal_places=12, label="Expanded measurement uncertainty")
+            self.fields["uncertainty_coverage_factor"] = forms.DecimalField(required=False, min_value=Decimal("0.0001"), max_digits=8, decimal_places=4, initial=Decimal("2"), label="Uncertainty coverage factor (k)")
 
-        if parameter is not None and parameter.requires_instrument:
+        if parameter is not None and not self.is_alumina_measurement and (parameter.requires_instrument or self.is_ph_measurement):
             try:
                 from .inventory_instruments import inventory_equipment_queryset
 
@@ -2810,12 +2681,38 @@ class FormulaDrivenChemicalAnalysisForm(forms.Form):
                 "This formula based method has no input measurements configured. "
                 "Configure its input fields before recording results."
             )
+        self.ph_reading_field = self[self.ph_input_name] if self.ph_input_name in self.fields else None
         apply_field_classes(self)
 
     def clean(self):
         cleaned = super().clean()
         if self.setup_errors:
             raise ValidationError(self.setup_errors)
+        standardization = cleaned.get("standardization")
+        if self.standardization_mandatory and standardization is None:
+            self.add_error(
+                "standardization",
+                "Select a saved Standardization record before submitting.",
+            )
+            return cleaned
+        for name in getattr(self, "standardization_input_names", []):
+            definition = self.standardization_input_definitions.get(name, {})
+            source = definition.get("standardization_value") or "actual_normality"
+            if standardization is not None:
+                value = getattr(standardization, source, None)
+                if value is not None:
+                    # Once a record is selected, persist the exact value from
+                    # that record so the linked standardization and method
+                    # inputs cannot silently disagree.
+                    cleaned[name] = value
+                    continue
+                self.add_error(
+                    name,
+                    f"The selected Standardization record has no {source.replace('_', ' ')} value.",
+                )
+                continue
+            if cleaned.get(name) is None:
+                self.add_error(name, "Enter this value or select a Standardization record.")
         return cleaned
 
     def as_input_dictionary(self):
@@ -3010,88 +2907,38 @@ class QAReviewForm(forms.Form):
         )
 
         self.requires_local_repeat = False
-        self.requires_interlaboratory_review = False
         if self.process is not None and self.process.failed_tests.exists():
-            failed_parameter_ids = list(self.process.failed_tests.values_list("parameter_id", flat=True))
-            comparisons = ChemicalLabComparisonResult.objects.filter(
-                process=self.process,
-                treatment_plant_id=self.process.batch.treatment_plant_id,
-                parameter_id__in=failed_parameter_ids,
+            self.requires_local_repeat = True
+            analysts = chemical_analysis_analyst_queryset(
+                treatment_plant=self.process.batch.treatment_plant,
+                batch=self.process.batch,
+                analysis_request=self.process.analysis_request if self.process.analysis_request_id else None,
             )
-            latest_qc_status = {}
-            for qc in self.process.qc_checks.order_by("control_id", "parameter_id", "-run_number", "-pk"):
-                latest_qc_status.setdefault((qc.control_id, qc.parameter_id), qc.status)
-            failed_qc_parameter_ids = {
-                parameter_id
-                for (_, parameter_id), status in latest_qc_status.items()
-                if status != ChemicalQCCheckResult.Status.PASS
-            }
-            self.requires_local_repeat = bool(set(failed_parameter_ids) & failed_qc_parameter_ids) or any(
-                not comparisons.filter(parameter_id=parameter_id, source=ChemicalLabComparisonResult.Source.ORIGINAL).exists()
-                or not comparisons.filter(parameter_id=parameter_id, source=ChemicalLabComparisonResult.Source.REASSIGNMENT).exists()
-                for parameter_id in failed_parameter_ids
+            retest_analysts = permission_user_queryset(
+                "ca.perform_chemical_retest",
+                treatment_plant=self.process.batch.treatment_plant,
             )
-            if self.requires_local_repeat:
-                analysts = chemical_analysis_analyst_queryset(
-                    treatment_plant=self.process.batch.treatment_plant,
-                    batch=self.process.batch,
-                    analysis_request=self.process.analysis_request if self.process.analysis_request_id else None,
-                )
-                retest_analysts = permission_user_queryset(
-                    "ca.perform_chemical_retest",
-                    treatment_plant=self.process.batch.treatment_plant,
-                )
-                failed_analyst_ids = self.process.failed_tests.values_list("analyst_id", flat=True)
-                analysts = analysts.filter(
-                    assigned_treatment_plant_id=self.process.batch.treatment_plant_id
-                ).filter(
-                    pk__in=retest_analysts.values("pk")
-                ).exclude(is_superuser=True).exclude(pk__in=failed_analyst_ids).exclude(pk=getattr(self.user, "pk", None))
-                self.fields["replacement_analyst"] = forms.ModelChoiceField(
-                    queryset=analysts,
-                    required=False,
-                    label="Replacement analyst",
-                    help_text="The selected qualified analyst at this plant must differ from every analyst who recorded a current failed result.",
-                )
-                self.fields["replacement_analyst"].label_from_instance = lambda analyst: (
-                    f"{analyst.full_name} · @{analyst.get_username()}" if analyst.full_name else analyst.get_username()
-                )
-                if analysts.exists():
-                    self.fields["decision"].choices = [
-                        ("REASSIGN", "Reassign failed parameters to another analyst"),
-                    ]
-                else:
-                    self.fields["decision"].choices = [("REJECT", "Reject the batch")]
-            else:
-                self.requires_interlaboratory_review = True
-                target_plants = (
-                    TreatmentPlant.objects.filter(laboratory__isnull=False)
-                    .exclude(pk=self.process.batch.treatment_plant_id)
-                    .exclude(pk__in=self.process.interlaboratory_referrals.values("treatment_plant_id"))
-                    .order_by("name")
-                )
-                eligible_plant_ids = [
-                    plant.pk
-                    for plant in target_plants
-                    if permission_user_queryset(
-                        "ca.record_chemical_result",
-                        treatment_plant=plant,
-                    ).filter(assigned_treatment_plant_id=plant.pk).exclude(is_superuser=True).exists()
+            failed_analyst_ids = self.process.failed_tests.values_list("analyst_id", flat=True)
+            analysts = analysts.filter(
+                assigned_treatment_plant_id=self.process.batch.treatment_plant_id
+            ).filter(
+                pk__in=retest_analysts.values("pk")
+            ).exclude(is_superuser=True).exclude(pk__in=failed_analyst_ids).exclude(pk=getattr(self.user, "pk", None))
+            self.fields["replacement_analyst"] = forms.ModelChoiceField(
+                queryset=analysts,
+                required=False,
+                label="Replacement analyst",
+                help_text="The repeat must be performed by a qualified analyst who did not record the failed result.",
+            )
+            self.fields["replacement_analyst"].label_from_instance = lambda analyst: (
+                f"{analyst.full_name} · @{analyst.get_username()}" if analyst.full_name else analyst.get_username()
+            )
+            if analysts.exists():
+                self.fields["decision"].choices = [
+                    ("REASSIGN", "Repeat failed parameters with another analyst"),
                 ]
-                target_plants = target_plants.filter(pk__in=eligible_plant_ids)
-                if target_plants.exists():
-                    self.fields["decision"].choices = [
-                        ("REFER_INTERLAB", "Forward persistent failures to other plant laboratories"),
-                    ]
-                else:
-                    self.fields["decision"].choices = [("REJECT", "Reject the batch")]
-                self.fields["laboratories"] = forms.ModelMultipleChoiceField(
-                    queryset=target_plants,
-                    required=False,
-                    label="Independent laboratories",
-                    help_text="Select other treatment-plant laboratories to independently test every persistent failure.",
-                    widget=forms.CheckboxSelectMultiple(),
-                )
+            else:
+                self.fields["decision"].choices = [("REJECT", "Reject the batch")]
         elif self.process is not None:
             self.fields["decision"].choices = [
                 ("PASS", "Accept analysis"),
@@ -3138,13 +2985,9 @@ class QAReviewForm(forms.Form):
                 )
 
         if decision == "REASSIGN" and not self.requires_local_repeat:
-            raise ValidationError("Every persistent failed parameter already has an independent local repeat.")
+            raise ValidationError("There are no failed results requiring a repeat.")
         if decision == "REASSIGN" and not cleaned.get("replacement_analyst"):
             self.add_error("replacement_analyst", "Choose a different qualified analyst for the repeat analysis.")
-        if decision == "REFER_INTERLAB" and not self.requires_interlaboratory_review:
-            raise ValidationError("Repeat each failed parameter with another local analyst before interlaboratory referral.")
-        if decision == "REFER_INTERLAB" and not cleaned.get("laboratories"):
-            self.add_error("laboratories", "Select at least one other treatment-plant laboratory.")
 
         if self.process is not None and self.process.failed_tests.exists():
             if not (cleaned.get("assignable_cause") or "").strip():
@@ -3159,7 +3002,6 @@ class QAReviewForm(forms.Form):
                 "CAPA",
                 "REJECT",
                 "REASSIGN",
-                "REFER_INTERLAB",
             }
             and not (
                 cleaned.get(
@@ -3413,282 +3255,6 @@ class RetestForm(forms.Form):
         return cleaned
 
 
-class ChemicalInterlaboratorySubmissionForm(forms.Form):
-    submission_remarks = forms.CharField(
-        required=False,
-        max_length=3000,
-        label="Laboratory notes",
-        widget=forms.Textarea(attrs={"rows": 3}),
-    )
-
-    def __init__(self, *args, referral=None, user=None, **kwargs):
-        self.referral = referral
-        self.user = user
-        super().__init__(*args, **kwargs)
-        self.parameters = []
-        if referral is not None:
-            parameter_ids = [int(value) for value in referral.parameter_ids]
-            self.parameters = list(
-                ChemicalSpecification.objects.filter(pk__in=parameter_ids)
-                .select_related("chemical")
-                .order_by("parameter_name", "pk")
-            )
-        from .inventory_instruments import inventory_equipment_queryset
-        equipment = inventory_equipment_queryset(getattr(referral, "treatment_plant_id", None))
-
-        for parameter in self.parameters:
-            suffix = str(parameter.pk)
-            self.fields[f"value_{suffix}"] = forms.DecimalField(
-                required=False,
-                max_digits=26,
-                decimal_places=12,
-                label=f"{parameter.parameter_name} — reading ({parameter.unit})",
-            )
-            self.fields[f"text_{suffix}"] = forms.CharField(
-                required=False,
-                max_length=255,
-                label=f"{parameter.parameter_name} — textual result",
-            )
-            self.fields[f"status_{suffix}"] = forms.ChoiceField(
-                required=False,
-                choices=(("", "Select outcome"), ("PASS", "Pass"), ("FAIL", "Fail"), ("NA", "Not applicable")),
-                label=f"{parameter.parameter_name} — outcome when numerical limits do not apply",
-            )
-            quality_plan = (
-                ChemicalMethodQualityPlan.current_for(parameter.method, referral.treatment_plant)
-                if parameter.method_id else None
-            )
-            comparison_rule = (referral.comparison_rules_snapshot or {}).get(suffix, {})
-            self.fields[f"standard_{suffix}"] = forms.CharField(required=False, max_length=180, label=f"{parameter.parameter_name} — reference standard")
-            self.fields[f"standard_lot_{suffix}"] = forms.CharField(
-                required=bool(comparison_rule.get("require_reference_standard_lot", quality_plan and quality_plan.require_reference_standard_lot)),
-                max_length=120,
-                label=f"{parameter.parameter_name} — reference-standard lot",
-            )
-            self.fields[f"reagent_lots_{suffix}"] = forms.CharField(
-                required=bool(comparison_rule.get("require_reagent_lot_numbers", quality_plan and quality_plan.require_reagent_lot_numbers)),
-                max_length=500,
-                label=f"{parameter.parameter_name} — reagent lot numbers",
-            )
-            self.fields[f"uncertainty_{suffix}"] = forms.DecimalField(
-                required=bool(comparison_rule.get("require_measurement_uncertainty", quality_plan and quality_plan.require_measurement_uncertainty)),
-                min_value=0,
-                max_digits=24,
-                decimal_places=12,
-                label=f"{parameter.parameter_name} — expanded uncertainty",
-            )
-            self.fields[f"coverage_{suffix}"] = forms.DecimalField(
-                required=False,
-                min_value=Decimal("0.0001"),
-                max_digits=8,
-                decimal_places=4,
-                initial=comparison_rule.get("uncertainty_coverage_factor") or (quality_plan.uncertainty_coverage_factor if quality_plan else Decimal("2")),
-                label=f"{parameter.parameter_name} — coverage factor (k)",
-            )
-            if parameter.requires_instrument:
-                self.fields[f"inventory_equipment_{suffix}"] = InventoryEquipmentChoiceField(
-                    queryset=equipment,
-                    required=True,
-                    label=f"{parameter.parameter_name} — Inventory laboratory equipment",
-                )
-        apply_field_classes(self)
-
-    def clean(self):
-        cleaned = super().clean()
-        _require_active_user(self.user, "An active analyst at the receiving laboratory is required.")
-        _require_permission(self.user, "ca.record_chemical_result", "You do not have permission to submit laboratory results.")
-        if self.referral is None:
-            raise ValidationError("A laboratory referral is required.")
-        _validate_plant_access(self.user, self.referral.treatment_plant)
-        if self.referral.status != ChemicalLabReferral.Status.PENDING:
-            raise ValidationError("This referral has already been submitted or closed.")
-        for parameter in self.parameters:
-            suffix = str(parameter.pk)
-            value = cleaned.get(f"value_{suffix}")
-            text = (cleaned.get(f"text_{suffix}") or "").strip()
-            status = cleaned.get(f"status_{suffix}") or ""
-            has_limits = parameter.min_limit is not None or parameter.max_limit is not None
-            if value is None and not text:
-                self.add_error(f"value_{suffix}", "Enter a numerical or textual result for this parameter.")
-            if (value is None or not has_limits) and not status:
-                self.add_error(f"status_{suffix}", "Select the laboratory outcome for this parameter.")
-            if parameter.requires_instrument and not cleaned.get(f"inventory_equipment_{suffix}"):
-                self.add_error(f"inventory_equipment_{suffix}", "Select the required Inventory laboratory equipment.")
-        return cleaned
-
-    def result_entries(self):
-        return [
-            {
-                "parameter": parameter,
-                "value": self.cleaned_data.get(f"value_{parameter.pk}"),
-                "textual_result": (self.cleaned_data.get(f"text_{parameter.pk}") or "").strip(),
-                "status": self.cleaned_data.get(f"status_{parameter.pk}") or "",
-                "inventory_equipment": self.cleaned_data.get(f"inventory_equipment_{parameter.pk}"),
-                "reference_standard_name": (self.cleaned_data.get(f"standard_{parameter.pk}") or "").strip(),
-                "reference_standard_lot": (self.cleaned_data.get(f"standard_lot_{parameter.pk}") or "").strip(),
-                "reagent_lot_numbers": (self.cleaned_data.get(f"reagent_lots_{parameter.pk}") or "").strip(),
-                "expanded_uncertainty": self.cleaned_data.get(f"uncertainty_{parameter.pk}"),
-                "uncertainty_coverage_factor": self.cleaned_data.get(f"coverage_{parameter.pk}"),
-            }
-            for parameter in self.parameters
-        ]
-
-
-class InterlaboratoryReviewForm(forms.Form):
-    remarks = forms.CharField(
-        required=True,
-        min_length=5,
-        max_length=3000,
-        label="Chemist comparison remarks",
-        widget=forms.Textarea(attrs={"rows": 3}),
-    )
-    confirm = forms.BooleanField(required=True, label="Confirm the interlaboratory comparison and finalize its average")
-    acknowledge_disagreement = forms.BooleanField(
-        required=False,
-        label="I reviewed the laboratory spread, result-status differences, and uncertainty flags and will explain them in my remarks",
-    )
-
-    def __init__(self, *args, process=None, user=None, requires_disagreement_ack=False, **kwargs):
-        self.process = process
-        self.user = user
-        self.requires_disagreement_ack = requires_disagreement_ack
-        super().__init__(*args, **kwargs)
-        self.fields["acknowledge_disagreement"].required = self.requires_disagreement_ack
-        if not self.requires_disagreement_ack:
-            self.fields.pop("acknowledge_disagreement")
-        apply_field_classes(self)
-
-    def clean(self):
-        cleaned = super().clean()
-        _require_active_user(self.user, "An active chemist reviewer is required.")
-        _require_permission(self.user, "ca.review_chemical_analysis", "You do not have permission to review the laboratory comparison.")
-        if self.process is None:
-            raise ValidationError("The chemical analysis process is required.")
-        if self.process.status != ChemicalAnalysisProcess.WorkflowStatus.QA:
-            raise ValidationError("The process must remain in chemist review during laboratory comparison.")
-        if self.process.is_analysis_performer(self.user):
-            raise ValidationError("The analyst who performed the analysis cannot finalize its chemist comparison.")
-        referrals = self.process.interlaboratory_referrals.all()
-        if not referrals.exists():
-            raise ValidationError("No independent laboratory referrals were recorded for this process.")
-        if referrals.exclude(status=ChemicalLabReferral.Status.COMPLETED).exists():
-            raise ValidationError("Wait for every referred laboratory to submit its complete result set.")
-        if self.process.workflow_events.filter(event_type="interlaboratory_consensus_recorded").exists():
-            raise ValidationError("The interlaboratory comparison has already been finalized.")
-        if self.requires_disagreement_ack and not cleaned.get("acknowledge_disagreement"):
-            self.add_error("acknowledge_disagreement", "Acknowledge the configured between-laboratory tolerance alert before finalizing.")
-        return cleaned
-
-
-class ChemicalMethodQCForm(forms.Form):
-    """Collect method-configured QC checks before chemist review."""
-
-    def __init__(self, *args, process=None, user=None, **kwargs):
-        self.process = process
-        self.user = user
-        self.controls = []
-        super().__init__(*args, **kwargs)
-        if process is not None:
-            specifications = list(process.required_specifications().select_related("method"))
-            seen = set()
-            for parameter in specifications:
-                if not parameter.method_id:
-                    continue
-                plan = ChemicalMethodQualityPlan.current_for(parameter.method, process.batch.treatment_plant)
-                if not plan:
-                    continue
-                for control in plan.controls.filter(is_active=True).order_by("pk"):
-                    identity = (control.pk, parameter.pk)
-                    if identity in seen:
-                        continue
-                    seen.add(identity)
-                    suffix = f"{control.pk}_{parameter.pk}"
-                    self.fields[f"observed_{suffix}"] = forms.DecimalField(
-                        required=control.required,
-                        max_digits=24,
-                        decimal_places=12,
-                        label=f"{parameter.parameter_name} · {control.label} ({parameter.unit})",
-                        help_text=(
-                            f"Acceptance: {control.acceptance_min if control.acceptance_min is not None else '—'} to "
-                            f"{control.acceptance_max if control.acceptance_max is not None else '—'}; "
-                            f"{control.corrective_instruction or 'Investigate any failed control before releasing results.'}"
-                        ),
-                    )
-                    self.fields[f"remarks_{suffix}"] = forms.CharField(
-                        required=False,
-                        max_length=1000,
-                        label=f"{control.label} notes",
-                    )
-                    if control.check_type == ChemicalMethodQCControl.CheckType.INSTRUMENT:
-                        try:
-                            from .inventory_instruments import inventory_equipment_queryset
-                            equipment = inventory_equipment_queryset(process.batch.treatment_plant_id)
-                        except Exception:
-                            equipment = None
-                        self.fields[f"inventory_equipment_{suffix}"] = InventoryEquipmentChoiceField(
-                            queryset=equipment if equipment is not None else BatchTestResult._meta.get_field("inventory_equipment").remote_field.model.objects.none(),
-                            required=True,
-                            label=f"{control.label} Inventory equipment",
-                        )
-                    self.controls.append((control, parameter, suffix))
-        self.fields["confirm"] = forms.BooleanField(required=True, label="Confirm that all configured QC checks are recorded")
-        apply_field_classes(self)
-
-    def clean(self):
-        cleaned = super().clean()
-        _require_active_user(self.user, "An active analyst is required to record method QC.")
-        _require_permission(self.user, "ca.record_chemical_result", "You do not have permission to record analytical QC.")
-        if self.process is None or self.process.status not in {ChemicalAnalysisProcess.WorkflowStatus.QA, ChemicalAnalysisProcess.WorkflowStatus.RETEST}:
-            raise ValidationError("Method QC can only be recorded after analysis or a retest is complete.")
-        if not self.process.is_authorized_analyst(self.user):
-            raise ValidationError("Only an assigned analyst may record QC for this analysis.")
-        entries = []
-        for control, parameter, suffix in self.controls:
-            observed = cleaned.get(f"observed_{suffix}")
-            if observed is None:
-                if control.required:
-                    self.add_error(f"observed_{suffix}", "This configured QC check is required.")
-                continue
-            result = BatchTestResult.objects.filter(batch=self.process.batch, parameter=parameter).first()
-            comparison = result.value if result else None
-            if control.evaluation == ChemicalMethodQCControl.Evaluation.RECOVERY_PERCENT:
-                if control.check_type == ChemicalMethodQCControl.CheckType.REFERENCE:
-                    denominator = control.target_value
-                    comparison = denominator
-                else:
-                    denominator = control.spike_amount
-                    comparison = result.value if result else None
-                    if comparison is None:
-                        self.add_error(f"observed_{suffix}", "The matrix spike needs a recorded base result for this parameter.")
-                        continue
-                    observed = observed - comparison
-                if not denominator:
-                    self.add_error(f"observed_{suffix}", "A configured positive QC target or spike amount is required.")
-                    continue
-                evaluated = observed / denominator * Decimal("100")
-            elif control.evaluation == ChemicalMethodQCControl.Evaluation.RPD_PERCENT:
-                if comparison is None:
-                    self.add_error(f"observed_{suffix}", "The duplicate check needs a recorded base result for this parameter.")
-                    continue
-                mean = (abs(observed) + abs(comparison)) / Decimal("2")
-                evaluated = Decimal("0") if mean == 0 else abs(observed - comparison) / mean * Decimal("100")
-            else:
-                evaluated = observed
-            passed = (control.acceptance_min is None or evaluated >= control.acceptance_min) and (control.acceptance_max is None or evaluated <= control.acceptance_max)
-            entries.append({
-                "control": control,
-                "parameter": parameter,
-                "observed_value": cleaned.get(f"observed_{suffix}"),
-                "evaluated_value": evaluated,
-                "comparison_value": comparison,
-                "status": ChemicalQCCheckResult.Status.PASS if passed else ChemicalQCCheckResult.Status.FAIL,
-                "remarks": (cleaned.get(f"remarks_{suffix}") or "").strip(),
-                "inventory_equipment": cleaned.get(f"inventory_equipment_{suffix}"),
-            })
-        self.qc_entries = entries
-        return cleaned
-
-
 class CAPAForm(forms.Form):
     corrective_action = forms.CharField(
         required=True,
@@ -3805,37 +3371,6 @@ class CoAGenerationForm(forms.Form):
                     "The analysis must be complete before the CoA is generated."
                 )
 
-        return cleaned
-
-
-class KEBSReferralForm(forms.Form):
-    confirm_dispatch = forms.BooleanField(required=True, label="Confirm that the failed chemical and its Certificate of Analysis are being forwarded to KEBS")
-    kebs_reference = forms.CharField(required=False, max_length=120, label="KEBS case / reference number")
-    dispatch_method = forms.CharField(required=True, max_length=80, label="Dispatch method")
-    shipment_reference = forms.CharField(required=False, max_length=120, label="Courier, consignment, or handover reference")
-    assignable_cause = forms.CharField(required=True, max_length=3000, label="Summary of investigation and failure cause", widget=forms.Textarea(attrs={"rows": 3}))
-    remarks = forms.CharField(required=True, min_length=5, max_length=3000, label="KEBS referral remarks and requested assessment", widget=forms.Textarea(attrs={"rows": 3}))
-    evidence = forms.FileField(required=False, label="Dispatch or handover evidence")
-
-    def __init__(self, *args, process=None, user=None, batch=None, **kwargs):
-        self.process = process
-        self.user = user
-        self.batch = batch or getattr(process, "batch", None)
-        super().__init__(*args, **kwargs)
-        apply_field_classes(self)
-
-    def clean(self):
-        cleaned = super().clean()
-        _require_active_user(self.user, "An authenticated user is required to forward the batch to KEBS.")
-        _require_permission(self.user, "ca.reject_chemical_batch", "You do not have permission to record the failed-batch KEBS handoff.")
-        if self.process is None or self.batch is None or not self.process.failed_tests.exists():
-            raise ValidationError("A failed final analysis is required before forwarding a chemical batch to KEBS.")
-        _validate_plant_access(self.user, self.batch.treatment_plant)
-        coa = ChemicalCoA.objects.filter(batch=self.batch, pdf_file__isnull=False).first()
-        if coa is None or not coa.pdf_file:
-            raise ValidationError("Generate the failed-result Certificate of Analysis before forwarding this chemical to KEBS.")
-        if not (cleaned.get("assignable_cause") or "").strip():
-            self.add_error("assignable_cause", "Summarize the known or suspected cause of the failure.")
         return cleaned
 
 
@@ -4671,11 +4206,6 @@ class ChemicalSpecificationFilterForm(forms.Form):
         required=False,
         empty_label="All chemicals",
     )
-    treatment_plant = forms.ModelChoiceField(
-        queryset=TreatmentPlant.objects.none(),
-        required=False,
-        empty_label="All treatment plants",
-    )
     required_only = forms.BooleanField(
         required=False,
         initial=True,
@@ -4705,21 +4235,6 @@ class ChemicalSpecificationFilterForm(forms.Form):
         ].queryset = Chemical.objects.order_by(
             "name"
         )
-
-        plants = TreatmentPlant.objects.order_by(
-            "name"
-        )
-
-        if self.treatment_plant is not None:
-            plants = plants.filter(
-                pk=_plant_id(
-                    self.treatment_plant
-                )
-            )
-
-        self.fields[
-            "treatment_plant"
-        ].queryset = plants
 
         apply_field_classes(self)
 
@@ -4765,11 +4280,7 @@ class TestResultFilterForm(forms.Form):
         )
 
         self.fields["parameter"].queryset = ChemicalSpecification.current_for(
-            _scope_plant_queryset(
-                ChemicalSpecification.objects.select_related("chemical", "treatment_plant"),
-                user=user,
-                treatment_plant=treatment_plant,
-            )
+            ChemicalSpecification.objects.select_related("chemical")
         ).order_by(
             "chemical__name",
             "parameter_name",
@@ -4956,58 +4467,6 @@ class AnalystAssignmentForm(forms.Form):
         return cleaned
 
 
-class ChemicalBatchHoldResolutionForm(forms.Form):
-    resolution = forms.CharField(
-        label="Resolution / corrective action",
-        min_length=5,
-        widget=forms.Textarea(attrs={"rows": 4}),
-    )
-    reject_batch = forms.BooleanField(
-        required=False,
-        label="Reject the batch and stop the workflow",
-    )
-
-    def __init__(self, *args, user=None, hold=None, **kwargs):
-        self.user = user
-        self.hold = hold
-        super().__init__(*args, **kwargs)
-        apply_field_classes(self)
-
-    def clean(self):
-        cleaned = super().clean()
-        _require_active_user(self.user)
-        _require_permission(self.user, "ca.resolve_chemical_batch_hold")
-        if self.hold is None:
-            raise ValidationError("A chemical batch hold is required.")
-        _validate_plant_access(self.user, self.hold.batch.treatment_plant)
-        if self.hold.status != ChemicalBatchHold.Status.OPEN:
-            raise ValidationError("This hold has already been closed.")
-        return cleaned
-
-
-class ChemicalCustodyRecordForm(forms.Form):
-    from_location = forms.CharField(label="From location", max_length=255, required=False)
-    to_location = forms.CharField(label="To location", max_length=255, required=True)
-    seal_number = forms.CharField(label="Seal / container identifier", max_length=100, required=False)
-    evidence = forms.FileField(label="Evidence attachment", required=False)
-    remarks = forms.CharField(label="Transfer notes", widget=forms.Textarea(attrs={"rows": 3}))
-
-    def __init__(self, *args, user=None, batch=None, **kwargs):
-        self.user = user
-        self.batch = batch
-        super().__init__(*args, **kwargs)
-        apply_field_classes(self)
-
-    def clean(self):
-        cleaned = super().clean()
-        _require_active_user(self.user)
-        _require_permission(self.user, "ca.record_chemical_custody")
-        if self.batch is None:
-            raise ValidationError("A chemical batch is required.")
-        _validate_plant_access(self.user, self.batch.treatment_plant)
-        return cleaned
-
-
 class AnalystAutoAssignmentForm(forms.Form):
     confirm = forms.BooleanField(required=True, label="Confirm automatic analyst assignment")
 
@@ -5031,6 +4490,16 @@ class AnalystAutoAssignmentForm(forms.Form):
 
 
 class ChemicalBatchInspectionForm(forms.Form):
+    country_of_origin = forms.ChoiceField(
+        required=True,
+        label="Country of origin",
+        choices=ChemicalBatchInspection._meta.get_field("country_of_origin").choices,
+    )
+    bill_of_lading = forms.FileField(
+        required=False,
+        label="Bill of lading",
+        widget=forms.ClearableFileInput(attrs={"accept": ".pdf,.png,.jpg,.jpeg"}),
+    )
     vehicle_registration = forms.CharField(
         required=True,
         max_length=40,
@@ -5075,12 +4544,12 @@ class ChemicalBatchInspectionForm(forms.Form):
     )
     expiry_label_attachment = forms.FileField(
         required=True,
-        label="Expiry label evidence",
+        label="Expiry label",
         widget=forms.ClearableFileInput(attrs={"accept": ".pdf,.png,.jpg,.jpeg"}),
     )
     batch_number_label_attachment = forms.FileField(
         required=True,
-        label="Batch number evidence",
+        label="Batch number label",
         widget=forms.ClearableFileInput(attrs={"accept": ".pdf,.png,.jpg,.jpeg"}),
     )
     declared_package_weight = forms.DecimalField(
@@ -5106,6 +4575,18 @@ class ChemicalBatchInspectionForm(forms.Form):
         if self.batch is None:
             raise ValidationError("A chemical batch is required for inspection.")
         self.samples = list(inspection.samples.order_by("package_number")) if inspection else []
+        self.fields["country_of_origin"].initial = inspection.country_of_origin if inspection else "KE"
+        if inspection is not None:
+            self.fields["expiry_label_attachment"].required = not bool(inspection.expiry_label_attachment)
+            self.fields["batch_number_label_attachment"].required = not bool(inspection.batch_number_label_attachment)
+        submitted_country = (
+            self.data.get("country_of_origin")
+            if self.is_bound
+            else self.fields["country_of_origin"].initial
+        )
+        self.fields["bill_of_lading"].required = str(submitted_country or "KE").upper() != "KE" and not bool(
+            inspection and inspection.bill_of_lading
+        )
         if self.batch.package_weight is not None:
             self.fields["declared_package_weight"].initial = Decimal(
                 str(self.batch.package_weight)
@@ -5127,6 +4608,24 @@ class ChemicalBatchInspectionForm(forms.Form):
 
         self.checklist_field_names = []
         for key, label in CHEMICAL_INSPECTION_CHECKLIST:
+            if key in CHEMICAL_INSPECTION_AUTOMATIC_CHECKLIST:
+                automatic_value = ""
+                if inspection and inspection.observed_package_count is not None:
+                    automatic_value = (
+                        "PASS"
+                        if inspection.observed_package_count == inspection.package_count
+                        else "FAIL"
+                    )
+                self.fields[key] = forms.ChoiceField(
+                    required=False,
+                    disabled=True,
+                    label=label,
+                    choices=(("", "Awaiting committee count"), ("PASS", "Match"), ("FAIL", "Mismatch")),
+                    initial=automatic_value,
+                    help_text="Automatically compares the package count recorded at receipt with the committee count.",
+                    widget=forms.Select(attrs={"data-inspection-auto-check": key}),
+                )
+                continue
             choices = (("", "Select result"), ("PASS", "Pass"), ("FAIL", "Fail"))
             if key in CHEMICAL_INSPECTION_OPTIONAL_CHECKLIST:
                 choices += (("NOT_APPLICABLE", "Not applicable"),)
@@ -5173,6 +4672,14 @@ class ChemicalBatchInspectionForm(forms.Form):
     def clean_batch_number_label_attachment(self):
         return self._clean_label_evidence("batch_number_label_attachment")
 
+    def clean_bill_of_lading(self):
+        upload = self.cleaned_data.get("bill_of_lading")
+        if upload and Path(upload.name).suffix.lower() not in ChemicalBatchReceiptForm.RECEIPT_DOCUMENT_EXTENSIONS:
+            raise ValidationError("Upload a PDF, PNG or JPEG document.")
+        if upload and upload.size > ChemicalBatchReceiptForm.MAX_RECEIPT_DOCUMENT_SIZE:
+            raise ValidationError("The bill of lading must be 20 MB or smaller.")
+        return upload
+
     def clean(self):
         cleaned = super().clean()
         _require_active_user(self.user)
@@ -5193,13 +4700,16 @@ class ChemicalBatchInspectionForm(forms.Form):
         attendance = committee_attendance_status(self.batch)
         if attendance["total_members"] == 0:
             self.add_error(None, "Appoint an Inspection Committee before inspecting this consignment.")
+        elif not attendance["quorum_possible"]:
+            self.add_error(None, "Appoint at least one active committee member in addition to the secretary.")
         elif not attendance["network_configured"]:
             self.add_error(None, "Configure this treatment plant's inspection LAN before inspecting a consignment.")
         elif not attendance["quorum_met"]:
             self.add_error(
                 None,
-                f"The inspection form unlocks after committee members acknowledge their notification "
-                f"({attendance['present_count']} of {attendance['total_members']} present; "
+                f"The inspection form unlocks when at least two-thirds of active committee members, "
+                f"excluding the secretary, acknowledge their notification "
+                f"({attendance['quorum_present_count']} of {attendance['quorum_member_count']} present; "
                 f"{attendance['required_count']} required).",
             )
         elif not any(
@@ -5218,37 +4728,68 @@ class ChemicalBatchInspectionForm(forms.Form):
                 "declared_package_weight",
                 "This value must match the package weight captured at receipt.",
             )
+        country_code = str(cleaned.get("country_of_origin") or "KE").upper()
+        if country_code != "KE" and not cleaned.get("bill_of_lading") and not (
+            self.inspection and self.inspection.bill_of_lading
+        ):
+            self.add_error("bill_of_lading", "A bill of lading is required for non-Kenyan origin.")
         if self.inspection is None or self.inspection.status != ChemicalBatchInspection.Status.PENDING:
             raise ValidationError("There is no pending inspection attempt to complete.")
         if len(self.samples) != self.inspection.sample_count:
             raise ValidationError("The sampling plan is incomplete. Contact an administrator before proceeding.")
-        declared_weight = cleaned.get("declared_package_weight")
-        failed_weight_check = bool(
-            declared_weight is not None
-            and any(
-                name in cleaned
-                and abs(cleaned[name] - declared_weight) > self.inspection.weight_tolerance
-                for name in self.sample_field_names
-            )
-        )
-        checklist_failed = any(cleaned.get(key) == "FAIL" for key in self.checklist_field_names)
-        observed_count = cleaned.get("observed_package_count")
-        captured_dates_valid = bool(
-            cleaned.get("manufacture_date")
-            and cleaned.get("expiry_date")
-            and cleaned["manufacture_date"] <= cleaned["expiry_date"]
-            and cleaned["manufacture_date"] <= timezone.localdate()
-            and cleaned["expiry_date"] >= timezone.localdate()
-        )
-        captured_data_failed = bool(
-            (observed_count is not None and observed_count != self.inspection.package_count)
-            or not (cleaned.get("manufacturer_batch_number") or "").strip()
-            or not captured_dates_valid
-            or not (cleaned.get("observed_storage_conditions") or "").strip()
-        )
-        if (checklist_failed or failed_weight_check or captured_data_failed) and not (cleaned.get("inspection_notes") or "").strip():
+        if self.inspection_failure_reasons(cleaned) and not (cleaned.get("inspection_notes") or "").strip():
             self.add_error("inspection_notes", "Add a brief reason for any failed check, weight, identity, date or count.")
         return cleaned
+
+    def inspection_failure_reasons(self, cleaned=None):
+        cleaned = cleaned if cleaned is not None else getattr(self, "cleaned_data", {})
+        if self.inspection is None:
+            return []
+
+        reasons = []
+        labels = dict(CHEMICAL_INSPECTION_CHECKLIST)
+        for key in self.checklist_field_names:
+            if cleaned.get(key) == "FAIL":
+                reasons.append(labels.get(key, key.replace("_", " ").title()))
+
+        observed_count = cleaned.get("observed_package_count")
+        if observed_count is not None and observed_count != self.inspection.package_count:
+            reasons.append(
+                f"Package count differs: {observed_count} observed; {self.inspection.package_count} expected"
+            )
+        if not (cleaned.get("manufacturer_batch_number") or "").strip():
+            reasons.append("Manufacturer batch number is missing")
+        if not (cleaned.get("observed_storage_conditions") or "").strip():
+            reasons.append("Storage conditions are missing")
+
+        manufacture_date = cleaned.get("manufacture_date")
+        expiry_date = cleaned.get("expiry_date")
+        today = timezone.localdate()
+        if not (
+            manufacture_date
+            and expiry_date
+            and manufacture_date <= expiry_date
+            and manufacture_date <= today
+            and expiry_date >= today
+        ):
+            reasons.append("Manufacture or expiry date is invalid for the inspection date")
+
+        declared_weight = cleaned.get("declared_package_weight")
+        if declared_weight is not None:
+            for sample in self.samples:
+                name = f"package_weight_{sample.pk}"
+                measured_weight = cleaned.get(name)
+                if (
+                    measured_weight is not None
+                    and abs(measured_weight - declared_weight) > self.inspection.weight_tolerance
+                ):
+                    reasons.append(
+                        f"Package {sample.package_number} weight is outside the allowed tolerance"
+                    )
+        return reasons
+
+    def inspection_would_fail(self):
+        return bool(self.inspection_failure_reasons())
 
     def save_inspection(self):
         results = {key: self.cleaned_data[key] for key in self.checklist_field_names}
@@ -5267,6 +4808,8 @@ class ChemicalBatchInspectionForm(forms.Form):
             expiry_date=self.cleaned_data.get("expiry_date"),
             observed_storage_conditions=self.cleaned_data.get("observed_storage_conditions", ""),
             observed_package_count=self.cleaned_data["observed_package_count"],
+            country_of_origin=self.cleaned_data["country_of_origin"],
+            bill_of_lading=self.cleaned_data.get("bill_of_lading"),
             expiry_label_attachment=self.cleaned_data.get("expiry_label_attachment"),
             batch_number_label_attachment=self.cleaned_data.get("batch_number_label_attachment"),
             notes=self.cleaned_data.get("inspection_notes", ""),
@@ -5299,12 +4842,19 @@ class SupplyChainInspectionReviewForm(forms.Form):
         cleaned = super().clean()
         _require_active_user(self.user)
         _require_permission(self.user, "ca.reject_chemical_batch", "You do not have permission to review failed inspections.")
-        if self.inspection is None or self.inspection.status != ChemicalBatchInspection.Status.FAIL:
-            raise ValidationError("A failed inspection is required for Supply Chain review.")
+        if self.inspection is None or not (
+            self.inspection.status == ChemicalBatchInspection.Status.FAIL
+            or self.inspection.report_approval_status == ChemicalBatchInspection.ReportApprovalStatus.REJECTED
+        ):
+            raise ValidationError("A failed inspection or rejected committee report is required.")
         if self.inspection.reviewed_at:
             raise ValidationError("Supply Chain has already reviewed this failed inspection.")
         _validate_plant_access(self.user, self.inspection.batch.treatment_plant)
         return cleaned
+
+
+class ChemicalInspectionReportGateForm(forms.Form):
+    pass
 
     def save_review(self):
         return self.inspection.record_supply_chain_decision(

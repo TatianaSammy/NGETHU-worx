@@ -324,16 +324,7 @@ body.ca-app .ca-batch-workbench .ca-workbench-icon-link--delete {
     color: var(--color-danger) !important;
 }
 
-body.ca-app .ca-batch-workbench .ca-workbench-hold {
-    border-color: color-mix(in srgb, var(--color-warning) 38%, var(--theme-border)) !important;
-    background: var(--ca-theme-warning-soft) !important;
-    color: var(--color-warning) !important;
-}
 
-body.ca-app .ca-batch-workbench :is(.ca-workbench-hold__icon, .ca-workbench-hold > a, .ca-workbench-hold p) {
-    background-color: var(--ca-theme-warning-soft) !important;
-    color: var(--color-warning) !important;
-}
 
 body.ca-app .ca-batch-workbench .ca-workbench-eyebrow > span {
     background: var(--color-success) !important;
@@ -703,10 +694,7 @@ body.ca-app .ca-mt :is(.ca-exception-card, .ca-stage-aging) {
     color: var(--theme-text);
 }
 
-body.ca-app .ca-mt .ca-exception-card--hold {
-    border-color: color-mix(in srgb, var(--color-warning) 45%, transparent) !important;
-    color: var(--color-warning) !important;
-}
+
 
 body.ca-app .ca-mt .ca-exception-card--quality {
     border-color: color-mix(in srgb, var(--color-danger) 45%, transparent) !important;

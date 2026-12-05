@@ -479,20 +479,71 @@ class LaboratoryReagentAdmin(admin.ModelAdmin):
         "rname",
         "category",
         "quantity",
+        "normality",
+        "purpose",
+        "preparation_date",
+        "prepared_by",
+        "expiry_status",
     )
 
     list_filter = (
         "category",
+        "preparation_date",
+        "expiry_date",
     )
 
     search_fields = (
         "rname",
         "category__name",
+        "purpose",
     )
 
     autocomplete_fields = (
         "category",
+        "prepared_by",
     )
+
+    fieldsets = (
+        (None, {
+            "fields": (
+                "rname",
+                "category",
+                "quantity",
+                "purpose",
+            ),
+        }),
+        ("Preparation", {
+            "fields": (
+                "normality",
+                "preparation_date",
+                "prepared_by",
+            ),
+        }),
+        ("Shelf Life", {
+            "fields": (
+                "expiry_date",
+            ),
+        }),
+    )
+
+    date_hierarchy = "preparation_date"
+
+    def expiry_status(self, obj):
+        if not obj.expiry_date:
+            return "-"
+        days = obj.days_to_expiry
+        if days < 0:
+            return format_html(
+                '<span style="color:red;font-weight:bold;">EXPIRED</span>'
+            )
+        if days <= 30:
+            return format_html(
+                '<span style="color:orange;font-weight:bold;">{} days</span>',
+                days,
+            )
+        return f"{days} days"
+
+    expiry_status.short_description = "Expiry"
 
 
 # =============================================================================

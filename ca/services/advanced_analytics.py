@@ -102,10 +102,7 @@ class ChemicalAnalyticsEngine:
             .order_by("name")
         )
         available_parameters = list(
-            ChemicalSpecification.objects.filter(
-                Q(treatment_plant__isnull=True)
-                | Q(treatment_plant_id__in=plant_ids)
-            )
+            ChemicalSpecification.objects
             .values_list("parameter_name", flat=True)
             .distinct()
             .order_by("parameter_name")

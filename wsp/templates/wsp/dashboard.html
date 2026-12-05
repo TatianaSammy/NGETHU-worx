@@ -1,121 +1,800 @@
-{% extends "core/cockpit/base_cockpit.html" %}
+{% extends "core/base/base.html" %}
 {% load static %}
 
-{% block kpi_strip %}
-<div class="kpi-strip">
-    {% for kpi in kpis %}
-    <div class="kpi-card">
-        <div class="kpi-card__icon kpi-card__icon--{{ kpi.color }}"><i class="fa-solid {{ kpi.icon }}"></i></div>
-        <div class="kpi-card__body">
-            <div class="kpi-card__value">{{ kpi.value }}</div>
-            <div class="kpi-card__label">{{ kpi.label }}</div>
-        </div>
-    </div>
-    {% endfor %}
-</div>
+{% block title %}WSP Operational Command | NCWSC{% endblock %}
+
+{% block extra_styles %}
+<link rel="stylesheet" href="{% static 'wsp/css/wsp_cockpit.css' %}?v=20261202-v1">
 {% endblock %}
 
-{% block cockpit_grid %}
-<div class="cockpit-grid cockpit-grid--3col">
+{% block header %}
+{% include "wsp/partials/header.html" %}
+{% endblock %}
 
-    <!-- ── PANEL 1: Thematic Area Scores (Bar Chart) ── -->
-    <div class="cyber-card cockpit-panel">
-        <div class="cockpit-panel__header">
-            <div class="cockpit-panel__title">
-                <i class="fa-solid fa-chart-column text-cyan"></i> Thematic Compliance (%)
-            </div>
-            <span class="cockpit-panel__badge">Domain Benchmarking</span>
-        </div>
-        <div class="cockpit-panel__body">
-            <div class="cockpit-chart-container" style="height: 100%;">
-                {% if not recent_surveys %}<div class="empty-state"><i class="fa-solid fa-chart-column"></i><span>No survey scores recorded in this workspace.</span></div>{% endif %}
-                <canvas id="chart-thematic"></canvas>
-            </div>
-        </div>
-    </div>
+{% block sidebar %}
+{% include "wsp/partials/sidebar.html" %}
+{% endblock %}
 
-    <!-- ── PANEL 2: Recent Audit Performance (Line/Bar Chart) ── -->
-    <div class="cyber-card cockpit-panel">
-        <div class="cockpit-panel__header">
-            <div class="cockpit-panel__title">
-                <i class="fa-solid fa-chart-line text-emerald"></i> Recent Survey Scores
-            </div>
-            <span class="cockpit-panel__badge">Audit History</span>
-        </div>
-        <div class="cockpit-panel__body">
-            <div class="cockpit-chart-container" style="height: 100%;">
-                {% if not recent_surveys %}<div class="empty-state"><i class="fa-solid fa-chart-line"></i><span>Completed surveys will populate this trend.</span></div>{% endif %}
-                <canvas id="chart-surveys"></canvas>
-            </div>
-        </div>
-    </div>
+{% block content %}
+<div class="wsp-workspace" id="wspWorkspaceRoot">
+    <!-- Toast Banner -->
+    <div id="wspToast" class="alert alert-info py-2 px-3 mb-2 d-none" role="status" style="font-size:0.82rem;"></div>
 
-    <!-- ── PANEL 3: Active WSP Audits Feed ── -->
-    <div class="cyber-card cockpit-panel">
-        <div class="cockpit-panel__header">
-            <div class="cockpit-panel__title">
-                <i class="fa-solid fa-clipboard-check text-purple"></i> WSP Audit Ledger
+    <!-- Global Main Menu & Operational Unit Control Bar -->
+    <section class="wsp-assessment-bar" aria-label="Main Menu & Operational Assessment Controls">
+        <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+            <div>
+                <strong style="font-size:0.88rem;"><i class="fas fa-sitemap text-info me-1"></i> Main Menu — Operational Unit &amp; Assessment Scope</strong>
+                <span class="text-muted ms-2" style="font-size:0.75rem;">Configure unit, department, period &amp; station head for WSP phases</span>
             </div>
-            <span class="cockpit-panel__badge">{{ recent_surveys|length }} Audits</span>
+            <div class="d-flex gap-2">
+                <span class="wsp-pill wsp-pill--blue" id="wspActivePhasePill">Phase: WSP Development</span>
+                <button type="button" class="wsp-btn wsp-btn--primary" id="wspSaveRepoHeaderBtn">
+                    <i class="fas fa-floppy-disk"></i> Save Scope
+                </button>
+            </div>
         </div>
-        <div class="cockpit-panel__body cockpit-panel__body--scrollable">
-            <table class="cockpit-table">
-                <thead>
-                    <tr>
-                        <th>Survey Name</th>
-                        <th>Unit</th>
-                        <th style="text-align: right;">Score</th>
-                        <th>Completion</th>
-                        <th>Date</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for s in recent_surveys %}
-                    <tr>
-                        <td><strong>{{ s.name }}</strong></td>
-                        <td><span style="font-size: 0.75rem;">{{ s.unit }}</span></td>
-                        <td style="text-align: right; font-family: var(--font-mono, monospace); font-weight: 700; color: #34d399;">{{ s.score }}</td>
-                        <td>
-                            <span class="cockpit-pill cockpit-pill--cyan">{{ s.completion }}</span>
-                        </td>
-                        <td style="color: var(--theme-muted); font-size: 0.72rem;">{{ s.date }}</td>
-                    </tr>
-                    {% empty %}
-                    <tr><td colspan="5" class="text-center text-muted py-3">No WSP surveys recorded.</td></tr>
+        <div class="wsp-form-grid">
+            <div class="wsp-field">
+                <label for="hdrPhase">WSP Category / Phase</label>
+                <select id="hdrPhase" class="wsp-select">
+                    <option value="development">WSP Development</option>
+                    <option value="implementation">WSP Implementation</option>
+                    <option value="verification">WSP Verification</option>
+                    <option value="repository">WSP Repository</option>
+                </select>
+            </div>
+            <div class="wsp-field">
+                <label for="hdrUnitCategory">Unit Category</label>
+                <select id="hdrUnitCategory" class="wsp-select">
+                    {% for val, lbl in ops.catalogs.unit_categories %}
+                        <option value="{{ val }}" {% if val == "treatment_plant" %}selected{% endif %}>{{ lbl }}</option>
                     {% endfor %}
-                </tbody>
-            </table>
+                </select>
+            </div>
+            <div class="wsp-field">
+                <label for="hdrDepartment">Department</label>
+                <select id="hdrDepartment" class="wsp-select">
+                    <option value="Production" selected>Production</option>
+                    <option value="Distribution network">Distribution network</option>
+                </select>
+            </div>
+            <div class="wsp-field">
+                <label for="hdrOperationalUnit">Specific Operational Unit</label>
+                <select id="hdrOperationalUnit" class="wsp-select">
+                    <option value="Ngethu">Ngethu</option>
+                </select>
+            </div>
+            <div class="wsp-field">
+                <label for="hdrStationHead">Name of Station / Regional Head</label>
+                <input type="text" id="hdrStationHead" class="wsp-input" placeholder="Type Station / Regional Head...">
+            </div>
+            <div class="wsp-field">
+                <label for="hdrProcessOwner">Overall Business Process Owner</label>
+                <input type="text" id="hdrProcessOwner" class="wsp-input" placeholder="e.g. QAM / Production Manager">
+            </div>
+            <div class="wsp-field">
+                <label for="hdrPeriodFrom">Period From</label>
+                <input type="date" id="hdrPeriodFrom" class="wsp-input">
+            </div>
+            <div class="wsp-field">
+                <label for="hdrPeriodTo">Period To</label>
+                <input type="date" id="hdrPeriodTo" class="wsp-input">
+            </div>
+        </div>
+    </section>
+
+    <!-- Top KPI Strip -->
+    <section class="wsp-kpi-grid" aria-label="WSP KPI Telemetry">
+        {% for k in kpis %}
+        <div class="wsp-kpi-card">
+            <div>
+                <div class="wsp-kpi-lbl">{{ k.label }}</div>
+                <div class="wsp-kpi-val">{{ k.value }}</div>
+            </div>
+            <i class="fas {{ k.icon }} fa-lg text-info"></i>
+        </div>
+        {% endfor %}
+    </section>
+
+    <!-- ====================================================================== -->
+    <!-- PANEL 1: EXECUTIVE OVERVIEW                                            -->
+    <!-- ====================================================================== -->
+    <div id="panel-overview" class="wsp-panel is-active">
+        <div class="row g-3">
+            <div class="col-lg-6">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-chart-pie text-danger"></i> Incident Split &amp; Facility Exposure</h3>
+                        <span class="wsp-pill wsp-pill--green" id="ovResolvedBadge">{{ ops.kpis.resolved_pct }}% Resolved</span>
+                    </div>
+                    <div class="wsp-chart-box"><canvas id="chartIncidentMix"></canvas></div>
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-cloud-rain text-info"></i> Rainy vs Dry Season Chemical Dosing (kg/day)</h3>
+                        <button class="wsp-btn wsp-btn--ghost" data-wsp-nav="panel-chemicals">Open Calculator</button>
+                    </div>
+                    <div class="wsp-chart-box"><canvas id="chartSeasonChem"></canvas></div>
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-water text-primary"></i> 5-Catchment Weighted Arithmetic WQI</h3>
+                        <button class="wsp-btn wsp-btn--ghost" data-wsp-nav="panel-wqi">Open WQI</button>
+                    </div>
+                    <div class="wsp-chart-box"><canvas id="chartCatchmentWqi"></canvas></div>
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-wave-square text-success"></i> Live Critical Control Points (SCADA / Manual)</h3>
+                        <button class="wsp-btn wsp-btn--ghost" data-wsp-nav="panel-ct-ccp">Manage CCPs</button>
+                    </div>
+                    <div class="wsp-table-wrap">
+                        <table class="wsp-table" id="ovCcpTable">
+                            <thead><tr><th>Parameter</th><th>Value</th><th>Operational</th><th>Critical</th><th>Status</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <!-- Cross-App Connected QAD Ecosystem Matrix -->
+        <div class="wsp-card mt-3">
+            <div class="wsp-card-header">
+                <h3 class="wsp-card-title"><i class="fas fa-diagram-project text-primary"></i> Interlinked Project Modules &amp; Live Source Telemetry</h3>
+                <span class="wsp-pill wsp-pill--blue">QC Non-Compliances: {{ ops.kpis.qc_nc_count }} · Maintenance: {{ ops.kpis.maint_inc_count }}</span>
+            </div>
+            <div class="row g-2">
+                {% for domain in ops.interlink_matrix %}
+                <div class="col-md-6 col-xl-4">
+                    <div class="border rounded p-2 h-100">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <strong style="font-size:0.8rem;">{{ domain.domain }}</strong>
+                            <button type="button" class="wsp-btn wsp-btn--ghost py-0 px-2" style="font-size:0.7rem;" data-wsp-nav="{{ domain.wsp_panel }}">WSP Panel</button>
+                        </div>
+                        <div class="d-flex flex-wrap gap-1">
+                            {% for app in domain.apps %}
+                            <a href="{{ app.url }}" class="wsp-quick-btn" style="font-size:0.72rem;">
+                                <i class="fas {{ app.icon }} text-info"></i>
+                                <span>{{ app.name }}</span>
+                                {% if app.count is not None %}<span class="wsp-nav-badge">{{ app.count }}</span>{% endif %}
+                            </a>
+                            {% endfor %}
+                        </div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
         </div>
     </div>
 
+    <!-- ====================================================================== -->
+    <!-- PANEL 2: WSP DEVELOPMENT (12-SECTION WEIGHTED 100% AUDIT MATRIX)       -->
+    <!-- ====================================================================== -->
+    <div id="panel-development" class="wsp-panel">
+        <div class="row g-3">
+            <div class="col-xl-8">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-list-check text-primary"></i> WSP Development Weighted Audit Matrix (Total = 100%)</h3>
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="wsp-pill wsp-pill--blue" id="devLiveTotalBadge">Total: {{ ops.kpis.dev_score }}% / 100%</span>
+                            <button type="button" class="wsp-btn wsp-btn--emerald" id="saveDevMatrixBtn"><i class="fas fa-save"></i> Save Assessment</button>
+                        </div>
+                    </div>
+                    <p class="text-muted mb-2" style="font-size:0.78rem;">
+                        Color Key: <span class="wsp-pill wsp-pill--green">To a great extent (100% wt)</span>
+                        <span class="wsp-pill wsp-pill--blue">Somewhat (50% wt)</span>
+                        <span class="wsp-pill wsp-pill--amber">To a small extent (25% wt)</span>
+                        <span class="wsp-pill wsp-pill--red">Not at all (0%)</span>
+                    </p>
+                    <div id="devMatrixContainer"></div>
+                </div>
+            </div>
+            <div class="col-xl-4">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-chart-bar text-info"></i> Section Weight vs Achieved</h3>
+                    </div>
+                    <div class="wsp-chart-box" style="height:420px;"><canvas id="chartDevSections"></canvas></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ====================================================================== -->
+    <!-- PANEL 3: WSP IMPLEMENTATION (KRAs + COLOR BANDS + SPIDER CHART)        -->
+    <!-- ====================================================================== -->
+    <div id="panel-implementation" class="wsp-panel">
+        <div class="row g-3">
+            <div class="col-lg-6">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-gears text-success"></i> Implementation Key Result Areas (KRAs)</h3>
+                        <button type="button" class="wsp-btn wsp-btn--emerald" id="saveImpBtn"><i class="fas fa-save"></i> Save Implementation</button>
+                    </div>
+                    <div class="wsp-form-grid">
+                        <div class="wsp-field">
+                            <label>Stakeholder Engagement (%) <small>[Red &lt;40, Orange 40-74, Green &ge;75]</small></label>
+                            <input type="number" id="impStakePct" class="wsp-input" min="0" max="100" value="78">
+                        </div>
+                        <div class="wsp-field">
+                            <label>Jar Tests vs Target (%) <small>[Blue &gt;80, Yellow 50-79, Red &lt;50]</small></label>
+                            <input type="number" id="impJarPct" class="wsp-input" min="0" max="100" value="88">
+                        </div>
+                        <div class="wsp-field">
+                            <label>pH Adjustment vs Target (%)</label>
+                            <input type="number" id="impPhPct" class="wsp-input" min="0" max="100" value="82">
+                        </div>
+                        <div class="wsp-field">
+                            <label>Chlorine Demand vs Target (%)</label>
+                            <input type="number" id="impClPct" class="wsp-input" min="0" max="100" value="76">
+                        </div>
+                        <div class="wsp-field">
+                            <label>Production Output / Design Capacity (%)</label>
+                            <input type="number" id="impProdPct" class="wsp-input" min="0" max="100" value="91">
+                        </div>
+                        <div class="wsp-field">
+                            <label>Overall Equipment Readiness (%)</label>
+                            <input type="number" id="impEquipPct" class="wsp-input" min="0" max="100" value="84">
+                        </div>
+                        <div class="wsp-field">
+                            <label>Short-Term Improvements (Mixers/Pumps/Filters %)</label>
+                            <input type="number" id="impShortPct" class="wsp-input" min="0" max="100" value="74">
+                        </div>
+                        <div class="wsp-field">
+                            <label>SOPs, ERPs &amp; Attendance Compliance (%)</label>
+                            <input type="number" id="impSopPct" class="wsp-input" min="0" max="100" value="85">
+                        </div>
+                    </div>
+                    <div class="wsp-field mt-3">
+                        <label>Upload Equipment Checklist / SOP / Attendance Evidence</label>
+                        <input type="file" id="impEvidenceFile" class="wsp-input">
+                    </div>
+                    <div id="impBandBadges" class="mt-3 d-flex flex-wrap gap-2"></div>
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-spider text-primary"></i> Multi-Level WSP Implementation Spider Chart</h3>
+                    </div>
+                    <div class="wsp-chart-box" style="height:360px;"><canvas id="chartImpSpider"></canvas></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ====================================================================== -->
+    <!-- PANEL 4: WSP VERIFICATION & REPOSITORY                                 -->
+    <!-- ====================================================================== -->
+    <div id="panel-verification" class="wsp-panel">
+        <!-- Sanitary Survey & Coordinate Map -->
+        <div class="row g-3">
+            <div class="col-lg-7">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-map-location-dot text-warning"></i> Sanitary Survey — Nairobi Water Facilities Geo-Risk Plot</h3>
+                        <span class="wsp-pill wsp-pill--green">&gt;15 Intact</span>
+                        <span class="wsp-pill wsp-pill--yellow">10-15 Broken</span>
+                        <span class="wsp-pill wsp-pill--red">&lt;10 No Cover/Fence</span>
+                    </div>
+                    <div class="wsp-geo-map">
+                        <svg id="sanitaryGeoSvg" viewBox="0 0 640 300" style="width:100%;height:280px;"></svg>
+                    </div>
+                </div>
+            </div>
+            <div class="col-lg-5">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-clipboard-check text-info"></i> Log Sanitary Survey</h3>
+                    </div>
+                    <div class="wsp-form-grid">
+                        <div class="wsp-field">
+                            <label>Facility / Reservoir</label>
+                            <select id="sanFacility" class="wsp-select">
+                                {% for r in ops.catalogs.reservoirs %}
+                                    <option value="{{ r.name }}" data-code="{{ r.code }}" data-cat="{{ r.category }}" data-lat="{{ r.lat }}" data-lon="{{ r.lon }}">{{ r.name }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="wsp-field">
+                            <label>Year</label>
+                            <select id="sanYear" class="wsp-select"><option>2024</option><option>2025</option><option selected>2026</option><option>2027</option></select>
+                        </div>
+                        <div class="wsp-field">
+                            <label>Sanitary Score (0-20)</label>
+                            <input type="number" id="sanScore" class="wsp-input" min="0" max="20" value="16">
+                        </div>
+                        <div class="wsp-field">
+                            <label>Findings</label>
+                            <input type="text" id="sanFindings" class="wsp-input" placeholder="Covers/fence observation...">
+                        </div>
+                    </div>
+                    <button type="button" class="wsp-btn wsp-btn--primary mt-3" id="saveSanitaryBtn"><i class="fas fa-save"></i> Record Sanitary Score</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Compliance Monitoring (Quarterly) -->
+        <div class="wsp-card">
+            <div class="wsp-card-header">
+                <h3 class="wsp-card-title"><i class="fas fa-check-double text-success"></i> Compliance Monitoring (Catchments, 30 Boreholes, Treatment Plants, Regions)</h3>
+                <button type="button" class="wsp-btn wsp-btn--emerald" id="saveComplianceBtn"><i class="fas fa-save"></i> Compute &amp; Save Quarter</button>
+            </div>
+            <div class="wsp-form-grid">
+                <div class="wsp-field">
+                    <label>Category</label>
+                    <select id="compGroup" class="wsp-select">
+                        <option value="Catchments">Catchments</option>
+                        <option value="Treatment Plants" selected>Treatment Plants</option>
+                        <option value="Distribution Regions">Distribution Regions</option>
+                        <option value="Boreholes">Boreholes (30)</option>
+                    </select>
+                </div>
+                <div class="wsp-field">
+                    <label>Location</label>
+                    <select id="compLocation" class="wsp-select"></select>
+                </div>
+                <div class="wsp-field">
+                    <label>Year</label>
+                    <input type="number" id="compYear" class="wsp-input" value="2026">
+                </div>
+                <div class="wsp-field">
+                    <label>Quarter</label>
+                    <select id="compQuarter" class="wsp-select">
+                        {% for qk, ql in ops.catalogs.quarters %}<option value="{{ qk }}">{{ ql }}</option>{% endfor %}
+                    </select>
+                </div>
+                <div class="wsp-field"><label>E. coli</label><input type="number" step="0.1" id="cmpEcoli" class="wsp-input" value="0"></div>
+                <div class="wsp-field"><label>Total Coliforms</label><input type="number" step="0.1" id="cmpColiform" class="wsp-input" value="0"></div>
+                <div class="wsp-field"><label>pH</label><input type="number" step="0.01" id="cmpPh" class="wsp-input" value="7.3"></div>
+                <div class="wsp-field"><label>DO (mg/L)</label><input type="number" step="0.1" id="cmpDo" class="wsp-input" value="7.5"></div>
+                <div class="wsp-field"><label>Alkalinity</label><input type="number" step="1" id="cmpAlk" class="wsp-input" value="88"></div>
+                <div class="wsp-field"><label>Total Hardness</label><input type="number" step="1" id="cmpHard" class="wsp-input" value="95"></div>
+                <div class="wsp-field"><label>Iron Fe (mg/L)</label><input type="number" step="0.01" id="cmpFe" class="wsp-input" value="0.05"></div>
+                <div class="wsp-field"><label>Manganese Mn</label><input type="number" step="0.01" id="cmpMn" class="wsp-input" value="0.02"></div>
+                <div class="wsp-field"><label>Lead Pb</label><input type="number" step="0.001" id="cmpPb" class="wsp-input" value="0"></div>
+                <div class="wsp-field"><label>Mercury Hg</label><input type="number" step="0.0005" id="cmpHg" class="wsp-input" value="0"></div>
+                <div class="wsp-field"><label>Aluminium Al</label><input type="number" step="0.01" id="cmpAl" class="wsp-input" value="0.04"></div>
+            </div>
+            <div class="wsp-table-wrap mt-3">
+                <table class="wsp-table" id="complianceTable">
+                    <thead><tr><th>Group</th><th>Location</th><th>Quarter</th><th>E.coli / Colif</th><th>pH / DO</th><th>Fe / Mn / Al</th><th>% Compliance</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Customer Survey + Complaint Tracking + Repository -->
+        <div class="row g-3">
+            <div class="col-lg-5">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-face-smile text-info"></i> Customer Survey &amp; Yearly Trend</h3>
+                        <a href="{% url 'wsp:customer-survey-public' %}" target="_blank" class="wsp-btn wsp-btn--primary">Open Public Form</a>
+                    </div>
+                    <div class="input-group input-group-sm mb-2">
+                        <input type="text" class="form-control" id="surveyShareInput" value="{{ ops.customer_survey_share_url }}" readonly>
+                        <button class="btn btn-outline-info" type="button" id="copySurveyInputBtn">Copy Link</button>
+                    </div>
+                    <div class="wsp-chart-box" style="height:210px;"><canvas id="chartCustomerSurvey"></canvas></div>
+                </div>
+            </div>
+            <div class="col-lg-7">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-comments text-warning"></i> Complaint Tracking Tool (RTC Escalation)</h3>
+                        <button type="button" class="wsp-btn wsp-btn--primary" id="saveComplaintBtn"><i class="fas fa-plus"></i> Log Complaint</button>
+                    </div>
+                    <div class="wsp-form-grid">
+                        <div class="wsp-field"><label>Period</label><input type="text" id="cmpPeriod" class="wsp-input" value="2026 Q4"></div>
+                        <div class="wsp-field"><label>Region</label><select id="cmpRegion" class="wsp-select">{% for r in ops.catalogs.compliance_locations|dictsort:"0" %}{% endfor %}<option>Northern</option><option>Southern</option><option>Western</option><option>Eastern</option><option>Informal Settlement</option><option>Central</option></select></div>
+                        <div class="wsp-field"><label>Nature of Complaint</label><input type="text" id="cmpNature" class="wsp-input" placeholder="e.g. Discolored water / low chlorine"></div>
+                        <div class="wsp-field"><label>Resampling Needed?</label><select id="cmpResample" class="wsp-select"><option value="Yes">Yes</option><option value="No">No</option></select></div>
+                        <div class="wsp-field"><label>Overview (3 sentences)</label><input type="text" id="cmpFindings" class="wsp-input" placeholder="Concise investigation findings..."></div>
+                        <div class="wsp-field"><label>Recommendation to RTC</label><input type="text" id="cmpRec" class="wsp-input" placeholder="Flushing / valve isolation / resampling"></div>
+                    </div>
+                    <div class="wsp-table-wrap mt-2">
+                        <table class="wsp-table" id="complaintsTable">
+                            <thead><tr><th>Period</th><th>Region</th><th>Nature</th><th>Findings</th><th>Status</th><th>Resample</th><th>RTC Recommendation</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ====================================================================== -->
+    <!-- TOOL 1: WATER SAFETY INCIDENT TRACKER & FRC/pH ALERT MATRIX            -->
+    <!-- ====================================================================== -->
+    <div id="panel-incidents" class="wsp-panel">
+        <div class="row g-3">
+            <div class="col-lg-5">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-bell text-danger"></i> FRC &amp; pH Treatment Plant Threshold Evaluator</h3>
+                    </div>
+                    <div class="wsp-form-grid">
+                        <div class="wsp-field">
+                            <label>Parameter</label>
+                            <select id="evalParam" class="wsp-select">
+                                <option value="FRC">Free Residual Chlorine (FRC mg/L)</option>
+                                <option value="pH">pH Value</option>
+                            </select>
+                        </div>
+                        <div class="wsp-field">
+                            <label>Measured Value</label>
+                            <input type="number" step="0.01" id="evalVal" class="wsp-input" value="0.38">
+                        </div>
+                    </div>
+                    <button type="button" class="wsp-btn wsp-btn--primary mt-2" id="runThresholdEvalBtn">Evaluate Threshold Rule</button>
+                    <div id="evalResultBox" class="mt-3 p-3 rounded border" style="font-size:0.82rem;"></div>
+                </div>
+            </div>
+            <div class="col-lg-7">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-plus-circle text-danger"></i> Log Water Safety Incident (Quality / Quantity)</h3>
+                        <button type="button" class="wsp-btn wsp-btn--danger" id="submitIncidentBtn"><i class="fas fa-paper-plane"></i> Save &amp; Dispatch Alert</button>
+                    </div>
+                    <div class="wsp-form-grid">
+                        <div class="wsp-field"><label>Category</label><select id="incCat" class="wsp-select"><option value="water_quality">Water Quality (FRC/pH/Turbidity)</option><option value="water_quantity">Water Quantity (Shutdown/Interruption)</option></select></div>
+                        <div class="wsp-field"><label>Facility Type</label><select id="incFac" class="wsp-select"><option value="reservoirs">Reservoirs</option><option value="treatment_plant">Treatment Plants</option><option value="transmission">Transmission Network</option><option value="distribution">Distribution Network</option><option value="catchments">Catchments</option></select></div>
+                        <div class="wsp-field"><label>Location</label><input type="text" id="incLoc" class="wsp-input" value="Gigiri Reservoir"></div>
+                        <div class="wsp-field"><label>Date</label><input type="date" id="incDate" class="wsp-input"></div>
+                        <div class="wsp-field"><label>Parameter (Optional)</label><select id="incParam" class="wsp-select"><option value="">None / Quantity</option><option value="FRC">FRC (mg/L)</option><option value="pH">pH</option><option value="Turbidity">Turbidity (NTU)</option></select></div>
+                        <div class="wsp-field"><label>Reading</label><input type="number" step="0.01" id="incVal" class="wsp-input" placeholder="e.g. 0.18"></div>
+                        <div class="wsp-field"><label>Description</label><input type="text" id="incDesc" class="wsp-input" placeholder="Event details..."></div>
+                        <div class="wsp-field"><label>Impact on Supply/Quality</label><input type="text" id="incImpact" class="wsp-input" placeholder="Impact summary..."></div>
+                        <div class="wsp-field"><label>Steps Taken at Site</label><input type="text" id="incSteps" class="wsp-input" placeholder="Corrective actions taken..."></div>
+                        <div class="wsp-field"><label>Recipients</label><input type="text" id="incRecip" class="wsp-input" value="QAM, PM, TWC"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="wsp-card">
+            <div class="wsp-card-header">
+                <h3 class="wsp-card-title"><i class="fas fa-list-ol text-danger"></i> Top 10 Non-Compliances &amp; Water Safety Incidents (QC · Filtered · Microbial · Heavy Metal · Maintenance · WSP)</h3>
+                <div class="d-flex flex-wrap gap-2 align-items-center">
+                    <a href="{% url 'qc:noncompliance' %}" class="wsp-btn wsp-btn--ghost" style="font-size:0.74rem;"><i class="fas fa-external-link-alt"></i> QC Non-Compliances ({{ ops.kpis.qc_nc_count }})</a>
+                    <a href="/Maintenance/" class="wsp-btn wsp-btn--ghost" style="font-size:0.74rem;"><i class="fas fa-wrench"></i> Maintenance ({{ ops.kpis.maint_inc_count }})</a>
+                    <div class="d-flex gap-2" id="incAnalyticsPills"></div>
+                </div>
+            </div>
+            <div class="wsp-table-wrap">
+                <table class="wsp-table" id="incidentsTable">
+                    <thead><tr><th>Code &amp; Source</th><th>Date</th><th>Category</th><th>Facility &amp; Location</th><th>Zone / Regulator</th><th>Description &amp; Impact</th><th>Site Steps</th><th>Status &amp; Alert</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- ====================================================================== -->
+    <!-- TOOL 2: WATER TREATMENT CHEMICAL CALCULATOR & WORK ORDERS              -->
+    <!-- ====================================================================== -->
+    <div id="panel-chemicals" class="wsp-panel">
+        <div class="row g-3">
+            <div class="col-lg-5">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-calculator text-info"></i> Treatment Chemical Dosage Calculator</h3>
+                        <button type="button" class="wsp-btn wsp-btn--ghost" id="pullLabDoseBtn"><i class="fas fa-vial"></i> Pull Lab Dose</button>
+                    </div>
+                    <div class="wsp-form-grid">
+                        <div class="wsp-field"><label>Chemical</label><select id="chemType" class="wsp-select"><option value="alum">Aluminium Sulphate</option><option value="soda_ash">Soda Ash</option><option value="powder_chlorine">Powder Chlorine (HTH)</option><option value="pac">Polyaluminium Chloride (PAC)</option></select></div>
+                        <div class="wsp-field"><label>Treatment Plant</label><input type="text" id="chemPlant" class="wsp-input" value="Ngethu"></div>
+                        <div class="wsp-field"><label>Phase</label><input type="text" id="chemPhase" class="wsp-input" value="Phase I / II"></div>
+                        <div class="wsp-field"><label>Season</label><select id="chemSeason" class="wsp-select"><option value="rainy">Rainy Season</option><option value="dry">Dry Season</option></select></div>
+                        <div class="wsp-field"><label>Optimum Dose (mg/L)</label><input type="number" step="0.1" id="chemDose" class="wsp-input" value="{{ ops.latest_lab_doses.alum_dose_mg_l }}"></div>
+                        <div class="wsp-field"><label>Plant Flow (m3/hr)</label><input type="number" step="1" id="chemFlow" class="wsp-input" value="4200"></div>
+                        <div class="wsp-field"><label>Chemical Purity (%)</label><input type="number" step="0.1" id="chemPurity" class="wsp-input" value="17"></div>
+                        <div class="wsp-field"><label>Delegate Operator</label><input type="text" id="chemOperator" class="wsp-input" placeholder="Operator Name"></div>
+                    </div>
+                    <div class="d-flex gap-2 mt-3">
+                        <button type="button" class="wsp-btn wsp-btn--primary" id="generateWoBtn"><i class="fas fa-file-signature"></i> Calculate &amp; Generate Work Order</button>
+                    </div>
+                    <div id="chemCalcPreview" class="mt-3 p-2 rounded border" style="font-size:0.82rem;"></div>
+                </div>
+            </div>
+            <div class="col-lg-7">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-clipboard-list text-primary"></i> Work Order Lifecycle (Operator Sign &rarr; Supervisor Verify &rarr; TWO Close)</h3>
+                    </div>
+                    <div class="wsp-table-wrap">
+                        <table class="wsp-table" id="workOrdersTable">
+                            <thead><tr><th>WO #</th><th>Plant / Season</th><th>Chemical</th><th>Corrected kg/hr</th><th>Packs/Day</th><th>Stage</th><th>Actions</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ====================================================================== -->
+    <!-- TOOL 3: CHEMICAL FLOW RATE TRACKER                                     -->
+    <!-- ====================================================================== -->
+    <div id="panel-flow" class="wsp-panel">
+        <div class="row g-3">
+            <div class="col-lg-5">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-faucet-drip text-primary"></i> Hourly Chemical Flow Log</h3>
+                    </div>
+                    <div class="wsp-form-grid">
+                        <div class="wsp-field"><label>Plant</label><input type="text" id="flPlant" class="wsp-input" value="Ngethu"></div>
+                        <div class="wsp-field"><label>Chemical</label><select id="flChem" class="wsp-select"><option value="alum">Aluminium Sulphate</option><option value="powder_chlorine">Powder Chlorine</option><option value="soda_ash">Soda Ash</option><option value="pac">PAC</option></select></div>
+                        <div class="wsp-field"><label>Shift</label><select id="flShift" class="wsp-select"><option>Day</option><option>Night</option><option>Morning</option><option>Afternoon</option></select></div>
+                        <div class="wsp-field"><label>Hour Slot (0-23)</label><input type="number" id="flHour" class="wsp-input" min="0" max="23" value="10"></div>
+                        <div class="wsp-field"><label>Method</label><select id="flMethod" class="wsp-select"><option value="flow_meter">Chemical Flow Meter</option><option value="volumetric">Volumetric Cylinder</option></select></div>
+                        <div class="wsp-field"><label>Flow Rate (L/hr)</label><input type="number" step="0.1" id="flRate" class="wsp-input" value="185"></div>
+                        <div class="wsp-field"><label>Target Rate (L/hr)</label><input type="number" step="0.1" id="flTarget" class="wsp-input" value="180"></div>
+                        <div class="wsp-field"><label>2-Hr Supervisor Confirmed?</label><select id="flConf" class="wsp-select"><option value="true">Yes - Confirmed</option><option value="false">Pending</option></select></div>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2 mt-3">
+                        <button type="button" class="wsp-btn wsp-btn--primary" id="saveFlowLogBtn"><i class="fas fa-plus"></i> Record Hour</button>
+                        <button type="button" class="wsp-btn wsp-btn--amber" id="emailShiftFlowBtn"><i class="fas fa-envelope"></i> Email Shift Report</button>
+                        <a href="{% url 'wsp:api-flow-export' %}?period=weekly" class="wsp-btn wsp-btn--ghost"><i class="fas fa-download"></i> Weekly CSV</a>
+                        <a href="{% url 'wsp:api-flow-export' %}?period=monthly" class="wsp-btn wsp-btn--ghost"><i class="fas fa-download"></i> Monthly CSV</a>
+                    </div>
+                </div>
+            </div>
+            <div class="col-lg-7">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-chart-line text-info"></i> Hourly Feed Flow Curve &amp; 2-Hourly Verification</h3>
+                    </div>
+                    <div class="wsp-chart-box" style="height:220px;"><canvas id="chartFlowCurve"></canvas></div>
+                    <div class="wsp-table-wrap mt-2">
+                        <table class="wsp-table" id="flowLogsTable">
+                            <thead><tr><th>Date / Hr</th><th>Plant</th><th>Chemical</th><th>Method</th><th>Actual / Target (L/hr)</th><th>2-Hr Verified</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ====================================================================== -->
+    <!-- TOOL 4: LAB EQUIPMENT & CHEMICAL STOCK STATUS                          -->
+    <!-- ====================================================================== -->
+    <div id="panel-lab" class="wsp-panel">
+        <div class="row g-3">
+            <div class="col-lg-6">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-microscope text-warning"></i> Lab Equipment Location, Calibration &amp; QAC</h3>
+                        <button type="button" class="wsp-btn wsp-btn--danger" id="runLabAlertsBtn"><i class="fas fa-bell"></i> Run QAC &amp; Low-Stock Alerts</button>
+                    </div>
+                    <div class="wsp-form-grid">
+                        <div class="wsp-field"><label>Equipment Name</label><input type="text" id="eqName" class="wsp-input" placeholder="e.g. DR3900 Spectrophotometer"></div>
+                        <div class="wsp-field"><label>Current Lab Location</label><input type="text" id="eqLoc" class="wsp-input" value="Central Laboratory"></div>
+                        <div class="wsp-field"><label>Servicing Company</label><input type="text" id="eqVendor" class="wsp-input" placeholder="e.g. Hach Kenya"></div>
+                        <div class="wsp-field"><label>Next Calibration</label><input type="date" id="eqCalDate" class="wsp-input"></div>
+                        <div class="wsp-field"><label>Status</label><select id="eqStatus" class="wsp-select"><option value="operational">Operational</option><option value="maintenance">Maintenance</option><option value="out_of_service">Out of Service (QAC)</option></select></div>
+                        <div class="wsp-field"><label>Movement Note</label><input type="text" id="eqMove" class="wsp-input" placeholder="Transferred from Kabete -> Ngethu"></div>
+                    </div>
+                    <button type="button" class="wsp-btn wsp-btn--primary mt-2" id="saveEquipBtn">Add Equipment Status</button>
+                    <div class="wsp-table-wrap mt-2">
+                        <table class="wsp-table" id="equipTable">
+                            <thead><tr><th>Equipment</th><th>Location</th><th>Vendor</th><th>Next Cal</th><th>Status</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-vials text-info"></i> Lab Chemical Bottles / Ampoules Stock Status</h3>
+                        <span class="wsp-pill wsp-pill--blue">Inventory DB: {{ ops.kpis.inv_equip_count }} Equip / {{ ops.kpis.inv_reagent_count }} Reagents</span>
+                    </div>
+                    <div class="wsp-form-grid">
+                        <div class="wsp-field"><label>Reagent / Chemical</label><input type="text" id="stName" class="wsp-input" placeholder="e.g. DPD Free Chlorine Pillows"></div>
+                        <div class="wsp-field"><label>Lab Location</label><input type="text" id="stLoc" class="wsp-input" value="Ngethu Lab"></div>
+                        <div class="wsp-field"><label>Current Count</label><input type="number" id="stCurr" class="wsp-input" value="3"></div>
+                        <div class="wsp-field"><label>Ideal Count</label><input type="number" id="stIdeal" class="wsp-input" value="12"></div>
+                    </div>
+                    <button type="button" class="wsp-btn wsp-btn--primary mt-2" id="saveStockBtn">Update Reagent Stock</button>
+                    <div class="wsp-table-wrap mt-2">
+                        <table class="wsp-table" id="stockTable">
+                            <thead><tr><th>Reagent</th><th>Location</th><th>Current</th><th>Ideal</th><th>Alert</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ====================================================================== -->
+    <!-- TOOL 5: CATCHMENT OVERALL WQI TOOL                                     -->
+    <!-- ====================================================================== -->
+    <div id="panel-wqi" class="wsp-panel">
+        <div class="row g-3">
+            <div class="col-lg-5">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-water text-info"></i> Catchment Weighted Arithmetic WQI Entry</h3>
+                    </div>
+                    <div class="wsp-form-grid">
+                        <div class="wsp-field"><label>Catchment</label><select id="wqiCatch" class="wsp-select"><option>Kikuyu 1</option><option>Kikuyu 2</option><option>Ndakaini</option><option>Ruiru Dam</option><option>Sasumua Dam</option></select></div>
+                        <div class="wsp-field"><label>Month</label><input type="date" id="wqiMonth" class="wsp-input"></div>
+                        <div class="wsp-field"><label>pH</label><input type="number" step="0.1" id="wqiPh" class="wsp-input" value="7.2"></div>
+                        <div class="wsp-field"><label>Turbidity (NTU)</label><input type="number" step="0.1" id="wqiTurb" class="wsp-input" value="3.1"></div>
+                        <div class="wsp-field"><label>E. coli</label><input type="number" step="0.1" id="wqiEcoli" class="wsp-input" value="0"></div>
+                        <div class="wsp-field"><label>TDS (mg/L)</label><input type="number" step="1" id="wqiTds" class="wsp-input" value="130"></div>
+                        <div class="wsp-field"><label>Iron Fe (mg/L)</label><input type="number" step="0.01" id="wqiFe" class="wsp-input" value="0.12"></div>
+                        <div class="wsp-field"><label>Manganese Mn</label><input type="number" step="0.01" id="wqiMn" class="wsp-input" value="0.03"></div>
+                        <div class="wsp-field"><label>Nitrates NO3</label><input type="number" step="0.1" id="wqiNo3" class="wsp-input" value="3.5"></div>
+                        <div class="wsp-field"><label>DO (mg/L)</label><input type="number" step="0.1" id="wqiDo" class="wsp-input" value="8.0"></div>
+                    </div>
+                    <button type="button" class="wsp-btn wsp-btn--primary mt-3" id="saveWqiBtn"><i class="fas fa-calculator"></i> Compute Weighted WQI &amp; Save</button>
+                </div>
+            </div>
+            <div class="col-lg-7">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-table text-primary"></i> Monthly Catchment WQI Classification History</h3>
+                        <span class="text-muted" style="font-size:0.72rem;">0-25 Excellent | 26-50 Good | 51-75 Avg | 76-100 Very Poor | &gt;100 Unsuitable</span>
+                    </div>
+                    <div class="wsp-table-wrap">
+                        <table class="wsp-table" id="wqiTable">
+                            <thead><tr><th>Catchment</th><th>Month</th><th>pH</th><th>Turb (NTU)</th><th>Fe</th><th>K</th><th>WQI Score</th><th>Quality Rating</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ====================================================================== -->
+    <!-- TOOL 6: OSH MATTERS & MSDS LIBRARY                                     -->
+    <!-- ====================================================================== -->
+    <div id="panel-osh" class="wsp-panel">
+        <div class="wsp-card">
+            <div class="wsp-card-header">
+                <h3 class="wsp-card-title"><i class="fas fa-shield-halved text-danger"></i> Water Treatment Chemicals — MSDS &amp; Emergency Response Protocols</h3>
+            </div>
+            <div class="row g-3" id="msdsCardsGrid"></div>
+        </div>
+        <div class="row g-3">
+            <div class="col-lg-6">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-helmet-safety text-warning"></i> OSH Incident Log &amp; Alert</h3>
+                    </div>
+                    <div class="wsp-form-grid">
+                        <div class="wsp-field"><label>Facility</label><input type="text" id="oshFac" class="wsp-input" value="Ngethu Chlorination House"></div>
+                        <div class="wsp-field"><label>Chemical Involved</label><input type="text" id="oshChem" class="wsp-input" value="Powder Chlorine"></div>
+                        <div class="wsp-field"><label>Severity</label><select id="oshSev" class="wsp-select"><option value="minor">Minor / Near Miss</option><option value="moderate">Moderate</option><option value="severe">Severe</option></select></div>
+                        <div class="wsp-field"><label>Injury / Hazard</label><input type="text" id="oshHazard" class="wsp-input" placeholder="e.g. Dust inhalation near hopper"></div>
+                    </div>
+                    <button type="button" class="wsp-btn wsp-btn--danger mt-2" id="saveOshBtn">Log OSH Incident &amp; Alert</button>
+                    <div class="wsp-table-wrap mt-2">
+                        <table class="wsp-table" id="oshIncidentsTable"><thead><tr><th>Date</th><th>Facility</th><th>Chemical</th><th>Hazard</th><th>Severity</th></tr></thead><tbody></tbody></table>
+                    </div>
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-chalkboard-user text-info"></i> Section Head OSH Presentation &amp; Briefing Share</h3>
+                    </div>
+                    <div class="wsp-form-grid">
+                        <div class="wsp-field"><label>Briefing Title</label><input type="text" id="brTitle" class="wsp-input" value="Q4 Chlorine Leak Drill & PPE Compliance"></div>
+                        <div class="wsp-field"><label>Target Section</label><input type="text" id="brSection" class="wsp-input" value="Production & Quality Control"></div>
+                    </div>
+                    <div class="wsp-field mt-2"><label>Key Briefing Summary</label><textarea id="brSummary" rows="2" class="wsp-textarea" placeholder="SCBA inspection, eyewash flush tests, evacuation routes..."></textarea></div>
+                    <button type="button" class="wsp-btn wsp-btn--primary mt-2" id="shareBriefingBtn"><i class="fas fa-share-from-square"></i> Share Briefing with Section Head</button>
+                    <div class="wsp-table-wrap mt-2">
+                        <table class="wsp-table" id="oshBriefingsTable"><thead><tr><th>Date</th><th>Section</th><th>Title</th></tr></thead><tbody></tbody></table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ====================================================================== -->
+    <!-- TOOL 7: 52-WEEK CT DISINFECTION PROFILE, OPTIMIZATION & SCADA CCP      -->
+    <!-- ====================================================================== -->
+    <div id="panel-ct-ccp" class="wsp-panel">
+        <div class="row g-3">
+            <div class="col-lg-5">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-stopwatch text-success"></i> 52-Week Disinfection Profile (CT Calculator)</h3>
+                    </div>
+                    <div class="wsp-form-grid">
+                        <div class="wsp-field"><label>Plant</label><input type="text" id="ctPlant" class="wsp-input" value="Ngethu"></div>
+                        <div class="wsp-field"><label>Week # (1-52)</label><input type="number" id="ctWeek" class="wsp-input" min="1" max="52" value="9"></div>
+                        <div class="wsp-field"><label>Option Mode</label><select id="ctMode" class="wsp-select"><option value="option1">Option 1 (Plant T10)</option><option value="option2">Option 2 (0.85 Conservative)</option></select></div>
+                        <div class="wsp-field"><label>Min Cl2 (mg/L)</label><input type="number" step="0.01" id="ctCl2" class="wsp-input" value="0.85"></div>
+                        <div class="wsp-field"><label>Max pH</label><input type="number" step="0.05" id="ctPh" class="wsp-input" value="7.4"></div>
+                        <div class="wsp-field"><label>Min Temp (C)</label><input type="number" step="0.1" id="ctTemp" class="wsp-input" value="18.0"></div>
+                        <div class="wsp-field"><label>Reservoir Vol (m3)</label><input type="number" step="10" id="ctVol" class="wsp-input" value="6500"></div>
+                        <div class="wsp-field"><label>Peak Flow (m3/min)</label><input type="number" step="1" id="ctFlow" class="wsp-input" value="145"></div>
+                        <div class="wsp-field"><label>Baffling Factor</label><input type="number" step="0.05" id="ctBf" class="wsp-input" value="0.50"></div>
+                    </div>
+                    <button type="button" class="wsp-btn wsp-btn--emerald mt-2" id="saveCtBtn"><i class="fas fa-calculator"></i> Calculate &amp; Plot Week CT</button>
+                </div>
+            </div>
+            <div class="col-lg-7">
+                <div class="wsp-card">
+                    <div class="wsp-card-header">
+                        <h3 class="wsp-card-title"><i class="fas fa-chart-line text-success"></i> 52-Week CT Calculated vs EPA CT Required</h3>
+                        <button type="button" class="wsp-btn wsp-btn--amber" id="sendWeeklyOptReminderBtn"><i class="fas fa-bell"></i> Send Weekly Chemist Reminder</button>
+                    </div>
+                    <div class="wsp-chart-box"><canvas id="chartCtProfile"></canvas></div>
+                    <div class="mt-2 d-flex flex-wrap gap-2">
+                        <span class="wsp-pill wsp-pill--blue">Jar Tests Recorded: {{ ops.latest_lab_doses.optimization_counts.jar }}</span>
+                        <span class="wsp-pill wsp-pill--blue">Chlorine Demand Tests: {{ ops.latest_lab_doses.optimization_counts.chlorine }}</span>
+                        <span class="wsp-pill wsp-pill--blue">pH Adj Tests: {{ ops.latest_lab_doses.optimization_counts.ph_adj }}</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="wsp-card">
+            <div class="wsp-card-header">
+                <h3 class="wsp-card-title"><i class="fas fa-satellite-dish text-info"></i> Live SCADA / Manual CCP Telemetry Ingestion</h3>
+            </div>
+            <div class="wsp-form-grid">
+                <div class="wsp-field"><label>Parameter</label><select id="ccpParam" class="wsp-select"><option>FRC (Treated Reservoir)</option><option>Post-Filter Turbidity</option><option>Final Water pH</option><option>Chlorine Dose</option><option>Coagulant Dose</option><option>Filter Run Time</option></select></div>
+                <div class="wsp-field"><label>Value</label><input type="number" step="0.01" id="ccpVal" class="wsp-input" value="0.72"></div>
+                <div class="wsp-field"><label>Unit</label><input type="text" id="ccpUnit" class="wsp-input" value="mg/L"></div>
+                <div class="wsp-field"><label>Source Tag</label><input type="text" id="ccpSrc" class="wsp-input" value="SCADA-PLC-01"></div>
+            </div>
+            <button type="button" class="wsp-btn wsp-btn--primary mt-2" id="postCcpBtn"><i class="fas fa-upload"></i> Push Telemetry Reading</button>
+        </div>
+    </div>
+
+    <!-- ====================================================================== -->
+    <!-- PANEL 8: CORE WSP MODELS.PY ARCHITECTURE & SURVEY TELEMETRY            -->
+    <!-- ====================================================================== -->
+    <div id="panel-models" class="wsp-panel">
+        <div class="wsp-card">
+            <div class="wsp-card-header">
+                <h3 class="wsp-card-title"><i class="fas fa-database text-info"></i> Core `wsp/models.py` &amp; `models_metrics.py` Live Telemetry</h3>
+            </div>
+            <div class="wsp-kpi-grid">
+                <div class="wsp-kpi-card"><div><div class="wsp-kpi-lbl">Categories</div><div class="wsp-kpi-val">{{ model_telemetry.categories }}</div></div><i class="fas fa-layer-group text-info"></i></div>
+                <div class="wsp-kpi-card"><div><div class="wsp-kpi-lbl">Thematic Areas</div><div class="wsp-kpi-val">{{ model_telemetry.thematic_areas }}</div></div><i class="fas fa-diagram-project text-primary"></i></div>
+                <div class="wsp-kpi-card"><div><div class="wsp-kpi-lbl">Thematic Groups</div><div class="wsp-kpi-val">{{ model_telemetry.thematic_groups }}</div></div><i class="fas fa-object-group text-success"></i></div>
+                <div class="wsp-kpi-card"><div><div class="wsp-kpi-lbl">Operational Units</div><div class="wsp-kpi-val">{{ model_telemetry.operational_units }}</div></div><i class="fas fa-building text-warning"></i></div>
+                <div class="wsp-kpi-card"><div><div class="wsp-kpi-lbl">Surveys / Responses</div><div class="wsp-kpi-val">{{ model_telemetry.surveys }} / {{ model_telemetry.responses }}</div></div><i class="fas fa-clipboard-check text-info"></i></div>
+                <div class="wsp-kpi-card"><div><div class="wsp-kpi-lbl">Audit History / Widgets</div><div class="wsp-kpi-val">{{ model_telemetry.response_history }} / {{ model_telemetry.widgets }}</div></div><i class="fas fa-history text-secondary"></i></div>
+            </div>
+            <div class="wsp-table-wrap">
+                <table class="wsp-table">
+                    <thead><tr><th>Survey Name</th><th>Operational Unit</th><th>Status</th><th>Average Score</th><th>Completion Rate</th><th>Created</th></tr></thead>
+                    <tbody>
+                        {% for s in recent_surveys %}
+                        <tr><td>{{ s.name }}</td><td>{{ s.unit }}</td><td>{{ s.status }}</td><td>{{ s.score }}</td><td>{{ s.completion }}</td><td>{{ s.date }}</td></tr>
+                        {% empty %}
+                        <tr><td colspan="6" class="text-muted text-center">No legacy `Survey` records created yet — create via Sidebar Registry or save a WSP Assessment above.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
 </div>
 {% endblock %}
 
-{% block dashboard_scripts %}
-<script>
-document.addEventListener("DOMContentLoaded", function () {
-    const chartsData = {{ charts_json|safe }};
-    if (!chartsData) return;
-
-    if (chartsData.categories && chartsData.categories.labels.length && document.getElementById("chart-thematic")) {
-        QADCockpit.createBarChart(
-            document.getElementById("chart-thematic"),
-            chartsData.categories.labels,
-            chartsData.categories.data,
-            { label: "Compliance Score (%)", color: "#38bdf8" }
-        );
-    }
-
-    if (chartsData.survey_scores && chartsData.survey_scores.labels.length && document.getElementById("chart-surveys")) {
-        QADCockpit.createLineChart(
-            document.getElementById("chart-surveys"),
-            chartsData.survey_scores.labels,
-            chartsData.survey_scores.data,
-            { label: "Score (%)", color: "#34d399", fill: true }
-        );
-    }
-});
-</script>
+{% block extra_scripts %}
+{{ dashboard_json_payload|json_script:"wsp-initial-payload" }}
 <script src="{% static 'js/Chart.min.js' %}"></script>
-<script src="{% static 'core/js/cockpit.js' %}?v=20261031"></script>
+<script src="{% static 'wsp/js/wsp_cockpit.js' %}?v=20261202-v1" defer></script>
 {% endblock %}

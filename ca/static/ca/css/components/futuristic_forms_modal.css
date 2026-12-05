@@ -693,10 +693,6 @@
     box-shadow: 0 0 8px rgba(249, 115, 22, 0.35);
 }
 
-.ca-hold-reason-wrap {
-    transition: all 0.25s ease;
-}
-
 /* Focus and Active Glow */
 .ca-compact-input:focus,
 .ca-compact-select:focus,

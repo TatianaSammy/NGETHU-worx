@@ -37,6 +37,9 @@ venv.bak/
 ngethu/
 Lib/
 Scripts/
+# Keep the repository's Windows automation scripts while ignoring venv Scripts folders.
+!/scripts/
+!/scripts/*.ps1
 share/
 pyvenv.cfg
 

@@ -204,7 +204,7 @@ def dispatch_alerts(subject=None, body=None, recipients=None,
 @shared_task
 def deliver_alert_notification(notification_id):
     """Deliver one persisted inbox event, resuming only failed channels."""
-    from alerts.models import AlertNotification, AlertState, VoiceAlert
+    from alerts.models import AlertNotification, AlertState, VoiceAlert, VoiceSetting
 
     now = timezone.now()
     with transaction.atomic():
@@ -243,9 +243,32 @@ def deliver_alert_notification(notification_id):
         notification.next_attempt_at = None
         notification.save(update_fields=["delivery_status", "next_attempt_at", "updated_at"])
         return notification.delivery_status
+    active_setting = VoiceSetting.get_active_for_user(user)
+    is_browser_only = bool(active_setting and active_setting.engine_mode == VoiceSetting.EngineMode.BROWSER_ONLY)
     voice_alert = VoiceAlert.objects.filter(alert_state=state).order_by("-created_at").first()
+    if (
+        not is_browser_only
+        and (not voice_alert or not voice_alert.profile_audio_ready)
+        and active_setting
+        and active_setting.engine_mode == VoiceSetting.EngineMode.OFFLINE_ESPEAK
+        and (notification.message or notification.title)
+    ):
+        voice_alert = VoiceAlert.generate_persistent_voice_alert(
+            message=notification.message or notification.title,
+            title=notification.title,
+            alert_config=state.alert_config,
+            alert_state=state,
+            source_key=f"alert-state:{state.pk}",
+            speaker_user=user,
+            voice_setting=active_setting,
+        )
     voice_url = voice_alert.audio_file.url if voice_alert and voice_alert.profile_audio_ready else None
-    voice_profile = "TTS" if voice_url else ""
+    voice_profile = (
+        "Browser speech"
+        if is_browser_only
+        else (active_setting.profile_label() if active_setting and voice_url else ("TTS" if voice_url else ""))
+    )
+    auto_voice = bool(active_setting.auto_voice_enabled) if active_setting else True
     channel_layer = get_channel_layer()
 
     for channel in notification.channels or []:
@@ -311,7 +334,7 @@ def deliver_alert_notification(notification_id):
                             "instance_ref": state.instance_ref,
                             "voice_url": voice_url,
                             "voice_profile": voice_profile,
-                            "auto_voice": True,
+                            "auto_voice": auto_voice,
                             "timestamp": notification.created_at.isoformat(),
                         },
                     )
@@ -631,7 +654,7 @@ def generate_voice_notification(
     recipient_ids=None,
 ):
     try:
-        from alerts.models import VoiceAlert, AlertConfig, AlertState
+        from alerts.models import VoiceAlert, AlertConfig, AlertState, VoiceSetting
         cfg = (
             AlertConfig.objects.select_related("template").filter(pk=alert_config_id).first()
             if alert_config_id else None
@@ -666,6 +689,8 @@ def generate_voice_notification(
         if not source_key and state:
             source_key = f"alert-state:{state.pk}"
 
+        speaker_user = ca_alert.recipient if ca_alert and getattr(ca_alert, "recipient_id", None) else None
+        active_setting = VoiceSetting.get_active_for_user(speaker_user)
         voice_alert = VoiceAlert.objects.filter(source_key=source_key).first() if source_key else None
         if not voice_alert or not voice_alert.profile_audio_ready:
             voice_alert = VoiceAlert.generate_persistent_voice_alert(
@@ -674,9 +699,12 @@ def generate_voice_notification(
                 alert_config=cfg,
                 alert_state=state,
                 source_key=source_key,
+                speaker_user=speaker_user,
+                voice_setting=active_setting,
             )
         voice_url = voice_alert.audio_file.url if voice_alert and voice_alert.profile_audio_ready else None
-        if not voice_url:
+        is_browser_only = bool(active_setting and active_setting.engine_mode == VoiceSetting.EngineMode.BROWSER_ONLY)
+        if not voice_url and not is_browser_only:
             raise RuntimeError("Voice synthesis did not produce a persistent audio file.")
 
         mode = cfg.voice_persistence_mode if cfg else AlertConfig.VoicePersistenceMode.ONCE
@@ -703,7 +731,13 @@ def generate_voice_notification(
         if not recipient_ids and state:
             recipient_ids = list(state.notifications.values_list("recipient_id", flat=True).distinct())
         channel_layer = get_channel_layer()
-        if channel_layer and voice_url:
+        if channel_layer and (voice_url or is_browser_only):
+            profile_text = (
+                "Browser speech"
+                if is_browser_only
+                else (active_setting.profile_label() if active_setting else "TTS")
+            )
+            auto_voice = bool(active_setting.auto_voice_enabled) if active_setting else True
             for user_id in set(recipient_ids or []):
                 if ca_alert:
                     async_to_sync(channel_layer.group_send)(
@@ -717,8 +751,8 @@ def generate_voice_notification(
                             "alert_type": ca_alert.alert_type,
                             "instance_ref": str(ca_alert.analysis_request_id or ca_alert.batch_id or ""),
                             "voice_url": voice_url,
-                            "voice_profile": "TTS" if voice_url else "",
-                            "auto_voice": True,
+                            "voice_profile": profile_text,
+                            "auto_voice": auto_voice,
                             "repeat_voice": False,
                             "timestamp": timezone.now().isoformat(),
                         },
@@ -730,10 +764,10 @@ def generate_voice_notification(
                             "type": "voice.alert",
                             "id": f"state_{state.pk}" if state else f"voice_{voice_alert.pk}",
                             "audio_url": voice_url,
-                            "voice_profile": "TTS" if voice_url else "",
+                            "voice_profile": profile_text,
                             "message": resolved_message,
                             "title": resolved_title,
-                            "auto_voice": True,
+                            "auto_voice": auto_voice,
                             "repeat_voice": bool(source_key and ":escalation:" in source_key),
                             "timestamp": timezone.now().isoformat(),
                         },
@@ -1125,3 +1159,52 @@ def generate_scheduled_analyses(run_date=None):
                     alert_type="sampling_delay",
                     audit_notes=f"Scheduled for {schedule.treatment_plant} at {analysis_time}.",
                 )
+
+
+@shared_task
+def regenerate_voice_alerts_for_setting(setting_id=None, limit=150):
+    """
+    Re-synthesize unacknowledged persistent VoiceAlerts when a VoiceSetting changes,
+    so both existing unread notifications and future alerts reflect the new voice.
+    """
+    from alerts.models import AlertState, VoiceAlert, VoiceSetting
+
+    setting = (
+        VoiceSetting.objects.filter(pk=setting_id, is_active=True).first()
+        if setting_id
+        else VoiceSetting.get_active_for_user()
+    )
+    if not setting:
+        return {"updated": 0, "reason": "no_active_setting"}
+
+    qs = (
+        VoiceAlert.objects.select_related("alert_state", "alert_config", "speaker_user")
+        .exclude(
+            alert_state__state__in=(
+                AlertState.StateChoices.ACKNOWLEDGED,
+                AlertState.StateChoices.VERIFIED,
+                AlertState.StateChoices.CLOSED,
+            )
+        )
+        .order_by("-created_at")
+    )
+    if setting.user_id:
+        qs = qs.filter(speaker_user_id=setting.user_id)
+
+    updated = 0
+    for va in qs[:limit]:
+        if not va.message:
+            continue
+        effective_setting = VoiceSetting.get_active_for_user(va.speaker_user) or setting
+        VoiceAlert.generate_persistent_voice_alert(
+            message=va.message,
+            title=va.title,
+            alert_config=va.alert_config,
+            alert_state=va.alert_state,
+            source_key=va.source_key,
+            speaker_user=va.speaker_user,
+            voice_setting=effective_setting,
+            force_regenerate=True,
+        )
+        updated += 1
+    return {"updated": updated, "setting_id": setting.pk}

@@ -1217,7 +1217,7 @@
 }
 
 /* Cell typography & metadata styling */
-.ca-sample-cell, .ca-chem-cell, .ca-custody-cell {
+.ca-sample-cell, .ca-chem-cell, .ca-requestor-cell, .ca-approval-user-cell {
     display: flex;
     flex-direction: column;
     gap: 0.15rem;

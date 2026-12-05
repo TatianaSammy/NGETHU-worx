@@ -172,6 +172,7 @@ class ChemicalAnalysisMethod(AbstractBaseMethod):
                 min_value=definition.get("min_value"),
                 max_value=definition.get("max_value"),
                 choices=definition.get("choices") or [],
+                uses_standardization=bool(definition.get("uses_standardization", False)),
                 position=position,
             ))
         if rows:

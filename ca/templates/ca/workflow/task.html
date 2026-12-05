@@ -6,7 +6,64 @@
 {% block extra_styles %}
     {{ block.super }}
     <link rel="stylesheet" href="{% static 'ca/css/components/advanced-forms.css' %}?v=20261120-inspection-gate-feedback-v2">
-    <link rel="stylesheet" href="{% static 'ca/css/components/interlaboratory.css' %}?v=20261030-interlab">
+    <link rel="stylesheet" href="{% static 'ca/css/components/futuristic_forms_modal.css' %}?v=20261204-std-ui-v1">
+    <style>
+        .ca-result-workbench{margin:1.25rem 0 1rem;padding:1rem;border:1px solid rgba(148,177,222,.2);border-radius:18px;background:linear-gradient(135deg,rgba(22,38,63,.92),rgba(29,47,75,.82));box-shadow:0 18px 42px rgba(4,12,24,.18)}
+        .ca-result-workbench__top{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin-bottom:.8rem}
+        .ca-result-workbench__top strong{color:#f2f7ff;font-size:.9rem}.ca-result-workbench__top span{color:#afc2dd;font-size:.78rem}
+        .ca-result-tabs{display:flex;gap:.6rem;overflow-x:auto;padding:.2rem .1rem .4rem;scrollbar-width:thin}
+        .ca-result-tab{position:relative;display:flex;flex:0 0 auto;align-items:center;gap:.7rem;min-width:155px;padding:.75rem .9rem;border:1px solid rgba(160,186,222,.16);border-radius:14px;background:rgba(7,17,32,.32);color:#c9d6e9;text-decoration:none;transition:transform .18s ease,border-color .18s ease,background .18s ease,box-shadow .18s ease}
+        .ca-result-tab:hover{transform:translateY(-2px);border-color:rgba(142,183,255,.58);color:#fff}.ca-result-tab.is-active{border-color:rgba(128,177,255,.86);background:linear-gradient(135deg,rgba(63,108,183,.58),rgba(57,77,129,.6));box-shadow:0 8px 24px rgba(51,99,177,.22);color:#fff}
+        .ca-result-tab.is-complete{border-color:rgba(73,201,152,.32)}.ca-result-tab[aria-disabled="true"]{opacity:.55;cursor:not-allowed}
+        .ca-result-tab__icon{display:grid;place-items:center;width:30px;height:30px;flex:0 0 30px;border-radius:10px;background:rgba(162,192,238,.12);color:#a9c9ff}.ca-result-tab.is-complete .ca-result-tab__icon{background:rgba(50,190,133,.15);color:#5be0ac}
+        .ca-result-tab__copy{display:grid;gap:.18rem;min-width:0}.ca-result-tab__copy strong{max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.78rem}.ca-result-tab__copy small{color:#a9bad2;font-size:.68rem}
+        .ca-standardization-card{position:relative;overflow:hidden;margin:0 0 1rem;border:1px solid var(--theme-border,#e2e8f0);border-top:2px solid var(--theme-accent,#0284c7);border-radius:14px;background:var(--theme-surface,#fff);box-shadow:0 12px 32px rgba(15,23,42,.08)}
+        .ca-standardization-card .ca-modal-header{padding:10px 16px}
+        .ca-standardization-card .ca-modal-icon-badge{width:32px;height:32px;font-size:.92rem;background:color-mix(in srgb,var(--theme-accent,#0284c7) 10%,var(--theme-surface,#fff));border-color:color-mix(in srgb,var(--theme-accent,#0284c7) 20%,var(--theme-border,#cbd5e1));box-shadow:none}
+        .ca-standardization-card .ca-modal-title{margin:0;color:var(--theme-text,#0f172a);font-size:.96rem}
+        .ca-std-live-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid color-mix(in srgb,var(--theme-accent,#0284c7) 24%,var(--theme-border,#cbd5e1));border-radius:999px;background:color-mix(in srgb,var(--theme-accent,#0284c7) 7%,var(--theme-surface,#fff));color:var(--theme-text,#0f172a);font-size:.7rem;font-weight:750;white-space:nowrap}
+        .ca-std-live-pill i{color:var(--theme-accent,#0284c7)}
+        .ca-std-body{padding:12px 16px 13px}
+        .ca-std-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px 12px;width:100%;box-sizing:border-box}
+        .ca-std-col-3{grid-column:span 3;min-width:0}
+        .ca-std-col-2{grid-column:span 2;min-width:0}
+        .ca-std-col-full{grid-column:1 / -1;min-width:0}
+        .ca-standardization-card .ca-field-label{margin-bottom:4px;color:var(--theme-text-secondary,var(--theme-muted,#475569));font-size:.66rem;letter-spacing:.035em}
+        .ca-standardization-card .ca-field-label span:first-child{display:inline-flex;align-items:center;gap:5px}
+        .ca-standardization-card .ca-field-label i{color:var(--theme-accent,#0284c7);font-size:.68rem}
+        .ca-standardization-card .ca-compact-input,.ca-standardization-card .ca-compact-select{height:36px;border-radius:8px;font-size:.79rem;font-weight:500;background:var(--input-bg,var(--theme-surface,#fff));border-color:var(--theme-border-strong,#cbd5e1);color:var(--theme-text,#0f172a)}
+        .ca-standardization-card .ca-compact-select option{background:var(--theme-surface,#fff);color:var(--theme-text,#0f172a)}
+        .ca-std-titres-box{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px 10px;padding:8px 10px;border:1px solid var(--theme-border,#dbe4ec);border-radius:10px;background:color-mix(in srgb,var(--theme-accent,#0284c7) 3%,var(--theme-surface,#fff))}
+        .ca-std-titres-box .ca-field-label{margin-bottom:3px;font-size:.6rem}
+        .ca-std-titres-box .ca-compact-input{height:34px;font-size:.76rem}
+        .ca-standardization-card .ca-modal-footer{padding:9px 16px;gap:8px}
+        .ca-standardization-card .ca-btn-ghost,.ca-standardization-card .ca-btn-futuristic{padding:7px 14px;font-size:.76rem}
+        .ca-std-history{display:grid;gap:5px;padding:9px 16px 12px;border-top:1px solid var(--theme-border,#e2e8f0);background:color-mix(in srgb,var(--theme-surface-muted,#f8fafc) 55%,var(--theme-surface,#fff))}
+        .ca-std-history__head{font-size:.64rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--theme-text-secondary,var(--theme-muted,#64748b))}
+        .ca-std-record{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border:1px solid var(--theme-border,#e2e8f0);border-radius:8px;background:var(--theme-surface,#fff);font-size:.75rem}
+        .ca-std-record__summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0;color:var(--theme-text,#0f172a)}
+        .ca-std-record__summary small{color:var(--theme-text-secondary,var(--theme-muted,#64748b));font-size:.7rem}
+        .ca-std-record a{display:inline-flex;align-items:center;gap:4px;color:var(--theme-accent,#0284c7);font-size:.72rem;font-weight:750;text-decoration:none;white-space:nowrap}
+        .ca-std-record a:hover{text-decoration:underline}
+        .ca-ph-procedure{margin:1.2rem 0 1rem;padding:clamp(1rem,2vw,1.5rem);border:1px solid rgba(115,164,231,.27);border-radius:20px;background:radial-gradient(ellipse at 0 0,rgba(67,122,201,.18),transparent 38%),linear-gradient(145deg,rgba(14,29,51,.98),rgba(8,19,35,.96));box-shadow:0 20px 48px rgba(2,9,20,.2)}
+        .ca-ph-procedure__heading{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;margin-bottom:1rem}.ca-ph-procedure__heading h3{margin:.15rem 0 .35rem;color:#f3f7ff;font-size:1.05rem}.ca-ph-procedure__heading p{max-width:780px;margin:0;color:#adbed5;font-size:.78rem;line-height:1.55}.ca-ph-procedure__badge{flex:0 0 auto;padding:.45rem .7rem;border:1px solid rgba(93,204,177,.3);border-radius:999px;background:rgba(18,111,101,.16);color:#8fe4d1;font-size:.7rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+        .ca-ph-procedure__steps{display:grid;gap:.48rem;margin:0;padding:0;list-style:none;counter-reset:ph-step}.ca-ph-procedure__step{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.8rem;padding:.72rem .82rem;border:1px solid rgba(142,171,211,.14);border-radius:13px;background:rgba(5,14,27,.52);transition:border-color .18s ease,background .18s ease,opacity .18s ease}.ca-ph-procedure__step.is-current{border-color:rgba(92,161,255,.52);background:linear-gradient(100deg,rgba(42,86,151,.22),rgba(5,14,27,.65))}.ca-ph-procedure__step.is-checked{border-color:rgba(69,202,157,.26);background:rgba(12,72,65,.16)}.ca-ph-procedure__step.is-locked{opacity:.68}.ca-ph-procedure__instruction{display:flex;align-items:flex-start;gap:.72rem;color:#dce7f6;font-size:.78rem;line-height:1.45}.ca-ph-procedure__number{display:grid;place-items:center;width:1.75rem;height:1.75rem;flex:0 0 1.75rem;border:1px solid rgba(142,171,211,.23);border-radius:10px;background:rgba(112,152,210,.12);color:#b8d2ff;font-size:.69rem;font-weight:800}.is-checked .ca-ph-procedure__number{border-color:rgba(69,202,157,.3);background:rgba(41,161,120,.16);color:#78e2bb}.ca-ph-procedure__step-control{display:flex;align-items:center;gap:.5rem;min-width:112px;justify-content:flex-end}.ca-ph-procedure__step-control label{display:flex;align-items:center;gap:.42rem;color:#9fb2cb;font-size:.68rem;white-space:nowrap;cursor:pointer}.ca-ph-procedure__step-control input{width:1rem;height:1rem;margin:0;accent-color:#45c99d}.ca-ph-procedure__step-control input:disabled{cursor:not-allowed}.ca-ph-procedure__step-status{color:#8da2be;font-size:.66rem;text-align:right}.ca-ph-procedure__message{min-height:1.2rem;margin:.75rem 0 0;color:#a9c8ef;font-size:.72rem}.ca-ph-procedure__equipment{margin-top:1rem;padding:1rem;border:1px solid rgba(79,207,171,.26);border-radius:15px;background:linear-gradient(110deg,rgba(21,97,88,.17),rgba(13,31,49,.65))}.ca-ph-procedure__equipment[hidden]{display:none}.ca-ph-procedure__equipment h4{margin:0 0 .55rem;color:#eff9ff;font-size:.85rem}.ca-ph-procedure__equipment .ca-workflow-field{max-width:620px}
+        .ca-ph-reading-backdrop{position:fixed;inset:0;z-index:12000;display:grid;place-items:center;padding:1rem;background:rgba(2,8,18,.78);backdrop-filter:blur(10px)}.ca-ph-reading-backdrop[hidden]{display:none}.ca-ph-reading-dialog{width:min(100%,520px);padding:1.4rem;border:1px solid rgba(112,170,242,.42);border-radius:22px;background:radial-gradient(ellipse at 100% 0,rgba(73,130,205,.22),transparent 45%),linear-gradient(150deg,#172942,#0b1729);box-shadow:0 30px 90px rgba(0,0,0,.48)}.ca-ph-reading-dialog__icon{display:grid;place-items:center;width:42px;height:42px;margin-bottom:.9rem;border:1px solid rgba(100,178,255,.4);border-radius:13px;background:rgba(56,120,199,.17);color:#9cc8ff}.ca-ph-reading-dialog h3{margin:.1rem 0 .45rem;color:#f4f8ff;font-size:1.05rem}.ca-ph-reading-dialog p{margin:0 0 1rem;color:#b2c1d5;font-size:.78rem;line-height:1.55}.ca-ph-reading-dialog .ca-workflow-field{margin-bottom:1rem}.ca-ph-reading-dialog__actions{display:flex;justify-content:flex-end;gap:.6rem}.ca-ph-procedure [data-ph-final-submit]:disabled{opacity:.48;cursor:not-allowed}
+        @media(max-width:680px){.ca-result-workbench__top{align-items:flex-start;flex-direction:column}.ca-std-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ca-std-col-3{grid-column:span 2}.ca-std-col-2{grid-column:span 1}.ca-std-titres-box{grid-template-columns:1fr}.ca-std-record{align-items:flex-start;flex-direction:column}.ca-standardization-card .ca-modal-header{flex-wrap:wrap;gap:8px}}
+        @media(max-width:680px){.ca-ph-procedure__heading{flex-direction:column}.ca-ph-procedure__step{grid-template-columns:1fr}.ca-ph-procedure__step-control{justify-content:flex-start}.ca-ph-procedure__step-status{text-align:left}}
+        .ca-inspection-confirm-dialog{width:min(92vw,560px);max-height:min(82vh,720px);padding:1.4rem;border:1px solid rgba(103,196,225,.48);border-radius:20px;background:linear-gradient(145deg,#f8fbff,#eaf3fb);color:#16283d;box-shadow:0 28px 90px rgba(7,22,42,.38)}
+        .ca-inspection-confirm-dialog::backdrop{background:rgba(5,18,34,.68);backdrop-filter:blur(5px)}
+        .ca-inspection-confirm-dialog h2{margin:.2rem 0 .45rem;font-size:1.15rem}.ca-inspection-confirm-dialog p{color:#52677c;font-size:.86rem;line-height:1.5}
+        .ca-inspection-confirm-dialog__eyebrow{color:#087f9f!important;font-size:.68rem!important;font-weight:800;letter-spacing:.12em;text-transform:uppercase}
+        .ca-inspection-confirm-dialog ul{display:grid;gap:.38rem;max-height:34vh;overflow:auto;margin:1rem 0;padding:0;list-style:none}
+        .ca-inspection-confirm-dialog li{padding:.55rem .7rem;border:1px solid #f0c0be;border-radius:10px;background:#fff2f1;color:#8b2926;font-size:.78rem}
+        .ca-inspection-confirm-dialog__actions{display:flex;justify-content:flex-end;gap:.65rem;margin-top:1rem}
+        .ca-inspection-confirm-dialog__actions button{padding:.68rem .9rem;border:1px solid #bacbdb;border-radius:10px;background:#fff;color:#183149;font:inherit;font-size:.78rem;font-weight:750;cursor:pointer}
+        .ca-inspection-confirm-dialog__actions button[type=submit]{border-color:#a52e2c;background:#a52e2c;color:#fff}
+        .ca-committee-report-tabs{display:flex;gap:.5rem;margin:0 0 1rem;padding:.4rem;border:1px solid rgba(132,169,205,.28);border-radius:14px;background:rgba(18,35,56,.72)}
+        .ca-committee-report-tabs a,.ca-committee-report-tabs span{display:inline-flex;align-items:center;gap:.55rem;padding:.65rem .9rem;border-radius:10px;color:#c3d3e7;text-decoration:none;font-size:.78rem;font-weight:750}
+        .ca-committee-report-tabs [aria-selected=true]{background:linear-gradient(135deg,#146a87,#159da7);color:#fff;box-shadow:0 8px 22px rgba(9,113,141,.22)}
+    </style>
 {% endblock %}
 
 {% block accounts_content %}
@@ -41,6 +98,24 @@
         </div>
     </header>
 
+    {% if flow_task.name == "committee_report_gate" %}
+        <div class="ca-form-notices" role="status" aria-live="polite">
+            <div class="ca-form-notice ca-form-notice--info">
+                <i class="fa-solid fa-people-group" aria-hidden="true"></i>
+                <span>Inspection complete · {{ report_approval_count }} of {{ report_approval_threshold }} approvals. Present committee members must review the report.</span>
+            </div>
+        </div>
+    {% endif %}
+
+    {% if flow_task.name == "supply_chain_review" and inspection %}
+    {% if inspection.status == "FAIL" or inspection.report_approval_status == "REJECTED" %}
+        <nav class="ca-committee-report-tabs" role="tablist" aria-label="Failed committee inspection">
+            <span role="tab" aria-selected="true"><i class="fa-solid fa-scale-balanced" aria-hidden="true"></i> Supply Chain decision</span>
+            <a role="tab" aria-selected="false" href="{% url 'ca:committee-inspection-report' batch.pk inspection.pk %}"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i> View committee report</a>
+        </nav>
+    {% endif %}
+    {% endif %}
+
     <section class="ca-advanced-form-panel" aria-labelledby="workflow-form-title">
         <div class="ca-advanced-form-panel__header">
             <div class="ca-advanced-form-panel__mark" aria-hidden="true"><i class="fa-solid fa-clipboard-check"></i></div>
@@ -61,54 +136,9 @@
             </div>
         {% endif %}
 
-        {% if interlab_referrals %}
-            <section class="ca-interlab-review" aria-label="Independent laboratory results">
-                <h3>Participating treatment-plant laboratories</h3>
-                <div class="ca-interlab-referrals">
-                    {% for referral in interlab_referrals %}
-                        <article class="ca-context-chip">
-                            <strong>{{ referral.treatment_plant.name }}</strong>
-                            <span>{{ referral.get_status_display }}</span>
-                            {% if referral.submitted_at %}<small>{{ referral.submitted_at|date:"Y-m-d H:i" }} · {{ referral.submitted_by }}</small>{% endif %}
-                        </article>
-                    {% endfor %}
-                </div>
-                {% if interlab_pending %}
-                    <p class="ca-form-help">Refresh this task after the pending laboratory submissions arrive. Comparison and certificate generation stay at {{ batch.treatment_plant.name }}.</p>
-                {% elif interlab_comparison %}
-                    <div class="ca-interlab-comparison">
-                        {% for item in interlab_comparison %}
-                            <article class="ca-interlab-parameter">
-                                <h4>{{ item.parameter.parameter_name }} <small>{{ item.parameter.unit }}</small></h4>
-                                <p class="ca-form-help">Decision rule: {{ item.consensus_rule|cut:"_"|lower }} · between-lab spread {{ item.spread|default:"—" }} {{ item.parameter.unit }}{% if item.spread_percent != None %} ({{ item.spread_percent }}%){% endif %}</p>
-                                <div class="ca-interlab-labs">
-                                    {% for lab in item.laboratories %}
-                                        <div><strong>{{ lab.plant.name }}</strong><span>{% if lab.mean != None %}Lab mean {{ lab.mean }}{% else %}Qualitative result{% endif %}</span><span>Laboratory outcome: {{ lab.status }}</span>{% for reading in lab.readings %}<small>Run {{ reading.run_number }}: {{ reading.value|default:reading.textual_result }} · {{ reading.status }} · {{ reading.analyst|default:"Unknown analyst" }} · {{ reading.recorded_at|date:"Y-m-d H:i" }}</small>{% endfor %}<small>Standard uncertainty: {{ lab.standard_uncertainty|default:"Not established" }}</small></div>
-                                    {% endfor %}
-                                </div>
-                                <p><strong>Final {% if item.numeric_average %}average{% else %}outcome{% endif %}:</strong> {% if item.mean != None %}{{ item.mean }} {{ item.parameter.unit }}{% else %}{{ item.status }}{% endif %} · {{ item.status }}</p>
-                                <p>Expanded uncertainty: {% if item.expanded_uncertainty != None %}±{{ item.expanded_uncertainty }} {{ item.parameter.unit }} (k={{ item.coverage_factor }}){% else %}insufficient reading uncertainty data{% endif %}</p>
-                                {% if item.tolerance_breached %}<p class="ca-form-error-summary" role="alert">The laboratory spread exceeded the configured tolerance. Record and acknowledge the discrepancy in your chemist remarks.</p>{% endif %}
-                                {% if item.status_disagreement %}<p class="ca-form-error-summary" role="alert">Individual run outcomes or laboratory statuses disagree. Review the original readings and document the disposition.</p>{% endif %}
-                                {% if item.mean_fallback %}<p class="ca-form-error-summary" role="alert">The configured uncertainty weighted calculation could not be used. The system used equal laboratory means and requires documented chemist review.</p>{% endif %}
-                            </article>
-                        {% endfor %}
-                    </div>
-                    {% if interlab_attention %}<p class="ca-form-help">A flagged spread or incomplete uncertainty blocks finalization until it is acknowledged and explained.</p>{% endif %}
-                {% endif %}
-            </section>
-        {% endif %}
+        
 
-        {% if qc_controls %}
-            <section class="ca-interlab-review" aria-label="Method quality controls">
-                <h3>Configured method QC checks</h3>
-                <div class="ca-interlab-referrals">
-                    {% for control, parameter, suffix in qc_controls %}
-                        <article class="ca-context-chip"><strong>{{ parameter.parameter_name }} · {{ control.label }}</strong><span>{{ control.get_check_type_display }} · {{ control.get_evaluation_display }}</span><small>Acceptance {{ control.acceptance_min|default:"—" }} to {{ control.acceptance_max|default:"—" }} · warning {{ control.warning_sigma }}σ</small><small>{{ control.corrective_instruction }}</small></article>
-                    {% endfor %}
-                </div>
-            </section>
-        {% endif %}
+        
 
         {% if formula_result %}
             <div class="ca-form-context" aria-label="Automated result setup">
@@ -139,21 +169,164 @@
         {% if committee_attendance %}
             <div class="ca-form-context" aria-label="Inspection Committee attendance" role="status">
                 <span class="ca-context-chip"><i class="fa-solid fa-people-group" aria-hidden="true"></i>
-                    Alert acknowledgements: {{ committee_attendance.present_count }} / {{ committee_attendance.total_members }}
+                    Quorum members present: {{ committee_attendance.quorum_present_count }} / {{ committee_attendance.quorum_member_count }} <span>(secretary excluded)</span>
                 </span>
                 <span class="ca-context-chip"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
                     Quorum required: {{ committee_attendance.required_count }}
                 </span>
                 {% if not committee_attendance.network_configured %}
                     <span class="ca-context-chip">Plant committee attendance policy is not configured</span>
+                {% elif not committee_attendance.quorum_possible %}
+                    <span class="ca-context-chip">Appoint at least one committee member besides the secretary</span>
                 {% elif committee_attendance.quorum_met %}
-                    <span class="ca-context-chip">Quorum met. The inspection form is unlocked.</span>
+                    <span class="ca-context-chip">Quorum met{% if not committee_attendance.secretary_present %}; secretary acknowledgment is still required{% endif %}.</span>
                 {% else %}
                     <span class="ca-context-chip">Members acknowledge their persistent receipt alerts to record attendance.</span>
                 {% endif %}
             </div>
         {% endif %}
 
+        {% if result_tabs %}
+            <section class="ca-result-workbench" aria-label="Chemical analysis parameter tabs">
+                <div class="ca-result-workbench__top">
+                    <strong>Analysis workbench</strong>
+                    <span>{{ result_completed_count }} of {{ result_parameter_count }} required parameters recorded</span>
+                </div>
+                <nav class="ca-result-tabs" aria-label="Reagent standardization and required chemical specifications">
+                    {% for tab in result_tabs %}
+                        {% if tab.enabled %}
+                            <a class="ca-result-tab{% if tab.active %} is-active{% endif %}{% if tab.complete %} is-complete{% endif %}" href="{{ tab.url }}"{% if tab.active %} aria-current="page"{% endif %}>
+                                <span class="ca-result-tab__icon" aria-hidden="true"><i class="fa-solid {% if tab.kind == 'standardization' %}fa-flask-vial{% elif tab.complete %}fa-circle-check{% else %}fa-vial{% endif %}"></i></span>
+                                <span class="ca-result-tab__copy"><strong>{{ tab.title }}</strong><small>{% if tab.complete %}Recorded{% else %}{{ tab.detail }}{% endif %}</small></span>
+                            </a>
+                        {% else %}
+                            <span class="ca-result-tab is-complete" aria-disabled="true">
+                                <span class="ca-result-tab__icon" aria-hidden="true"><i class="fa-solid fa-circle-check"></i></span>
+                                <span class="ca-result-tab__copy"><strong>{{ tab.title }}</strong><small>Recorded · read only</small></span>
+                            </span>
+                        {% endif %}
+                    {% endfor %}
+                </nav>
+            </section>
+        {% endif %}
+
+        {% if active_result_tab == "standardization" %}
+            <section class="ca-standardization-card" aria-labelledby="reagent-standardization-title">
+                <div class="ca-modal-header">
+                    <div class="ca-modal-header__left">
+                        <div class="ca-modal-icon-badge" aria-hidden="true">
+                            <i class="fa-solid fa-flask-vial"></i>
+                        </div>
+                        <div class="ca-modal-header__meta">
+                            <h3 id="reagent-standardization-title" class="ca-modal-title">Reagent Standardization</h3>
+                        </div>
+                    </div>
+                    <span class="ca-std-live-pill" id="ca-std-live-calc" aria-live="polite">
+                        <i class="fa-solid fa-calculator" aria-hidden="true"></i>
+                        <span>Avg: — mL · Normality: — N</span>
+                    </span>
+                </div>
+
+                <form method="post" novalidate class="ca-modal-form ca-advanced-form" id="ca-standardization-form">
+                    {% csrf_token %}
+                    <input type="hidden" name="workflow_action" value="save_standardization">
+                    <div class="ca-std-body">
+                        {% if standardization_form.non_field_errors %}
+                            <div class="ca-form-error-summary" role="alert" aria-live="polite"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i><div>{% for error in standardization_form.non_field_errors %}<p>{{ error }}</p>{% endfor %}</div></div>
+                        {% endif %}
+
+                        <div class="ca-std-grid">
+                            <div class="ca-field-wrap ca-std-col-3">
+                                <label for="{{ standardization_form.standard.id_for_label }}" class="ca-field-label">
+                                    <span><i class="fa-solid fa-vial" aria-hidden="true"></i> {{ standardization_form.standard.label }} <span class="required-star" aria-hidden="true">*</span></span>
+                                </label>
+                                {{ standardization_form.standard }}
+                                {% if standardization_form.standard.errors %}<div class="ca-field-error" role="alert">{{ standardization_form.standard.errors|join:", " }}</div>{% endif %}
+                            </div>
+
+                            <div class="ca-field-wrap ca-std-col-3">
+                                <label for="{{ standardization_form.titrant.id_for_label }}" class="ca-field-label">
+                                    <span><i class="fa-solid fa-flask" aria-hidden="true"></i> {{ standardization_form.titrant.label }} <span class="required-star" aria-hidden="true">*</span></span>
+                                </label>
+                                {{ standardization_form.titrant }}
+                                {% if standardization_form.titrant.errors %}<div class="ca-field-error" role="alert">{{ standardization_form.titrant.errors|join:", " }}</div>{% endif %}
+                            </div>
+
+                            <div class="ca-field-wrap ca-std-col-2">
+                                <label for="{{ standardization_form.standard_normality.id_for_label }}" class="ca-field-label">
+                                    <span><i class="fa-solid fa-gauge" aria-hidden="true"></i> {{ standardization_form.standard_normality.label }} <span class="required-star" aria-hidden="true">*</span></span>
+                                </label>
+                                {{ standardization_form.standard_normality }}
+                                {% if standardization_form.standard_normality.errors %}<div class="ca-field-error" role="alert">{{ standardization_form.standard_normality.errors|join:", " }}</div>{% endif %}
+                            </div>
+
+                            <div class="ca-field-wrap ca-std-col-2">
+                                <label for="{{ standardization_form.aliquot_volume_ml.id_for_label }}" class="ca-field-label">
+                                    <span><i class="fa-solid fa-eye-dropper" aria-hidden="true"></i> {{ standardization_form.aliquot_volume_ml.label }} <span class="required-star" aria-hidden="true">*</span></span>
+                                </label>
+                                {{ standardization_form.aliquot_volume_ml }}
+                                {% if standardization_form.aliquot_volume_ml.errors %}<div class="ca-field-error" role="alert">{{ standardization_form.aliquot_volume_ml.errors|join:", " }}</div>{% endif %}
+                            </div>
+
+                            <div class="ca-field-wrap ca-std-col-2">
+                                <label for="{{ standardization_form.preparation_date.id_for_label }}" class="ca-field-label">
+                                    <span><i class="fa-solid fa-calendar-day" aria-hidden="true"></i> {{ standardization_form.preparation_date.label }} <span class="required-star" aria-hidden="true">*</span></span>
+                                </label>
+                                {{ standardization_form.preparation_date }}
+                                {% if standardization_form.preparation_date.errors %}<div class="ca-field-error" role="alert">{{ standardization_form.preparation_date.errors|join:", " }}</div>{% endif %}
+                            </div>
+
+                            <div class="ca-field-wrap ca-std-col-full">
+                                <div class="ca-field-label">
+                                    <span><i class="fa-solid fa-droplet" aria-hidden="true"></i> Titres (mL) <span class="required-star" aria-hidden="true">*</span></span>
+                                </div>
+                                <div class="ca-std-titres-box">
+                                    <div class="ca-field-wrap">
+                                        <label for="{{ standardization_form.titre1.id_for_label }}" class="ca-field-label"><span>Titre 1</span></label>
+                                        {{ standardization_form.titre1 }}
+                                        {% if standardization_form.titre1.errors %}<div class="ca-field-error" role="alert">{{ standardization_form.titre1.errors|join:", " }}</div>{% endif %}
+                                    </div>
+                                    <div class="ca-field-wrap">
+                                        <label for="{{ standardization_form.titre2.id_for_label }}" class="ca-field-label"><span>Titre 2</span></label>
+                                        {{ standardization_form.titre2 }}
+                                        {% if standardization_form.titre2.errors %}<div class="ca-field-error" role="alert">{{ standardization_form.titre2.errors|join:", " }}</div>{% endif %}
+                                    </div>
+                                    <div class="ca-field-wrap">
+                                        <label for="{{ standardization_form.titre3.id_for_label }}" class="ca-field-label"><span>Titre 3</span></label>
+                                        {{ standardization_form.titre3 }}
+                                        {% if standardization_form.titre3.errors %}<div class="ca-field-error" role="alert">{{ standardization_form.titre3.errors|join:", " }}</div>{% endif %}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <footer class="ca-modal-footer">
+                        <a href="{{ standardization_dashboard_url }}?entry=1" target="_blank" rel="noopener" class="ca-btn-ghost">
+                            <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> History
+                        </a>
+                        <button type="submit" class="ca-btn-futuristic">
+                            <i class="fa-solid fa-check-double" aria-hidden="true"></i> Save standardization
+                        </button>
+                    </footer>
+                </form>
+
+                {% if standardization_records %}
+                <div class="ca-std-history" aria-label="Recent reagent standardizations">
+                    <div class="ca-std-history__head">Recent runs</div>
+                    {% for record in standardization_records %}
+                        <article class="ca-std-record">
+                            <div class="ca-std-record__summary">
+                                <strong>{{ record.titrant.rname }} · {{ record.actual_normality|floatformat:4 }} N</strong>
+                                <small>Ref {{ record.standard_normality|floatformat:4 }} N · Avg {{ record.average_titre|floatformat:2 }} mL · {{ record.preparation_date|date:"d M Y" }}</small>
+                            </div>
+                            {% if record.result_entry_url %}<a href="{{ record.result_entry_url }}"><i class="fa-solid fa-arrow-right" aria-hidden="true"></i> Use</a>{% endif %}
+                        </article>
+                    {% endfor %}
+                </div>
+                {% endif %}
+            </section>
+        {% else %}
         <form method="post" enctype="multipart/form-data" novalidate class="ca-advanced-form">
             {% csrf_token %}
             {% if form.non_field_errors %}
@@ -167,8 +340,47 @@
                 {% if hidden.errors %}<div class="ca-field-errors" role="alert">{{ hidden.errors }}</div>{% endif %}
             {% endfor %}
 
-            {% if form_tabs %}
-                <div class="ca-inspection-tabs" data-inspection-tabs>
+            {% if ph_procedure %}
+                <section class="ca-ph-procedure" data-ph-procedure data-checked-steps="{{ ph_procedure_state.checked_steps|join:',' }}" data-next-step="{{ ph_procedure_state.next_step|default_if_none:'' }}" data-next-available-at="{{ ph_procedure_state.next_available_at|default:'' }}" data-remaining-seconds="{{ ph_procedure_state.remaining_seconds }}" data-reading="{{ ph_procedure_state.reading|default:'' }}" data-reading-recorded="{{ ph_procedure_state.reading_recorded|yesno:'true,false' }}" data-reading-prompt-due="{{ ph_procedure_state.reading_prompt_due|yesno:'true,false' }}" data-complete="{{ ph_procedure_state.complete|yesno:'true,false' }}" aria-labelledby="ph-procedure-title">
+                    <div class="ca-ph-procedure__heading">
+                        <div><p class="ca-form-eyebrow">Controlled pH assay · 11 sequential checks</p><h3 id="ph-procedure-title">PAC sample preparation and pH measurement</h3><p>Complete each check in order. The next check unlocks one minute after the previous check is recorded. At step 10, record the stabilized meter reading in the popup.</p></div>
+                        <span class="ca-ph-procedure__badge" data-ph-progress>{{ ph_procedure_state.checked_steps|length }} / 11 complete</span>
+                    </div>
+                    <ol class="ca-ph-procedure__steps">
+                        {% for item in ph_procedure_steps %}
+                            <li class="ca-ph-procedure__step{% if item.number in ph_procedure_state.checked_steps %} is-checked{% elif item.number == ph_procedure_state.next_step %} is-current{% else %} is-locked{% endif %}" data-ph-step-card="{{ item.number }}">
+                                <div class="ca-ph-procedure__instruction"><span class="ca-ph-procedure__number">{{ item.number|stringformat:"02d" }}</span><span>{{ item.instruction }}</span></div>
+                                <div class="ca-ph-procedure__step-control">
+                                    <label for="ph-procedure-check-{{ item.number }}"><input type="checkbox" id="ph-procedure-check-{{ item.number }}" data-ph-check-step="{{ item.number }}"{% if item.number in ph_procedure_state.checked_steps %} checked disabled{% elif item.number != ph_procedure_state.next_step or not ph_procedure_state.can_check %} disabled{% endif %}> Checked</label>
+                                    <span class="ca-ph-procedure__step-status" data-ph-step-status="{{ item.number }}">{% if item.number == 10 and ph_procedure_state.reading_recorded %}Reading saved{% elif item.number in ph_procedure_state.checked_steps %}Recorded{% elif item.number == ph_procedure_state.next_step and ph_procedure_state.remaining_seconds %}Wait{% elif item.number == ph_procedure_state.next_step %}Ready{% else %}Locked{% endif %}</span>
+                                    {% if item.number == 10 %}<button type="button" class="ca-form-button ca-form-button--secondary" data-ph-open-reading{% if not ph_procedure_state.can_edit_reading %} hidden{% endif %}>{% if ph_procedure_state.reading_recorded %}Review pH reading{% else %}Enter pH reading{% endif %}</button>{% endif %}
+                                </div>
+                            </li>
+                        {% endfor %}
+                    </ol>
+                    <p class="ca-ph-procedure__message" data-ph-message role="status" aria-live="polite">{% if ph_procedure_state.remaining_seconds %}Wait at least one minute between checks. The next step will unlock shortly.{% elif ph_procedure_state.reading_prompt_due %}Record the stabilized meter reading before rinsing the electrode.{% elif ph_procedure_state.complete %}Procedure complete. Select the equipment used to unlock result submission.{% else %}Check step 1 to begin the timed sequence.{% endif %}</p>
+
+                    <section class="ca-ph-procedure__equipment" data-ph-equipment{% if not ph_procedure_state.complete %} hidden{% endif %} aria-labelledby="ph-equipment-title">
+                        <h4 id="ph-equipment-title">Laboratory equipment used</h4>
+                        {% if form.inventory_equipment %}
+                            <div class="ca-workflow-field"><label for="{{ form.inventory_equipment.id_for_label }}">{{ form.inventory_equipment.label }}<span class="ca-required-star" aria-hidden="true">*</span></label>{{ form.inventory_equipment }}{% if form.inventory_equipment.help_text %}<small class="ca-form-help">{{ form.inventory_equipment.help_text }}</small>{% endif %}{% if form.inventory_equipment.errors %}<div class="ca-field-errors" role="alert">{{ form.inventory_equipment.errors }}</div>{% endif %}</div>
+                        {% endif %}
+                    </section>
+
+                    <div class="ca-ph-reading-backdrop" data-ph-reading-modal hidden>
+                        <section class="ca-ph-reading-dialog" role="dialog" aria-modal="true" aria-labelledby="ph-reading-title" aria-describedby="ph-reading-description">
+                            <span class="ca-ph-reading-dialog__icon" aria-hidden="true"><i class="fa-solid fa-wave-square"></i></span>
+                            <h3 id="ph-reading-title">Record the stabilized pH</h3>
+                            <p id="ph-reading-description">Step 10 is complete. Enter the stable pH meter reading before moving to the final electrode rinse.</p>
+                            {% if form.ph_reading_field %}
+                                <div class="ca-workflow-field"><label for="{{ form.ph_reading_field.id_for_label }}">{{ form.ph_reading_field.label }}<span class="ca-required-star" aria-hidden="true">*</span></label>{{ form.ph_reading_field }}{% if form.ph_reading_field.help_text %}<small class="ca-form-help">{{ form.ph_reading_field.help_text }}</small>{% endif %}{% if form.ph_reading_field.errors %}<div class="ca-field-errors" role="alert">{{ form.ph_reading_field.errors }}</div>{% endif %}</div>
+                            {% endif %}
+                            <div class="ca-ph-reading-dialog__actions"><button type="button" class="ca-form-button ca-form-button--secondary" data-ph-close-reading>Close</button><button type="button" class="ca-form-button ca-form-button--primary" data-ph-save-reading>Save stabilized reading</button></div>
+                        </section>
+                    </div>
+                </section>
+            {% elif form_tabs %}
+                <div class="ca-inspection-tabs" data-inspection-tabs data-package-count="{{ inspection.package_count }}" data-weight-tolerance="{{ inspection.weight_tolerance }}" data-inspection-today="{{ inspection_today }}" data-bill-of-lading-recorded="{% if inspection.bill_of_lading %}true{% else %}false{% endif %}">
                     <div class="ca-inspection-tabs__list" role="tablist" aria-label="Committee inspection sections">
                         {% for tab in form_tabs %}
                             <button type="button" class="ca-inspection-tab{% if forloop.first %} is-active{% endif %}" role="tab" id="inspection-tab-{{ tab.key }}" aria-controls="inspection-panel-{{ tab.key }}" aria-selected="{% if forloop.first %}true{% else %}false{% endif %}" tabindex="{% if forloop.first %}0{% else %}-1{% endif %}" data-inspection-tab="{{ tab.key }}"{% if tab.key == "sampling" %} disabled{% endif %}>
@@ -197,18 +409,19 @@
                                             {% if batch.manufacturer_certificate_of_analysis %}<a href="{{ batch.manufacturer_certificate_of_analysis.url }}" target="_blank" rel="noopener">Manufacturer Certificate of Analysis</a>{% endif %}
                                         </div>
                                     {% endif %}
-                                    {% if inspection.expiry_label_attachment or inspection.batch_number_label_attachment %}
+                                    {% if inspection.expiry_label_attachment or inspection.batch_number_label_attachment or inspection.bill_of_lading %}
                                         <div class="ca-inspection-receipt-documents">
-                                            <span>Label evidence</span>
-                                            {% if inspection.expiry_label_attachment %}<a href="{{ inspection.expiry_label_attachment.url }}" target="_blank" rel="noopener">Expiry date</a>{% endif %}
-                                            {% if inspection.batch_number_label_attachment %}<a href="{{ inspection.batch_number_label_attachment.url }}" target="_blank" rel="noopener">Batch number</a>{% endif %}
+                                            <span>Inspection documents</span>
+                                            {% if inspection.expiry_label_attachment %}<a href="{{ inspection.expiry_label_attachment.url }}" target="_blank" rel="noopener">Expiry label</a>{% endif %}
+                                            {% if inspection.batch_number_label_attachment %}<a href="{{ inspection.batch_number_label_attachment.url }}" target="_blank" rel="noopener">Batch number label</a>{% endif %}
+                                            {% if inspection.bill_of_lading %}<a href="{{ inspection.bill_of_lading.url }}" target="_blank" rel="noopener">Bill of lading</a>{% endif %}
                                         </div>
                                     {% endif %}
                                 </div>
                             {% elif tab.key == "sampling" and inspection %}
                                 <section class="ca-inspection-sample-plan" aria-label="Consignment sampling plan">
                                     <div class="ca-inspection-sample-plan__heading">
-                                        <div><span>Inspection attempt {{ inspection.attempt }}</span><h3>{{ inspection.sample_count }} of {{ inspection.package_count }} packages · 10%, rounded up</h3></div>
+                                        <div><span>Inspection attempt {{ inspection.attempt }}</span><h3>{{ inspection.sample_count }} of {{ inspection.package_count }} packages · {{ inspection.sampling_stage }}%</h3></div>
                                         <strong>±{{ inspection.weight_tolerance }} {{ batch.unit }}</strong>
                                     </div>
                                     <div class="ca-inspection-sample-plan__facts">
@@ -247,11 +460,11 @@
 
                             <div class="ca-inspection-step-actions">
                                 {% if tab.key == "committee" %}
-                                    <span>Complete the vehicle and consignment checks, then continue to the sample.</span>
+                                    <span>Complete all inspection fields before sampling.</span>
                                     <button type="button" class="ca-form-button ca-form-button--primary" data-inspection-go="sampling" disabled aria-disabled="true">Start Systematic Random Sampling <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>
                                 {% else %}
                                     <button type="button" class="ca-form-button ca-form-button--secondary" data-inspection-go="committee"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Back to inspection</button>
-                                    <span>Measure all {{ inspection.sample_count }} selected packages before submitting.</span>
+                                    <span>Measure all {{ inspection.sample_count }} packages. Sampling escalates automatically on failure.</span>
                                 {% endif %}
                             </div>
                         </section>
@@ -267,7 +480,7 @@
                             <div><h3 id="checklist-section-{{ forloop.counter }}">{{ group.title }}</h3><p>{{ group.description }}</p></div>
                             <span class="ca-form-section__index">0{{ forloop.counter }}</span>
                         </div>
-                        <div class="ca-workflow-fields{% if group.title == 'Safety verification' %} ca-workflow-fields--safety{% endif %}">
+                        <div class="ca-workflow-fields">
                             {% for field in group.fields %}
                                 <div class="ca-workflow-field{% if field.field.widget.input_type == 'checkbox' %} ca-workflow-field--check{% endif %}{% if field.name == 'storage_conditions' or field.name == 'handling_instructions' or field.name == 'contact_with_eyes_action' %} ca-workflow-field--wide{% endif %}">
                                     {% if field.field.widget.input_type == 'checkbox' %}
@@ -313,13 +526,14 @@
                             <i class="fa-solid fa-flask-vial" aria-hidden="true"></i> Confirm complete checklist and start analysis
                         </button>
                     {% else %}
-                        <button type="submit" class="ca-form-button ca-form-button--primary"{% if flow_task.name == "inspection_committee" %} data-inspection-submit data-quorum-ready="{% if committee_attendance.quorum_met %}true{% else %}false{% endif %}" disabled aria-disabled="true"{% elif formula_setup_error or interlab_pending or committee_attendance and not committee_attendance.quorum_met %} disabled aria-disabled="true"{% endif %}>
-                            {% if flow_task.name == "inspection_committee" %}<i class="fa-solid fa-clipboard-check" aria-hidden="true"></i> Submit committee inspection{% elif flow_task.name == "supply_chain_review" %}<i class="fa-solid fa-scale-balanced" aria-hidden="true"></i> Record Supply Chain decision{% elif formula_result %}<i class="fa-solid fa-calculator" aria-hidden="true"></i> Calculate, evaluate and continue{% elif flow_task.name == "interlaboratory_review" %}<i class="fa-solid fa-scale-balanced" aria-hidden="true"></i> Finalize comparison and continue to certificate{% else %}<i class="fa-solid fa-check" aria-hidden="true"></i> Save and continue{% endif %}
+                        <button type="submit" class="ca-form-button ca-form-button--primary"{% if flow_task.name == "inspection_committee" %} data-inspection-submit data-quorum-ready="{% if committee_attendance.quorum_met %}true{% else %}false{% endif %}" disabled aria-disabled="true"{% elif ph_procedure %} data-ph-final-submit data-ph-setup-ready="{% if not formula_setup_error %}true{% else %}false{% endif %}"{% if formula_setup_error or not ph_procedure_state.complete %} disabled aria-disabled="true"{% endif %}{% elif flow_task.name == "committee_report_gate" or formula_setup_error or committee_attendance and not committee_attendance.quorum_met %} disabled aria-disabled="true"{% endif %}>
+                            {% if flow_task.name == "inspection_committee" %}<i class="fa-solid fa-clipboard-check" aria-hidden="true"></i> Submit committee inspection{% elif flow_task.name == "supply_chain_review" %}<i class="fa-solid fa-scale-balanced" aria-hidden="true"></i> Record Supply Chain decision{% elif flow_task.name == "committee_report_gate" %}<i class="fa-solid fa-hourglass-half" aria-hidden="true"></i> Await committee decision{% elif formula_result %}<i class="fa-solid fa-calculator" aria-hidden="true"></i> Calculate, evaluate and continue{% else %}<i class="fa-solid fa-check" aria-hidden="true"></i> Save and continue{% endif %}
                         </button>
                     {% endif %}
                 </div>
             </footer>
         </form>
+        {% endif %}
     </section>
 </main>
 <script>
@@ -336,6 +550,11 @@
     const samplingStart = root.querySelector('[data-inspection-go="sampling"]');
     const submit = form?.querySelector("[data-inspection-submit]");
     const gateMessage = root.querySelector("[data-inspection-gate-message]");
+    const originField = form?.elements.namedItem("country_of_origin");
+    const billOfLadingField = form?.elements.namedItem("bill_of_lading");
+    const billOfLadingWrap = billOfLadingField?.closest(".ca-workflow-field");
+    const observedPackageCount = form?.elements.namedItem("observed_package_count");
+    const packageCountMatch = form?.elements.namedItem("package_count_matches");
     const requiredFields = (panel) => panel ? Array.from(
         panel.querySelectorAll("input[required], select[required], textarea[required]")
     ).filter((field) => !field.disabled) : [];
@@ -358,6 +577,19 @@
     };
 
     const syncGates = () => {
+        if (observedPackageCount && packageCountMatch) {
+            const rawCount = observedPackageCount.value.trim();
+            const observedCount = Number(rawCount);
+            const expectedCount = Number(root.dataset.packageCount);
+            packageCountMatch.value = rawCount && Number.isInteger(observedCount) && observedCount > 0
+                ? (observedCount === expectedCount ? "PASS" : "FAIL")
+                : "";
+        }
+        if (originField && billOfLadingField) {
+            const billRequired = originField.value !== "KE" && root.dataset.billOfLadingRecorded !== "true";
+            billOfLadingField.required = billRequired;
+            if (billOfLadingWrap) billOfLadingWrap.hidden = originField.value === "KE";
+        }
         const committeeMissing = missingLabels(committeePanel);
         const samplingMissing = missingLabels(samplingPanel);
         const committeeReady = committeeMissing.length === 0;
@@ -405,6 +637,7 @@
     root.addEventListener("input", syncGates);
     root.addEventListener("change", syncGates);
 
+
     root.addEventListener("keydown", (event) => {
         if (!event.target.matches("[data-inspection-tab]") || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
         event.preventDefault();
@@ -416,6 +649,232 @@
     const erroredPanel = panels.find((panel) => panel.querySelector(".ca-field-errors"));
     if (erroredPanel) activate(erroredPanel.dataset.inspectionTabPanel);
     syncGates();
+})();
+</script>
+
+{# Fill each method input from the selected Standardization record's configured normality source. #}
+<script>
+(function () {
+    var stdSelect = document.querySelector('[data-std-normalities]');
+    if (!stdSelect) return;
+    var concentrations = {};
+    try { concentrations = JSON.parse(stdSelect.getAttribute('data-std-normalities') || '{}'); } catch (e) {}
+    var targets = document.querySelectorAll('input[data-standardization-target]');
+    function applyStandardizationValues() {
+        targets.forEach(function (t) {
+            var record = stdSelect.value ? concentrations[stdSelect.value] : null;
+            var source = t.dataset.standardizationTarget || 'actual_normality';
+            var val = record && typeof record === 'object' ? (record[source] || '') : (record || '');
+            t.value = val;
+            t.readOnly = Boolean(stdSelect.value) || Boolean(stdSelect.required);
+        });
+    }
+    stdSelect.addEventListener('change', applyStandardizationValues);
+    applyStandardizationValues();
+})();
+</script>
+<script>
+(() => {
+    const root = document.querySelector("[data-ph-procedure]");
+    if (!root) return;
+
+    const form = root.closest("form");
+    const readingModal = root.querySelector("[data-ph-reading-modal]");
+    const readingInput = readingModal?.querySelector("[data-ph-reading]");
+    const equipmentSection = root.querySelector("[data-ph-equipment]");
+    const equipmentInput = equipmentSection?.querySelector("select, input");
+    const submitButton = form?.querySelector("[data-ph-final-submit]");
+    const message = root.querySelector("[data-ph-message]");
+    const progress = root.querySelector("[data-ph-progress]");
+    const csrfToken = form?.querySelector('[name="csrfmiddlewaretoken"]')?.value || "";
+
+    let state = {
+        checked_steps: (root.dataset.checkedSteps || "").split(",").filter(Boolean).map(Number),
+        next_step: root.dataset.nextStep ? Number(root.dataset.nextStep) : null,
+        next_available_at: root.dataset.nextAvailableAt || null,
+        remaining_seconds: Number(root.dataset.remainingSeconds || 0),
+        reading: root.dataset.reading || "",
+        reading_recorded: root.dataset.readingRecorded === "true",
+        reading_prompt_due: root.dataset.readingPromptDue === "true",
+        complete: root.dataset.complete === "true",
+    };
+
+    let unlockAtMonotonic = performance.now() + state.remaining_seconds * 1000;
+    const countdown = () => Math.max(0, Math.ceil((unlockAtMonotonic - performance.now()) / 1000));
+    const clockLabel = (seconds) => `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+    const setMessage = (text, isError = false) => {
+        if (!message) return;
+        message.textContent = text || "";
+        message.style.color = isError ? "#ffaaa4" : "";
+    };
+    const openReading = () => {
+        if (!readingModal || !readingInput || !state.reading_prompt_due && !state.reading_recorded) return;
+        readingModal.hidden = false;
+        window.setTimeout(() => readingInput.focus(), 20);
+    };
+    const closeReading = () => { if (readingModal) readingModal.hidden = true; };
+
+    const render = () => {
+        const wait = countdown();
+        const checked = new Set(state.checked_steps || []);
+        if (progress) progress.textContent = `${checked.size} / 11 complete`;
+
+        root.querySelectorAll("[data-ph-check-step]").forEach((checkbox) => {
+            const number = Number(checkbox.dataset.phCheckStep);
+            const card = checkbox.closest("[data-ph-step-card]");
+            const status = root.querySelector(`[data-ph-step-status="${number}"]`);
+            const isChecked = checked.has(number);
+            const isCurrent = number === state.next_step;
+            const isReadingStep = number === 11 && !state.reading_recorded;
+            checkbox.checked = isChecked;
+            checkbox.disabled = isChecked || !isCurrent || wait > 0 || isReadingStep;
+            card?.classList.toggle("is-checked", isChecked);
+            card?.classList.toggle("is-current", isCurrent && !isChecked);
+            card?.classList.toggle("is-locked", !isCurrent && !isChecked);
+
+            if (status) {
+                if (number === 10 && state.reading_recorded) status.textContent = `Reading saved · ${state.reading} pH`;
+                else if (isChecked) status.textContent = "Recorded";
+                else if (isCurrent && wait > 0) status.textContent = `Wait ${clockLabel(wait)}`;
+                else if (isReadingStep) status.textContent = "Record the reading first";
+                else if (isCurrent) status.textContent = "Ready";
+                else status.textContent = "Locked";
+            }
+        });
+
+        const stepTenChecked = checked.has(10);
+        const stepTenButton = root.querySelector("[data-ph-open-reading]");
+        if (stepTenButton) {
+            stepTenButton.hidden = state.complete || (!state.can_edit_reading && !stepTenChecked);
+            stepTenButton.textContent = state.reading_recorded ? "Review pH reading" : "Enter pH reading";
+        }
+        if (equipmentSection) equipmentSection.hidden = !state.complete;
+        if (equipmentInput) equipmentInput.disabled = !state.complete;
+        if (readingInput && state.reading_recorded) readingInput.value = state.reading;
+        if (readingInput) readingInput.readOnly = state.complete;
+        if (submitButton) {
+            const setupReady = submitButton.dataset.phSetupReady === "true";
+            submitButton.disabled = !state.complete || !setupReady || Boolean(equipmentInput && !equipmentInput.value);
+            submitButton.setAttribute("aria-disabled", submitButton.disabled ? "true" : "false");
+        }
+
+        if (state.complete) setMessage("Procedure complete. Select the equipment used to unlock result submission.");
+        else if (state.reading_prompt_due) setMessage("Record the stabilized meter reading before rinsing the electrode.");
+        else if (wait > 0) setMessage(`Wait at least one minute between checks. The next step unlocks in ${clockLabel(wait)}.`);
+        else if (state.next_step === 11 && !state.reading_recorded) setMessage("Save the stabilized pH reading before checking the final rinse step.");
+        else setMessage(`Procedure step ${state.next_step || 1} is ready.`);
+    };
+
+    const sendAction = async (action, extras = {}) => {
+        const body = new URLSearchParams();
+        body.set("csrfmiddlewaretoken", csrfToken);
+        body.set("ph_procedure_action", action);
+        Object.entries(extras).forEach(([key, value]) => body.set(key, String(value)));
+        if (readingInput?.name && readingInput.value) body.set(readingInput.name, readingInput.value);
+        const response = await fetch(window.location.href, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "X-CSRFToken": csrfToken, "X-Requested-With": "XMLHttpRequest" },
+            body,
+        });
+        let payload;
+        try { payload = await response.json(); }
+        catch (_) { throw new Error("The procedure service returned an unreadable response."); }
+        if (payload.state) {
+            state = payload.state;
+            unlockAtMonotonic = performance.now() + Math.max(0, Number(state.remaining_seconds || 0)) * 1000;
+        }
+        render();
+        if (!response.ok || !payload.success) throw new Error(payload.message || "Unable to record this procedure action.");
+        return payload;
+    };
+
+    root.addEventListener("change", async (event) => {
+        const checkbox = event.target.closest("[data-ph-check-step]");
+        if (!checkbox) return;
+        const number = Number(checkbox.dataset.phCheckStep);
+        if (!checkbox.checked) return;
+        checkbox.disabled = true;
+        try {
+            const result = await sendAction("check_step", { step_number: number });
+            setMessage(result.message);
+            if (number === 10 && state.reading_prompt_due) openReading();
+        } catch (error) {
+            checkbox.checked = false;
+            setMessage(error.message, true);
+        }
+    });
+
+    root.querySelector("[data-ph-save-reading]")?.addEventListener("click", async () => {
+        if (!readingInput) return;
+        if (!readingInput.reportValidity()) return;
+        const button = root.querySelector("[data-ph-save-reading]");
+        button.disabled = true;
+        try {
+            const result = await sendAction("save_reading");
+            closeReading();
+            setMessage(result.message);
+        } catch (error) {
+            setMessage(error.message, true);
+        } finally {
+            button.disabled = false;
+        }
+    });
+
+    root.querySelector("[data-ph-open-reading]")?.addEventListener("click", openReading);
+    root.querySelector("[data-ph-close-reading]")?.addEventListener("click", closeReading);
+    readingModal?.addEventListener("click", (event) => { if (event.target === readingModal) closeReading(); });
+    readingInput?.addEventListener("input", render);
+    equipmentInput?.addEventListener("change", render);
+    window.setInterval(render, 1000);
+    render();
+    if (state.reading_prompt_due) openReading();
+})();
+(() => {
+    const stdForm = document.getElementById("ca-standardization-form");
+    const stdBadge = document.querySelector("#ca-std-live-calc span");
+    if (stdForm && stdBadge) {
+        const read = (name) => parseFloat(stdForm.querySelector(`[name="${name}"]`)?.value || "");
+        const updateStdCalc = () => {
+            const nRef = read("standard_normality");
+            const vol = read("aliquot_volume_ml");
+            const t1 = read("titre1"), t2 = read("titre2"), t3 = read("titre3");
+            const titresReady = [t1, t2, t3].every((v) => Number.isFinite(v) && v >= 0);
+            const avg = titresReady ? (t1 + t2 + t3) / 3 : NaN;
+            const norm = (Number.isFinite(nRef) && nRef > 0 && Number.isFinite(vol) && vol > 0 && Number.isFinite(avg) && avg > 0)
+                ? (nRef * vol) / avg
+                : NaN;
+            const avgLabel = Number.isFinite(avg) ? `${avg.toFixed(2)} mL` : "— mL";
+            const normLabel = Number.isFinite(norm) ? `${norm.toFixed(4)} N` : "— N";
+            stdBadge.textContent = `Avg: ${avgLabel} · Normality: ${normLabel}`;
+        };
+        stdForm.addEventListener("input", updateStdCalc);
+        updateStdCalc();
+    }
+
+    document.querySelectorAll("form.ca-advanced-form").forEach((form) => {
+        let locked = false;
+        form.addEventListener("submit", (event) => {
+            if (event.defaultPrevented || locked) {
+                event.preventDefault();
+                return;
+            }
+            locked = true;
+            const submitter = event.submitter;
+            if (submitter && submitter.name) {
+                const hidden = document.createElement("input");
+                hidden.type = "hidden";
+                hidden.name = submitter.name;
+                hidden.value = submitter.value || "";
+                form.appendChild(hidden);
+            }
+            window.setTimeout(() => {
+                form.querySelectorAll('button[type="submit"], input[type="submit"]').forEach((btn) => {
+                    btn.disabled = true;
+                });
+            }, 0);
+        });
+    });
 })();
 </script>
 {% endblock %}

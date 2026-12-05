@@ -99,7 +99,10 @@ def apply_password_reset(user_id, raw_password, expected_password_version=None):
 
     user.set_password(raw_password)
     user.password_last_set = timezone.now()
-    user.save(update_fields=["password", "password_last_set"])
+    # The reset form is the user's completed password change. Do not force a
+    # second change at the next sign-in (set_password marks it required).
+    user.must_change_password = False
+    user.save(update_fields=["password", "password_last_set", "must_change_password"])
 
     if prior_hash:
         UserPasswordHistory.objects.create(user=user, password_hash=prior_hash)

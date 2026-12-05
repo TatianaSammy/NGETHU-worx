@@ -449,18 +449,8 @@ class ChemicalAlertsService:
                     analysis_request__assigned_analysts__isnull=False,
                 )
             ).select_related("batch", "analysis_request")
-            interlab_alert_keys = []
             is_committee_member = False
             if plant is not None:
-                from ca.models import ChemicalLabReferral
-
-                interlab_alert_keys = [
-                    f"ca-interlab-referral:{referral_id}"
-                    for referral_id in ChemicalLabReferral.objects.filter(
-                        treatment_plant_id=plant.pk,
-                        status=ChemicalLabReferral.Status.PENDING,
-                    ).values_list("pk", flat=True)
-                ]
                 if user.is_active:
                     from ca.models import ChemicalInspectionCommitteeMember
 
@@ -473,31 +463,18 @@ class ChemicalAlertsService:
                 if plant is None:
                     workflow_qs = workflow_qs.none()
                 else:
-                    workflow_qs = workflow_qs.filter(
-                        Q(batch__treatment_plant=plant)
-                        | Q(alert_type="ca_interlab_referral", dedupe_key__in=interlab_alert_keys)
-                    )
+                    workflow_qs = workflow_qs.filter(batch__treatment_plant=plant)
             elif plant is not None:
-                workflow_qs = workflow_qs.filter(
-                    Q(batch__treatment_plant=plant)
-                    | Q(alert_type="ca_interlab_referral", dedupe_key__in=interlab_alert_keys)
-                )
+                workflow_qs = workflow_qs.filter(batch__treatment_plant=plant)
 
             for item in workflow_qs[:limit]:
                 batch = item.batch
-                is_interlab_recipient = bool(
-                    item.alert_type == "ca_interlab_referral"
-                    and item.dedupe_key in interlab_alert_keys
-                )
-                if not is_superuser and batch and batch.treatment_plant_id != getattr(plant, "pk", None) and not is_interlab_recipient:
+                if not is_superuser and batch and batch.treatment_plant_id != getattr(plant, "pk", None):
                     continue
                 assigned_analyst_ack = bool(
-                    is_interlab_recipient
-                    or (
-                        item.alert_type == "ca_analysis_assignment"
-                        and item.analysis_request_id
-                        and item.analysis_request.is_assigned_analyst(user)
-                    )
+                    item.alert_type == "ca_analysis_assignment"
+                    and item.analysis_request_id
+                    and item.analysis_request.is_assigned_analyst(user)
                 )
                 can_acknowledge = assigned_analyst_ack or bool(
                     item.alert_type == "ca_inspection_committee_receipt"
@@ -726,19 +703,7 @@ class ChemicalAlertsService:
                     acknowledged_at__isnull=True,
                 )
                 if not (is_superuser or user.is_superuser):
-                    if item.alert_type == "ca_interlab_referral":
-                        from ca.models import ChemicalLabReferral
-
-                        try:
-                            referral_id = int(str(item.dedupe_key).rsplit(":", 1)[-1])
-                            target_plant_id = ChemicalLabReferral.objects.values_list(
-                                "treatment_plant_id", flat=True
-                            ).get(pk=referral_id, status=ChemicalLabReferral.Status.PENDING)
-                        except (TypeError, ValueError, ChemicalLabReferral.DoesNotExist):
-                            return {"success": False, "error": "Notification not found."}
-                        if target_plant_id != getattr(user, "assigned_treatment_plant_id", None):
-                            return {"success": False, "error": "Notification not found."}
-                    elif item.batch_id and item.batch.treatment_plant_id != getattr(user, "assigned_treatment_plant_id", None):
+                    if item.batch_id and item.batch.treatment_plant_id != getattr(user, "assigned_treatment_plant_id", None):
                         return {"success": False, "error": "Notification not found."}
                 if item.alert_type == "ca_analysis_assignment":
                     request = item.analysis_request

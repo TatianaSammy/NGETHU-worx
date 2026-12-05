@@ -92,14 +92,14 @@ class Standardization(models.Model):
         super().clean()
         errors = {}
         if self.standard_normality is not None and self.standard_normality <= 0:
-            errors["standard_normality"] = "Known titrand normality must be greater than zero."
+            errors["standard_normality"] = "Known reference normality must be greater than zero."
         if self.aliquot_volume_ml is not None and self.aliquot_volume_ml <= 0:
             errors["aliquot_volume_ml"] = "Aliquot volume must be greater than zero."
         titres = (self.titre1, self.titre2, self.titre3)
         if all(value is not None for value in titres) and sum(titres) <= 0:
             errors["titre3"] = "The three titre readings must have a positive average."
         if self.titrant_id and self.standard_id and self.titrant_id == self.standard_id:
-            errors["standard"] = "Choose a different reagent for the aliquot (titrand)."
+            errors["standard"] = "Choose a different reagent for the reference standard."
         if errors:
             raise ValidationError(errors)
 

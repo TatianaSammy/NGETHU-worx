@@ -177,15 +177,7 @@ class CaWanjalaMixin(WanjalaMixin):
         return queryset.filter(**{field: plant_id})
 
     def scope_specification_queryset(self, queryset):
-        plant_id = self.get_scope_plant_id()
-        if plant_id is None:
-            if self.is_ca_superuser():
-                return queryset
-            return queryset.none()
-
-        return queryset.filter(
-            Q(treatment_plant_id=plant_id) | Q(treatment_plant__isnull=True)
-        )
+        return queryset
 
     def get_plant_context(self):
         plant = self.get_selected_plant()

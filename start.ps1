@@ -4,10 +4,27 @@
 # Usage:
 #   .\start.ps1
 # ==============================================================================
+param(
+    [switch]$NoBrowser,
+    [switch]$SkipPortForward
+)
+
+$global:QADStartupSucceeded = $false
 
 Write-Host "=============================================================" -ForegroundColor Cyan
 Write-Host "  Launching QAD (Quality Assurance Department) System" -ForegroundColor Cyan
 Write-Host "=============================================================" -ForegroundColor Cyan
+
+# Docker Desktop must have its Linux engine running before Kind can be queried.
+if (-not (Get-Command docker.exe -ErrorAction SilentlyContinue)) {
+    Write-Host "`n[ERROR] Docker CLI was not found. Start or install Docker Desktop, then reopen PowerShell." -ForegroundColor Red
+    return
+}
+$dockerServerVersion = & docker.exe info --format '{{.ServerVersion}}' 2>$null
+if ($LASTEXITCODE -ne 0 -or -not $dockerServerVersion) {
+    Write-Host "`n[ERROR] Docker Desktop's Linux engine is unavailable. Start/restart Docker Desktop, wait for Engine running, then verify with 'docker version'." -ForegroundColor Red
+    return
+}
 
 # 1. Check if Kind cluster is running
 $clusterList = (& kind.exe get clusters 2>$null)
@@ -45,21 +62,24 @@ Write-Host @"
 =============================================================
   App is LIVE and Ready!
 =============================================================
-  Opening port-forward on: http://localhost:8000
+  Application URL:        http://localhost:8000
   Django Admin URL:       http://localhost:8000/admin/
-
-  Login Credentials:
-    Username: NCWSC00001
-    Email:    admin@nairobiwater.co.ke
-    Password: Tatiana2024*
-
-  Press [Ctrl+C] in this terminal to stop port-forwarding.
+  Use your configured QAD account to sign in.
 =============================================================
 "@ -ForegroundColor Green
 
-# 5. Open default browser to admin login
-Start-Process "http://localhost:8000/admin/"
+# 5. Signal readiness to the automatic supervisor.
+$global:QADStartupSucceeded = $true
 
-# 6. Start port-forwarding
+if ($SkipPortForward) {
+    return
+}
+
+# 6. Open default browser to admin login unless running unattended.
+if (-not $NoBrowser) {
+    Start-Process "http://localhost:8000/admin/"
+}
+
+# 7. Start port-forwarding
 kubectl.exe -n qad port-forward svc/qad-nginx 8000:80
 

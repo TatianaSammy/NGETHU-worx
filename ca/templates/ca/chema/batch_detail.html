@@ -53,15 +53,7 @@
         </div>
     </header>
 
-    {% if batch.has_active_holds %}
-        <aside class="ca-workbench-hold" role="alert">
-            <span class="ca-workbench-hold__icon"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i></span>
-            <div><strong>Workflow paused by an intake hold</strong><p>Resolve the open batch issue before the next laboratory step can proceed.</p></div>
-            {% if perms.ca.resolve_chemical_batch_hold %}
-                {% for hold in holds %}{% if hold.status == "OPEN" %}<a href="{% url 'ca:batch-hold-resolve' batch.pk hold.pk %}">Resolve hold <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>{% endif %}{% endfor %}
-            {% endif %}
-        </aside>
-    {% endif %}
+    
 
     <section class="ca-workbench-progress" aria-label="Workflow progress">
         <div class="ca-workbench-progress__topline">
@@ -133,15 +125,16 @@
                     </div>
                 {% elif stage.key == "inspection" %}
                     <div class="ca-workflow-facts" role="status" aria-live="polite">
-                        <div><span>Committee attendance</span><strong>{{ committee_attendance.present_count }} / {{ committee_attendance.total_members }} acknowledgements</strong></div>
-                        <div><span>Quorum</span><strong>{% if committee_attendance.total_members == 0 %}No active members{% elif committee_attendance.quorum_met %}Met{% else %}{{ committee_attendance.required_count }} acknowledgements required{% endif %}</strong></div>
-                        <p>{% if committee_attendance.total_members == 0 %}Appoint active Inspection Committee members to continue.{% elif committee_attendance.quorum_met %}Quorum is met. The appointed secretary can open the inspection checklist.{% else %}Each committee member must acknowledge their persistent inspection notification. The checklist unlocks when quorum is reached.{% endif %}</p>
+                        <div><span>Quorum attendance (secretary excluded)</span><strong>{{ committee_attendance.quorum_present_count }} / {{ committee_attendance.quorum_member_count }}</strong></div>
+                        <div><span>Quorum</span><strong>{% if committee_attendance.total_members == 0 %}No active members{% elif not committee_attendance.quorum_possible %}No quorum members{% elif committee_attendance.quorum_met %}Met · {{ committee_attendance.required_count }} required{% else %}{{ committee_attendance.required_count }} quorum members required{% endif %}</strong></div>
+                        <p>{% if latest_inspection.report_approval_status == "PENDING" %}Inspection is complete. The present committee must approve the report before analysis starts.{% elif latest_inspection.report_approval_status == "REJECTED" %}The committee rejected this report. Supply Chain review is required.{% elif committee_attendance.total_members == 0 %}Appoint active Inspection Committee members to continue.{% elif not committee_attendance.quorum_possible %}Appoint at least one active committee member in addition to the secretary.{% elif not committee_attendance.quorum_met %}Acknowledge the persistent committee alert to meet the two-thirds quorum. The secretary is excluded from the count.{% elif not committee_attendance.secretary_present %}Quorum is met. The appointed secretary must acknowledge the inspection notification to open the checklist.{% else %}Quorum is met. The appointed secretary can open the inspection checklist.{% endif %}</p>
+                        {% if committee_report_review_url %}<a class="ca-btn-futuristic" href="{{ committee_report_review_url }}">Review inspection report</a>{% endif %}
                     </div>
                     {% if inspection_attempts %}
                         <div class="ca-workbench-results">
-                            <div class="ca-workbench-results__heading"><strong>Consignment inspection attempts</strong><span>{{ inspection_attempts|length }} attempt{{ inspection_attempts|length|pluralize }}</span></div>
-                            <div class="table-responsive"><table class="table"><thead><tr><th>Attempt</th><th>Outcome</th><th>Vehicle / seal</th><th>Sample plan</th><th>Committee</th><th>Completed</th><th>Supply Chain decision</th></tr></thead><tbody>
-                                {% for inspection in inspection_attempts %}<tr><td>{{ inspection.attempt }}</td><td>{{ inspection.get_status_display }}</td><td>{{ inspection.vehicle_registration|default:"—" }}{% if inspection.vehicle_seal_number %}<br>Seal {{ inspection.vehicle_seal_number }}{% endif %}</td><td>{{ inspection.sample_count }} / {{ inspection.package_count }} sampled · {{ inspection.observed_package_count|default:"—" }} counted<br>Start {{ inspection.random_start }} · interval {{ inspection.sampling_interval }}</td><td>{% for member in inspection.committee_members.all %}{{ member.get_full_name|default:member.get_username }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td><td>{{ inspection.completed_at|date:"d M Y H:i"|default:"Pending" }}</td><td>{{ inspection.get_supply_chain_decision_display|default:"—" }}{% if inspection.reviewed_by %} · {{ inspection.reviewed_by }}{% endif %}</td></tr>{% endfor %}
+                                <div class="ca-workbench-results__heading"><strong>Consignment inspection attempts</strong><span>{{ inspection_attempts|length }} attempt{{ inspection_attempts|length|pluralize }}</span></div>
+                                <div class="table-responsive"><table class="table"><thead><tr><th>Attempt</th><th>Outcome / report</th><th>Sample plan</th><th>Accepted / rejected</th><th>Present</th><th>Completed</th></tr></thead><tbody>
+                                    {% for inspection in inspection_attempts %}<tr><td>{{ inspection.attempt }}</td><td>{{ inspection.get_status_display }}<br>{{ inspection.get_report_approval_status_display }}</td><td>{{ inspection.sample_count }} / {{ inspection.package_count }} · {{ inspection.sampling_stage }}%<br>Start {{ inspection.random_start }} · interval {{ inspection.sampling_interval }}</td><td>{{ inspection.accepted_package_count }} / {{ inspection.rejected_package_count }}</td><td>{{ inspection.committee_members.count }}</td><td>{{ inspection.completed_at|date:"d M Y H:i"|default:"Pending" }}</td></tr>{% endfor %}
                             </tbody></table></div>
                         </div>
                         {% if inspection_attendance %}
@@ -161,8 +154,11 @@
                                     <div><span>Expiry date</span><strong>{{ latest_inspection.expiry_date|date:"d M Y"|default:"—" }}</strong></div>
                                     <div><span>Storage conditions on label</span><strong>{{ latest_inspection.observed_storage_conditions|default:"—" }}</strong></div>
                                     <div><span>Packages counted</span><strong>{{ latest_inspection.observed_package_count|default:"—" }} / {{ latest_inspection.package_count }}</strong></div>
-                                    {% if latest_inspection.expiry_label_attachment %}<div><span>Expiry evidence</span><strong><a href="{{ latest_inspection.expiry_label_attachment.url }}" target="_blank" rel="noopener">Open file</a></strong></div>{% endif %}
-                                    {% if latest_inspection.batch_number_label_attachment %}<div><span>Batch evidence</span><strong><a href="{{ latest_inspection.batch_number_label_attachment.url }}" target="_blank" rel="noopener">Open file</a></strong></div>{% endif %}
+                                    <div><span>Country of origin</span><strong>{{ latest_inspection.get_country_of_origin_display }}</strong></div>
+                                    <div><span>Accepted / rejected</span><strong>{{ latest_inspection.accepted_package_count }} / {{ latest_inspection.rejected_package_count }}</strong></div>
+                                    {% if latest_inspection.bill_of_lading %}<div><span>Bill of Lading</span><strong><a href="{{ latest_inspection.bill_of_lading.url }}" target="_blank" rel="noopener">Open file</a></strong></div>{% endif %}
+                                    {% if latest_inspection.expiry_label_attachment %}<div><span>Expiry label</span><strong><a href="{{ latest_inspection.expiry_label_attachment.url }}" target="_blank" rel="noopener">Open file</a></strong></div>{% endif %}
+                                    {% if latest_inspection.batch_number_label_attachment %}<div><span>Batch number label</span><strong><a href="{{ latest_inspection.batch_number_label_attachment.url }}" target="_blank" rel="noopener">Open file</a></strong></div>{% endif %}
                                 </div>
                             </div>
                             <div class="ca-workbench-results">
@@ -217,14 +213,7 @@
                         <div><span>Failed results</span><strong>{{ process.failed_tests.count|default:0 }}</strong></div>
                     </div>
                     {% if corrective_actions %}<div class="ca-workbench-results__heading"><strong>Corrective actions</strong><span>{{ corrective_actions|length }} record{{ corrective_actions|length|pluralize }}</span></div>{% endif %}
-                    {% if process.interlaboratory_referrals.exists %}
-                        <div class="ca-workbench-results">
-                            <div class="ca-workbench-results__heading"><strong>Peer laboratory verification</strong><span>{{ process.interlaboratory_referrals.count }} participating laboratory{{ process.interlaboratory_referrals.count|pluralize }}</span></div>
-                            <div class="table-responsive"><table class="table"><thead><tr><th>Treatment plant laboratory</th><th>Status</th><th>Submitted by</th><th>Submitted</th></tr></thead><tbody>
-                                {% for referral in process.interlaboratory_referrals.all %}<tr><td>{{ referral.treatment_plant.name }}</td><td>{{ referral.get_status_display }}</td><td>{{ referral.submitted_by|default:"Awaiting submission" }}</td><td>{{ referral.submitted_at|date:"d M Y H:i"|default:"—" }}</td></tr>{% endfor %}
-                            </tbody></table></div>
-                        </div>
-                    {% endif %}
+                    
                       {% if process.oos_investigations.exists %}
                           <div class="ca-workbench-results">
                               <div class="ca-workbench-results__heading"><strong>Out-of-specification investigations</strong><span>{{ process.oos_investigations.count }} linked investigation{{ process.oos_investigations.count|pluralize }}</span></div>
@@ -241,7 +230,6 @@
                         <div><span>Approved</span><strong>{{ coa.approved_on|date:"d M Y H:i"|default:"Pending" }}</strong></div>
                     </div>
                     {% if coa and coa.pdf_file %}<a class="ca-workbench-document-link" href="{% url 'ca:coa-download' coa.pk %}"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i> Download Certificate of Analysis</a>{% endif %}
-                      {% if batch.kebs_referral %}<div class="ca-workbench-results"><div class="ca-workbench-results__heading"><strong>KEBS referral and custody</strong><span>Forwarded {{ batch.kebs_referral.dispatched_at|date:"d M Y H:i" }}</span></div><p>{{ batch.kebs_referral.destination }} · {{ batch.kebs_referral.dispatch_method }} · {{ batch.kebs_referral.kebs_reference|default:"Reference pending" }} · {{ batch.kebs_referral.shipment_reference|default:"No shipment reference" }}</p><p>{{ batch.kebs_referral.remarks }}</p></div>{% endif %}
                 {% elif stage.key == "disposition" %}
                     <div class="ca-workflow-facts">
                         <div><span>Available stock</span><strong>{{ batch.available_quantity }} {{ batch.unit }}</strong></div>

@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 FROM python:3.11-slim-bookworm AS builder
 
 LABEL stage="builder"
@@ -29,8 +30,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PIP_DEFAULT_TIMEOUT=300 \
     PIP_RETRIES=25 \
     PIP_PROGRESS_BAR=off \
-    PIP_ROOT_USER_ACTION=ignore \
-    PIP_NO_CACHE_DIR=1
+    PIP_ROOT_USER_ACTION=ignore
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
@@ -99,7 +99,8 @@ RUN set -eux; \
 # PYTHON TOOLCHAIN
 # =============================================================================
 
-RUN python -m pip install --upgrade \
+RUN --mount=type=cache,target=/root/.cache/pip \
+    python -m pip install --upgrade \
         pip \
         setuptools \
         wheel \
@@ -117,7 +118,8 @@ COPY requirements.txt .
 # BUILD WHEELS
 # =============================================================================
 
-RUN set -eux; \
+RUN --mount=type=cache,target=/root/.cache/pip \
+    set -eux; \
     mkdir -p /wheels; \
     pip wheel \
         --wheel-dir=/wheels \

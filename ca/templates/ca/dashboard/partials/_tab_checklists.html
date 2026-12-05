@@ -11,19 +11,15 @@
         <div class="ca-hud-bar__left">
             <div class="ca-hud-scope-chip" title="Checklist verification coverage">
                 <i class="fa fa-clipboard-check" style="color: var(--theme-accent);"></i>
-                <span>SOP-17025 Delivery Verification</span>
+                <span>Batch record verification</span>
             </div>
             <div class="ca-hud-stat-pill">
-                <span class="ca-hsp-label">Total Audited:</span>
+                <span class="ca-hsp-label">Total records:</span>
                 <span class="ca-hsp-val">{{ checklists|length|default:counts.checklists|default:0 }}</span>
             </div>
             <div class="ca-hud-stat-pill">
-                <span class="ca-hsp-label">Sensory Verified:</span>
+                <span class="ca-hsp-label">Verified:</span>
                 <span class="ca-hsp-val ca-hsp-val--emerald">{{ checklist_metrics.complete_rate|default:"98.8" }}%</span>
-            </div>
-            <div class="ca-hud-stat-pill">
-                <span class="ca-hsp-label">Hazard Flags:</span>
-                <span class="ca-hsp-val ca-hsp-val--rose">{{ checklist_metrics.hazard_count|default:"0" }} Active</span>
             </div>
         </div>
 
@@ -35,7 +31,7 @@
             {% endif %}
             <div class="ca-live-chip" data-state="online">
                 <span class="ca-live-chip__dot"></span>
-                <span>SAFETY PROTOCOLS ON</span>
+                <span>Records only</span>
             </div>
         </div>
     </div>
@@ -45,14 +41,14 @@
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
             <div>
                 <h3 style="margin: 0; font-size: 1.05rem; font-weight: 800; color: var(--theme-text);">
-                    <i class="fa fa-clipboard-list" style="color: var(--theme-accent);"></i> Chemical Receiving Checklists & Safety Register
+                    <i class="fa fa-clipboard-list" style="color: var(--theme-accent);"></i> Chemical Batch Record Verification
                 </h3>
                 <span style="font-size: 0.72rem; color: var(--theme-text-secondary, var(--theme-muted));">
-                    Physical inspection, packaging integrity, expiry dates, and hazard classifications
+                    Confirm the receipt and committee inspection records are correct.
                 </span>
             </div>
             <div style="display: flex; gap: 8px;">
-                <span class="pbi-pill pbi-pill--info"><i class="fa fa-shield"></i> KS 05-459 Standards</span>
+                <span class="pbi-pill pbi-pill--info"><i class="fa fa-clipboard-check"></i> Committee verified</span>
             </div>
         </div>
 
@@ -63,9 +59,7 @@
                         <th>Checklist ID</th>
                         <th>Chemical & Batch</th>
                         <th>Delivery Note</th>
-                        <th>Packaging & Net Weight</th>
-                        <th>Manufacture / Expiry</th>
-                        <th>Hazard Classification</th>
+                        <th>Record status</th>
                         <th>Verified By</th>
                         <th>Action</th>
                     </tr>
@@ -89,32 +83,11 @@
                             </span>
                         </td>
                         <td>
-                            <div><strong>{% if c.net_weight != None %}{{ c.net_weight|floatformat:1 }}{% else %}—{% endif %}</strong> kg</div>
-                            <div style="font-size: 0.68rem; color: var(--theme-text-secondary,var(--theme-muted));">
-                                {% if c.min_mass_indicated %}Mass Confirmed{% else %}Standard Weight{% endif %}
-                            </div>
-                        </td>
-                        <td>
-                            <div style="font-size: 0.72rem;">
-                                <span>Mfg: {{ c.manufacture_date|date:"Y-m-d"|default:"—" }}</span><br>
-                                <span style="color: var(--color-danger);">Exp: {{ c.expiry_date|date:"Y-m-d"|default:"—" }}</span>
-                            </div>
-                        </td>
-                        <td>
-                            <div style="display: flex; gap: 4px; flex-wrap: wrap;">
-                                {% if c.is_oxidizing %}
-                                    <span class="pbi-pill pbi-pill--warning" title="Oxidizing Agent"><i class="fa fa-fire-burner"></i> Oxidizing</span>
-                                {% endif %}
-                                {% if c.is_corrosive %}
-                                    <span class="pbi-pill pbi-pill--danger" title="Corrosive Material"><i class="fa fa-biohazard"></i> Corrosive</span>
-                                {% endif %}
-                                {% if c.causes_burns %}
-                                    <span class="pbi-pill pbi-pill--danger" title="Causes Severe Burns"><i class="fa fa-hand-dots"></i> Burns</span>
-                                {% endif %}
-                                {% if not c.is_oxidizing and not c.is_corrosive and not c.causes_burns %}
-                                    <span class="pbi-pill pbi-pill--success"><i class="fa fa-circle-check"></i> Standard Handling</span>
-                                {% endif %}
-                            </div>
+                            {% if c.records_verified %}
+                                <span class="pbi-pill pbi-pill--success"><i class="fa fa-circle-check"></i> Verified</span>
+                            {% else %}
+                                <span class="pbi-pill pbi-pill--warning"><i class="fa fa-clock"></i> Pending</span>
+                            {% endif %}
                         </td>
                         <td>
                             {% if c.checklist_verified_by %}
@@ -140,7 +113,7 @@
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="8" style="text-align: center; padding: 2rem; color: var(--theme-text-secondary,var(--theme-muted));">
+                        <td colspan="6" style="text-align: center; padding: 2rem; color: var(--theme-text-secondary,var(--theme-muted));">
                             <i class="fa fa-clipboard-check" style="font-size: 2.2rem; color: var(--theme-accent); display: block; margin-bottom: 0.5rem;"></i>
                             <strong>No receiving checklists recorded yet in active plant scope.</strong>
                             <p style="font-size: 0.78rem; margin-top: 0.25rem;">Intake chemical batches to generate mandatory receiving checklists.</p>

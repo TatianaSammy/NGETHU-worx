@@ -23,6 +23,7 @@ from sc.models import (
     ShiftSectionRequirement,
     ShiftSupervisor,
     WeeklyShiftTeam,
+    is_user_incharge,
 )
 from django.contrib.auth import get_user_model
 from t.models import TreatmentPlant
@@ -333,34 +334,32 @@ class DashboardView(WanjalaMixin, View):
         designated_supervisors = ShiftSupervisor.get_supervisors_map(
             plant_ids,
             section_ids,
-            shift_ids=shift_ids,
-        ) if plant_ids and section_ids and shift_ids else {}
+        ) if plant_ids and section_ids else {}
         section_supervisor_user_ids_by_section = defaultdict(set)
-        for supervisor_section_id, supervisor_user_id in ShiftSupervisor.objects.filter(
-                treatment_plant_id__in=plant_ids,
-                section_id__in=section_ids,
-                is_active=True,
-                user__is_active=True,
-            ).values_list("section_id", "user_id"):
-            section_supervisor_user_ids_by_section[supervisor_section_id].add(supervisor_user_id)
-        weekly_supervisors = ShiftSupervisor.objects.filter(
-            treatment_plant_id__in=plant_ids,
-            shift_id__in=shift_ids,
-            section_id__in=section_ids,
-            week_start__in=[start for start, _end in weeks],
-            week_start__isnull=False,
-        ).select_related("user") if plant_ids and section_ids and shift_ids else ShiftSupervisor.objects.none()
-        weekly_supervisor_map = {
-            (item.shift_id, item.section_id, item.week_start): item
-            for item in weekly_supervisors
-        }
+        section_users_by_scope = defaultdict(list)
+        if plant_ids and section_ids:
+            for candidate_user in (
+                get_user_model().objects.filter(
+                    is_active=True,
+                    assigned_treatment_plant_id__in=plant_ids,
+                    section_id__in=section_ids,
+                )
+                .prefetch_related("groups")
+                .order_by("last_name", "first_name", "username")
+            ):
+                if is_user_incharge(candidate_user, section_id=candidate_user.section_id):
+                    continue
+                section_supervisor_user_ids_by_section[candidate_user.section_id].add(candidate_user.pk)
+                section_users_by_scope[(candidate_user.assigned_treatment_plant_id, candidate_user.section_id)].append(
+                    candidate_user
+                )
         weekly_team_query = WeeklyShiftTeam.objects.filter(
             duty_roster__month=month,
             duty_roster__year=year,
             shift_id__in=shift_ids,
             section_id__in=section_ids,
             week_start__range=(month_start, month_end),
-        ).select_related("duty_roster", "shift", "section").prefetch_related("members", "members__groups")
+        ).select_related("duty_roster", "shift", "section", "supervisor").prefetch_related("members", "members__groups")
         if plant_ids:
             weekly_team_query = weekly_team_query.filter(duty_roster__treatment_plant_id__in=plant_ids)
         else:
@@ -368,6 +367,11 @@ class DashboardView(WanjalaMixin, View):
         weekly_team_map = {
             (item.week_start, item.shift_id, item.section_id): item
             for item in weekly_team_query
+        }
+        weekly_supervisor_map = {
+            (item.shift_id, item.section_id, item.week_start): item.supervisor
+            for item in weekly_team_map.values()
+            if item.supervisor_id
         }
 
         for week_start, week_end in weeks:
@@ -585,21 +589,47 @@ class DashboardView(WanjalaMixin, View):
                 for category_rows in category_roster_assignments.values():
                     weekly_assignments.extend(category_rows)
                 eligible_supervisor_ids = section_supervisor_user_ids_by_section.get(section_id, set())
+                unavailable_this_week = {
+                    leave.staff_id
+                    for leave in leave_rows
+                    if leave.start_date <= week_end and leave.end_date >= week_start
+                }
+                eligible_supervisor_ids = eligible_supervisor_ids - unavailable_this_week
                 supervisor_candidate_by_user = {}
                 for assignment in weekly_assignments:
                     if (
                         assignment.staff_id in eligible_supervisor_ids
                         and assignment.staff_id in common_weekly_staff_ids
                     ):
-                        supervisor_candidate_by_user.setdefault(assignment.staff_id, assignment)
-                supervisor_candidates = sorted(
+                        supervisor_candidate_by_user.setdefault(
+                            assignment.staff_id,
+                            SimpleNamespace(
+                                pk=assignment.pk,
+                                staff_id=assignment.staff_id,
+                                staff=assignment.staff,
+                                on_shift=True,
+                            ),
+                        )
+                on_shift_candidates = sorted(
                     supervisor_candidate_by_user.values(),
-                    key=lambda assignment: (
-                        assignment.staff.last_name.casefold(),
-                        assignment.staff.first_name.casefold(),
-                        assignment.staff_id,
+                    key=lambda item: (
+                        item.staff.last_name.casefold(),
+                        item.staff.first_name.casefold(),
+                        item.staff_id,
                     ),
                 )
+                other_section_candidates = [
+                    SimpleNamespace(
+                        pk="",
+                        staff_id=section_user.pk,
+                        staff=section_user,
+                        on_shift=False,
+                    )
+                    for section_user in section_users_by_scope.get((plant_id, section_id), [])
+                    if section_user.pk in eligible_supervisor_ids
+                    and section_user.pk not in supervisor_candidate_by_user
+                ]
+                supervisor_candidates = on_shift_candidates + other_section_candidates
 
                 active_temporary_supervisors = {}
                 for assignment in weekly_assignments:
@@ -634,7 +664,7 @@ class DashboardView(WanjalaMixin, View):
                     if assignment.date == today
                     and assignment.attendance_status == ShiftAssignment.ATTENDANCE_PRESENT
                 ), None)
-                slot_supervisor = designated_supervisors.get((requirement.shift_id, section_id))
+                slot_supervisor = designated_supervisors.get((plant_id, section_id))
                 weekly_designation = weekly_supervisor_map.get((requirement.shift_id, section_id, week_start))
                 supervisor_is_rostered = bool(
                     slot_supervisor
@@ -643,13 +673,13 @@ class DashboardView(WanjalaMixin, View):
                 weekly_designation_is_valid = bool(
                     weekly_designation
                     and (
-                        (slot_supervisor and weekly_designation.user_id == slot_supervisor.pk)
-                        or (weekly_designation.user_id in eligible_supervisor_ids)
+                        (slot_supervisor and weekly_designation.pk == slot_supervisor.pk)
+                        or (weekly_designation.pk in eligible_supervisor_ids)
                     )
-                    and any(assignment.staff_id == weekly_designation.user_id for assignment in weekly_assignments)
+                    and any(assignment.staff_id == weekly_designation.pk for assignment in weekly_assignments)
                 )
                 designated_user = (
-                    weekly_designation.user
+                    weekly_designation
                     if weekly_designation_is_valid
                     else slot_supervisor if not weekly_designation and supervisor_is_rostered else None
                 )

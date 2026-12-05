@@ -7,68 +7,189 @@ plus the main HTML template view with real-time telemetry streaming.
 from __future__ import annotations
 
 import datetime
-import json
 import logging
 import os
 import platform
-import re
 import shutil
 import socket
-import subprocess
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.cache import cache
+from django.core.exceptions import PermissionDenied
 from django.http import JsonResponse
 from django.utils import timezone
 from django.views import View
 from django.views.generic import TemplateView
 
-from .docker_client import docker_client
+from .kubernetes_client import KubernetesAPIError, current_namespace, kubernetes_client
 
 logger = logging.getLogger(__name__)
 
+class MonitoringAccessMixin(LoginRequiredMixin):
+    """Restrict infrastructure details to staff and superusers."""
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Shell Command Helper (for kubectl and OS utilities)
-# ─────────────────────────────────────────────────────────────────────────────
+    login_url = "/login/"
 
-def _run(cmd: list[str], timeout: int = 10) -> tuple[str, str, int]:
-    """Run a shell command safely; return (stdout, stderr, returncode)."""
+    def dispatch(self, request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return self.handle_no_permission()
+        if not (request.user.is_staff or request.user.is_superuser):
+            raise PermissionDenied("Self monitoring requires staff or superuser access.")
+        return super().dispatch(request, *args, **kwargs)
+
+
+def _read_cgroup_text(*paths: str) -> str | None:
+    for path in paths:
+        try:
+            return open(path, "r", encoding="utf-8").read().strip()
+        except OSError:
+            continue
+    return None
+
+
+def _cgroup_limits() -> tuple[int, int | None, float]:
+    """Return pod memory usage/limit and CPU quota in cores from cgroup v1 or v2."""
+    memory_current = _read_cgroup_text(
+        "/sys/fs/cgroup/memory.current",
+        "/sys/fs/cgroup/memory/memory.usage_in_bytes",
+    )
+    memory_limit = _read_cgroup_text(
+        "/sys/fs/cgroup/memory.max",
+        "/sys/fs/cgroup/memory/memory.limit_in_bytes",
+    )
     try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-        return result.stdout.strip(), result.stderr.strip(), result.returncode
-    except FileNotFoundError:
-        return "", f"Command not found: {cmd[0]}", 127
-    except subprocess.TimeoutExpired:
-        return "", "Timed out", 124
-    except Exception as exc:
-        return "", str(exc), 1
+        memory_used_bytes = max(0, int(memory_current)) if memory_current else 0
+    except ValueError:
+        memory_used_bytes = 0
+    try:
+        parsed_memory_limit = int(memory_limit) if memory_limit and memory_limit != "max" else None
+        if parsed_memory_limit and parsed_memory_limit >= 1 << 60:
+            parsed_memory_limit = None
+    except ValueError:
+        parsed_memory_limit = None
+
+    cpu_limit = max(1, os.cpu_count() or 1)
+    cpu_max = _read_cgroup_text("/sys/fs/cgroup/cpu.max")
+    if cpu_max:
+        parts = cpu_max.split()
+        if len(parts) == 2 and parts[0] != "max":
+            try:
+                cpu_limit = max(0.01, int(parts[0]) / int(parts[1]))
+            except (ValueError, ZeroDivisionError):
+                pass
+    else:
+        quota = _read_cgroup_text("/sys/fs/cgroup/cpu/cpu.cfs_quota_us")
+        period = _read_cgroup_text("/sys/fs/cgroup/cpu/cpu.cfs_period_us")
+        if quota and period:
+            try:
+                if int(quota) > 0:
+                    cpu_limit = max(0.01, int(quota) / int(period))
+            except (ValueError, ZeroDivisionError):
+                pass
+    return memory_used_bytes, parsed_memory_limit, cpu_limit
 
 
-def _kubectl_available() -> bool:
-    _, _, code = _run(["kubectl", "version", "--client", "--output=json"], timeout=5)
-    return code == 0
+def _pod_resource_metrics() -> dict[str, Any]:
+    """Report this web pod's cgroup usage, not the Kubernetes node's host metrics."""
+    cpu_stats = _read_cgroup_text("/sys/fs/cgroup/cpu.stat")
+    cpu_usage_usec = None
+    if cpu_stats:
+        for line in cpu_stats.splitlines():
+            key, _, value = line.partition(" ")
+            if key == "usage_usec":
+                try:
+                    cpu_usage_usec = int(value)
+                except ValueError:
+                    pass
+                break
+    if cpu_usage_usec is None:
+        cpu_usage_ns = _read_cgroup_text("/sys/fs/cgroup/cpuacct/cpuacct.usage")
+        try:
+            cpu_usage_usec = int(cpu_usage_ns) // 1000 if cpu_usage_ns else None
+        except ValueError:
+            cpu_usage_usec = None
+
+    memory_used, memory_limit, cpu_limit = _cgroup_limits()
+    now = time.monotonic()
+    cpu_percent = 0.0
+    if cpu_usage_usec is not None:
+        sample = {"at": now, "usage": cpu_usage_usec}
+        previous = None
+        pod_identity = os.environ.get("POD_NAME") or socket.gethostname()
+        sample_key = f"monitoring:cgroup_cpu_sample:{pod_identity}"
+        try:
+            previous = cache.get(sample_key)
+            cache.set(sample_key, sample, timeout=60)
+        except Exception:
+            previous = getattr(_pod_resource_metrics, "_previous_sample", None)
+            _pod_resource_metrics._previous_sample = sample
+        if previous and cpu_usage_usec >= previous.get("usage", 0):
+            elapsed = now - previous.get("at", now)
+            if elapsed > 0:
+                cpu_percent = min(
+                    100.0,
+                    max(0.0, (cpu_usage_usec - previous["usage"]) / (elapsed * 1_000_000 * cpu_limit) * 100),
+                )
+
+    memory_total = memory_limit or 0
+    memory_percent = round(memory_used / memory_total * 100, 1) if memory_total else 0.0
+    return {
+        "cpu_percent": round(cpu_percent, 1),
+        "cpu_limit_cores": round(cpu_limit, 2),
+        "memory_used_bytes": memory_used,
+        "memory_limit_bytes": memory_total,
+        "memory_percent": memory_percent,
+    }
+
+
+def _kubernetes_summary(*, use_cache: bool = True) -> dict[str, Any]:
+    cache_key = f"monitoring:k8s-summary:{current_namespace()}"
+    if use_cache:
+        try:
+            cached = cache.get(cache_key)
+            if cached is not None:
+                return cached
+        except Exception:
+            pass
+
+    deployments = kubernetes_client.list_resources("deployments")
+    statefulsets = kubernetes_client.list_resources("statefulsets")
+    pods = kubernetes_client.list_resources("pods")
+    workloads = []
+    for kind, items in (("Deployment", deployments), ("StatefulSet", statefulsets)):
+        for item in items:
+            spec = item.get("spec") or {}
+            status = item.get("status") or {}
+            desired = int(spec.get("replicas", 1) or 0)
+            ready = int(status.get("readyReplicas", 0) or 0)
+            workloads.append({"kind": kind, "desired": desired, "ready": ready})
+
+    desired_total = sum(item["desired"] for item in workloads)
+    ready_total = sum(item["ready"] for item in workloads)
+    summary = {
+        "namespace": current_namespace(),
+        "workloads": len(workloads),
+        "desired_replicas": desired_total,
+        "ready_replicas": ready_total,
+        "running_pods": sum(1 for pod in pods if (pod.get("status") or {}).get("phase") == "Running"),
+        "total_pods": len(pods),
+        "status": "healthy" if workloads and ready_total >= desired_total else "warning",
+    }
+    try:
+        cache.set(cache_key, summary, timeout=10)
+    except Exception:
+        pass
+    return summary
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Main dashboard view
 # ─────────────────────────────────────────────────────────────────────────────
 
-class MonitoringDashboardView(LoginRequiredMixin, TemplateView):
+class MonitoringDashboardView(MonitoringAccessMixin, TemplateView):
     template_name = "monitoring/dashboard.html"
-    login_url = "/login/"
-
-    def dispatch(self, request, *args, **kwargs):
-        if not (request.user.is_staff or request.user.is_superuser):
-            from django.core.exceptions import PermissionDenied
-            raise PermissionDenied("Monitoring dashboard requires staff or superuser access.")
-        return super().dispatch(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
@@ -93,8 +214,8 @@ class MonitoringDashboardView(LoginRequiredMixin, TemplateView):
 
         ctx["user_role"] = user_role
         ctx["landing_url"] = landing_url
-        ctx["docker_available"] = docker_client.is_available()
-        ctx["k8s_available"] = _kubectl_available()
+        ctx["k8s_available"] = kubernetes_client.is_configured()
+        ctx["k8s_namespace"] = current_namespace()
         ctx["hostname"] = socket.gethostname()
         ctx["now"] = timezone.now()
         return ctx
@@ -104,38 +225,23 @@ class MonitoringDashboardView(LoginRequiredMixin, TemplateView):
 # API: Realtime Telemetry Wave (High-Frequency 1s-5s Poller)
 # ─────────────────────────────────────────────────────────────────────────────
 
-class RealtimeTelemetryAPI(LoginRequiredMixin, View):
-    """Ultra-responsive real-time telemetry stream combining OS, DB, Redis, and Containers."""
-    login_url = "/login/"
+class RealtimeTelemetryAPI(MonitoringAccessMixin, View):
+    """Real-time telemetry for the web pod and its backing services."""
 
     def get(self, request):
         now = timezone.now()
+        resources = _pod_resource_metrics()
         data: Dict[str, Any] = {
             "ok": True,
             "timestamp": now.strftime("%H:%M:%S"),
             "iso": now.isoformat(),
+            "cpu": resources["cpu_percent"],
+            "mem_percent": resources["memory_percent"],
+            "mem_used_mb": round(resources["memory_used_bytes"] / (1024 * 1024), 1),
+            "mem_total_mb": round(resources["memory_limit_bytes"] / (1024 * 1024), 1),
         }
 
-        # 1. OS CPU & Memory
-        try:
-            import psutil
-            cpu = psutil.cpu_percent(interval=None)
-            mem = psutil.virtual_memory()
-            net = psutil.net_io_counters()
-            disk = psutil.disk_usage("/")
-            data["cpu"] = cpu
-            data["mem_percent"] = mem.percent
-            data["mem_used_mb"] = round(mem.used / (1024 * 1024), 1)
-            data["mem_total_mb"] = round(mem.total / (1024 * 1024), 1)
-            data["net_sent_kb"] = round(net.bytes_sent / 1024, 1)
-            data["net_recv_kb"] = round(net.bytes_recv / 1024, 1)
-            data["disk_percent"] = disk.percent
-        except Exception:
-            data["cpu"] = 0
-            data["mem_percent"] = 0
-            data["disk_percent"] = 0
-
-        # 2. PostgreSQL Live Pool & Stats
+        # PostgreSQL Live Pool & Stats
         try:
             from django.db import connection
             with connection.cursor() as cur:
@@ -156,9 +262,10 @@ class RealtimeTelemetryAPI(LoginRequiredMixin, View):
                 else:
                     data["db"] = {"backends": 0, "status": "connected"}
         except Exception as exc:
-            data["db"] = {"backends": 0, "status": "error", "error": str(exc)}
+            logger.warning("Monitoring PostgreSQL telemetry failed: %s", exc)
+            data["db"] = {"backends": 0, "status": "error"}
 
-        # 3. Redis Live Metrics
+        # Redis Live Metrics
         try:
             import redis
             r_host = os.environ.get("REDIS_HOST", "redis")
@@ -179,20 +286,22 @@ class RealtimeTelemetryAPI(LoginRequiredMixin, View):
                 "status": "healthy",
             }
         except Exception as exc:
+            logger.warning("Monitoring Redis telemetry failed: %s", exc)
             data["redis"] = {"connected_clients": 0, "ops_per_sec": 0, "status": "error"}
 
-        # 4. Containers summary
+        # Kubernetes workload summary (cached for ten seconds).
         try:
-            containers = docker_client.list_containers()
-            running = sum(1 for c in containers if c.get("state") == "running")
-            total = len(containers)
-            data["containers"] = {
-                "running": running,
-                "total": total,
-                "status": "ok" if running > 0 else "warn",
+            summary = _kubernetes_summary()
+            data["workloads"] = {
+                **summary,
+                "status": "ok" if summary["status"] == "healthy" else "warn",
             }
-        except Exception:
-            data["containers"] = {"running": 0, "total": 0, "status": "unknown"}
+        except KubernetesAPIError as exc:
+            data["workloads"] = {
+                "status": "unavailable",
+                "namespace": current_namespace(),
+                "error": str(exc),
+            }
 
         return JsonResponse(data)
 
@@ -201,281 +310,157 @@ class RealtimeTelemetryAPI(LoginRequiredMixin, View):
 # API: System Metrics (Detailed)
 # ─────────────────────────────────────────────────────────────────────────────
 
-class SystemMetricsAPI(LoginRequiredMixin, View):
-    login_url = "/login/"
+class SystemMetricsAPI(MonitoringAccessMixin, View):
+    """Detailed metrics for the Django pod and its mounted media volume."""
 
     def get(self, request):
+        resources = _pod_resource_metrics()
+        from django.conf import settings
+
+        storage_path = getattr(settings, "MEDIA_ROOT", "") or "/"
+        if not os.path.isdir(storage_path):
+            storage_path = "/"
+        disk = shutil.disk_usage(storage_path)
+        memory_total = resources["memory_limit_bytes"]
+        memory_used = resources["memory_used_bytes"]
+        memory_available = max(0, memory_total - memory_used) if memory_total else 0
+
+        uptime_seconds = None
+        pod_name = os.environ.get("POD_NAME", socket.gethostname())
         try:
-            import psutil
-            cpu = psutil.cpu_percent(interval=0.2)
-            mem = psutil.virtual_memory()
-            disk = psutil.disk_usage("/")
-            net = psutil.net_io_counters()
-            boot = datetime.datetime.fromtimestamp(psutil.boot_time(), tz=datetime.timezone.utc)
-            uptime_secs = int((datetime.datetime.now(datetime.timezone.utc) - boot).total_seconds())
-            load = os.getloadavg() if hasattr(os, "getloadavg") else (0, 0, 0)
-
-            # Per-core CPU
-            per_core = psutil.cpu_percent(percpu=True, interval=0.1)
-
-            # Top processes by CPU
-            procs = []
-            for p in sorted(
-                psutil.process_iter(["pid", "name", "cpu_percent", "memory_percent", "status"]),
-                key=lambda x: x.info.get("cpu_percent", 0) or 0,
-                reverse=True,
-            )[:12]:
-                try:
-                    procs.append({
-                        "pid": p.info["pid"],
-                        "name": p.info["name"],
-                        "cpu": round(p.info.get("cpu_percent") or 0, 1),
-                        "mem": round(p.info.get("memory_percent") or 0, 2),
-                        "status": p.info.get("status", ""),
-                    })
-                except Exception:
-                    pass
-
-            return JsonResponse({
-                "ok": True,
-                "cpu": cpu,
-                "cpu_cores": per_core,
-                "cpu_count": psutil.cpu_count(),
-                "load": list(load),
-                "memory": {
-                    "total": mem.total,
-                    "available": mem.available,
-                    "used": mem.used,
-                    "percent": mem.percent,
-                },
-                "disk": {
-                    "total": disk.total,
-                    "used": disk.used,
-                    "free": disk.free,
-                    "percent": disk.percent,
-                },
-                "network": {
-                    "bytes_sent": net.bytes_sent,
-                    "bytes_recv": net.bytes_recv,
-                    "packets_sent": net.packets_sent,
-                    "packets_recv": net.packets_recv,
-                    "errin": net.errin,
-                    "errout": net.errout,
-                },
-                "uptime_seconds": uptime_secs,
-                "platform": platform.platform(),
-                "hostname": socket.gethostname(),
-                "top_processes": procs,
-                "timestamp": timezone.now().isoformat(),
-            })
-        except Exception as exc:
-            disk = shutil.disk_usage("/")
-            return JsonResponse({
-                "ok": True,
-                "cpu": 0,
-                "cpu_cores": [],
-                "cpu_count": os.cpu_count() or 1,
-                "load": [0, 0, 0],
-                "memory": {"total": 0, "available": 0, "used": 0, "percent": 0},
-                "disk": {"total": disk.total, "used": disk.used, "free": disk.free,
-                         "percent": round(disk.used / disk.total * 100, 1) if disk.total else 0},
-                "network": {},
-                "uptime_seconds": 0,
-                "platform": platform.platform(),
-                "hostname": socket.gethostname(),
-                "top_processes": [],
-                "timestamp": timezone.now().isoformat(),
-                "warning": str(exc),
-            })
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# API: Docker Containers (Direct Docker Engine Integration)
-# ─────────────────────────────────────────────────────────────────────────────
-
-class DockerContainersAPI(LoginRequiredMixin, View):
-    login_url = "/login/"
-
-    def get(self, request):
-        try:
-            containers = docker_client.list_containers(all_containers=True)
-            include_stats = request.GET.get("stats", "true").lower() == "true"
-            if include_stats and containers:
-                import concurrent.futures
-                running_containers = [c for c in containers if c.get("state") == "running"]
-
-                def _fetch_stat(c):
-                    try:
-                        s = docker_client.get_container_stats(c["name"])
-                        if s:
-                            c.update(s)
-                    except Exception:
-                        pass
-
-                with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
-                    list(executor.map(_fetch_stat, running_containers))
-
-            return JsonResponse({
-                "ok": True,
-                "containers": containers,
-                "count": len(containers),
-                "docker_available": docker_client.is_available(),
-            })
-        except Exception as exc:
-            logger.exception("DockerContainersAPI error")
-            return JsonResponse({
-                "ok": False,
-                "error": str(exc),
-                "containers": [],
-                "docker_available": False,
-            }, status=200)
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# API: Docker Actions (Restart / Stop / Start / Kill / Pause / Unpause)
-# ─────────────────────────────────────────────────────────────────────────────
-
-class DockerActionAPI(LoginRequiredMixin, View):
-    login_url = "/login/"
-
-    def post(self, request):
-        if not (request.user.is_superuser or request.user.is_staff):
-            return JsonResponse({"ok": False, "error": "Insufficient privileges"}, status=403)
-
-        try:
-            body = json.loads(request.body)
-        except Exception:
-            return JsonResponse({"ok": False, "error": "Invalid JSON body"}, status=400)
-
-        action = body.get("action", "").lower().strip()
-        container = body.get("container", "").strip()
-
-        if not action or not container:
-            return JsonResponse({"ok": False, "error": "action and container are required"}, status=400)
-
-        # Safety: only alphanumeric + dash + underscore allowed for container name
-        if not re.fullmatch(r"[a-zA-Z0-9_\-]+", container):
-            return JsonResponse({"ok": False, "error": "Invalid container name"}, status=400)
-
-        success, msg = docker_client.container_action(container, action)
-
-        logger.info(
-            "MONITORING_DOCKER_ACTION user=%s action=%s container=%s success=%s msg=%s",
-            request.user.username, action, container, success, msg,
-        )
-
-        return JsonResponse({
-            "ok": success,
-            "action": action,
-            "container": container,
-            "output": msg,
-        })
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# API: Docker Logs
-# ─────────────────────────────────────────────────────────────────────────────
-
-class DockerLogsAPI(LoginRequiredMixin, View):
-    login_url = "/login/"
-
-    def get(self, request):
-        container = request.GET.get("container", "").strip()
-        tail = request.GET.get("tail", "150").strip()
-
-        if not container or not re.fullmatch(r"[a-zA-Z0-9_\-]+", container):
-            return JsonResponse({"ok": False, "error": "Invalid container name"}, status=400)
-
-        try:
-            tail_int = min(int(tail), 1000)
-        except ValueError:
-            tail_int = 150
-
-        logs_content = docker_client.get_container_logs(container, tail=tail_int, timestamps=True)
+            pod = next(
+                item for item in kubernetes_client.list_resources("pods")
+                if (item.get("metadata") or {}).get("name") == pod_name
+            )
+            started_at = (pod.get("status") or {}).get("startTime")
+            if started_at:
+                started = datetime.datetime.fromisoformat(started_at.replace("Z", "+00:00"))
+                uptime_seconds = max(0, int((timezone.now() - started).total_seconds()))
+        except (KubernetesAPIError, StopIteration, ValueError, TypeError):
+            pass
 
         return JsonResponse({
             "ok": True,
-            "container": container,
-            "logs": logs_content,
+            "cpu": resources["cpu_percent"],
+            "cpu_cores": [],
+            "cpu_count": resources["cpu_limit_cores"],
+            "load": [],
+            "memory": {
+                "total": memory_total,
+                "available": memory_available,
+                "used": memory_used,
+                "percent": resources["memory_percent"],
+            },
+            "disk": {
+                "path": storage_path,
+                "total": disk.total,
+                "used": disk.used,
+                "free": disk.free,
+                "percent": round(disk.used / disk.total * 100, 1) if disk.total else 0,
+            },
+            "uptime_seconds": uptime_seconds,
+            "platform": "Kubernetes application pod" if kubernetes_client.is_configured() else platform.system(),
+            "hostname": pod_name,
+            "namespace": current_namespace(),
+            "top_processes": [],
+            "timestamp": timezone.now().isoformat(),
         })
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# API: Docker Compose Services
+# API: Kubernetes Workloads and Pod Logs
 # ─────────────────────────────────────────────────────────────────────────────
 
-class DockerComposeAPI(LoginRequiredMixin, View):
-    login_url = "/login/"
-
-    def get(self, request):
-        try:
-            containers = docker_client.list_containers(all_containers=True)
-            services = []
-            for c in containers:
-                services.append({
-                    "Name": c.get("name"),
-                    "Service": c.get("service"),
-                    "State": c.get("state"),
-                    "Status": c.get("status"),
-                    "Ports": c.get("ports"),
-                    "Image": c.get("image"),
-                    "Health": c.get("health"),
-                })
-            return JsonResponse({"ok": True, "services": services, "count": len(services)})
-        except Exception as exc:
-            return JsonResponse({"ok": False, "error": str(exc), "services": []})
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# API: Kubernetes Nodes & Pods
-# ─────────────────────────────────────────────────────────────────────────────
-
-class KubernetesAPI(LoginRequiredMixin, View):
-    login_url = "/login/"
-
+class KubernetesAPI(MonitoringAccessMixin, View):
     def get(self, request):
         resource = request.GET.get("resource", "pods").strip()
-        namespace = request.GET.get("namespace", "default").strip()
-
-        if resource not in {"pods", "nodes", "services", "deployments", "namespaces"}:
-            return JsonResponse({"ok": False, "error": "Invalid resource"}, status=400)
-
-        cmd = ["kubectl", "get", resource, "-o", "json"]
-        if resource not in ("nodes", "namespaces"):
-            cmd += ["-n", namespace]
-
-        stdout, stderr, code = _run(cmd, timeout=20)
-
-        if code != 0:
-            return JsonResponse({
-                "ok": False,
-                "error": stderr or "Kubernetes cluster not configured or kubectl not found.",
-                "items": [],
-            })
-
+        namespace = request.GET.get("namespace", current_namespace()).strip()
+        allowed_resources = {"pods", "services", "deployments", "statefulsets", "jobs"}
+        if resource not in allowed_resources:
+            return JsonResponse({"ok": False, "error": "Unsupported Kubernetes resource.", "items": []}, status=400)
         try:
-            data = json.loads(stdout)
-            items = data.get("items", [])
-            slim = []
-            for item in items:
-                meta = item.get("metadata", {})
-                status = item.get("status", {})
-                spec = item.get("spec", {})
-                slim.append({
-                    "name": meta.get("name"),
-                    "namespace": meta.get("namespace"),
-                    "labels": meta.get("labels", {}),
-                    "phase": status.get("phase"),
-                    "conditions": status.get("conditions", []),
-                    "ready": _k8s_ready(status),
-                    "age": meta.get("creationTimestamp"),
-                    "restarts": _k8s_restarts(status),
-                    "node": spec.get("nodeName"),
-                    "image": _k8s_images(spec),
-                })
-            return JsonResponse({"ok": True, "items": slim, "resource": resource, "namespace": namespace})
-        except Exception as exc:
-            return JsonResponse({"ok": False, "error": str(exc), "items": []})
+            objects = kubernetes_client.list_resources(resource, namespace)
+        except KubernetesAPIError as exc:
+            status_code = exc.status_code if exc.status_code in {400, 403} else 503
+            return JsonResponse({"ok": False, "error": str(exc), "items": []}, status=status_code)
+
+        items = []
+        for item in objects:
+            metadata = item.get("metadata") or {}
+            spec = item.get("spec") or {}
+            status = item.get("status") or {}
+            kind = item.get("kind") or resource[:-1].title()
+            desired = int(spec.get("replicas", 1) or 0)
+            ready_replicas = int(status.get("readyReplicas", 0) or 0)
+
+            if resource == "pods":
+                phase = status.get("phase") or "Unknown"
+                ready = _k8s_ready(status)
+                ready_text = "Ready" if ready else "Not ready"
+                node = spec.get("nodeName") or "—"
+                containers = spec.get("containers") or []
+                container_statuses = status.get("containerStatuses") or []
+                desired = len(containers)
+                ready_replicas = sum(1 for container in container_statuses if container.get("ready"))
+            elif resource in {"deployments", "statefulsets"}:
+                ready = ready_replicas >= desired
+                phase = "Ready" if ready else "Progressing"
+                ready_text = f"{ready_replicas}/{desired}"
+                node = kind
+                containers = spec.get("template", {}).get("spec", {}).get("containers", [])
+            elif resource == "services":
+                service_type = spec.get("type", "ClusterIP")
+                phase = service_type
+                ready = True
+                ready_text = service_type
+                node = spec.get("clusterIP") or "—"
+                containers = []
+            else:
+                succeeded = int(status.get("succeeded", 0) or 0)
+                failed = int(status.get("failed", 0) or 0)
+                completions = int(spec.get("completions", 1) or 0)
+                ready = succeeded >= completions and failed == 0
+                phase = "Complete" if ready else ("Failed" if failed else "Running")
+                ready_text = f"{succeeded}/{completions} complete"
+                node = kind
+                containers = spec.get("template", {}).get("spec", {}).get("containers", [])
+
+            items.append({
+                "kind": kind,
+                "name": metadata.get("name", "—"),
+                "namespace": metadata.get("namespace", namespace),
+                "phase": phase,
+                "ready": ready,
+                "ready_text": ready_text,
+                "age": metadata.get("creationTimestamp"),
+                "restarts": _k8s_restarts(status),
+                "node": node,
+                "image": _k8s_images({"containers": containers}),
+                "containers": [container.get("name") for container in containers if container.get("name")],
+                "desired": desired,
+            })
+        return JsonResponse({"ok": True, "items": items, "resource": resource, "namespace": namespace})
+
+
+class KubernetesPodLogsAPI(MonitoringAccessMixin, View):
+    def get(self, request):
+        pod_name = request.GET.get("pod", "").strip()
+        container = request.GET.get("container", "").strip()
+        try:
+            tail_lines = max(1, min(int(request.GET.get("tail", "150")), 500))
+        except (TypeError, ValueError):
+            tail_lines = 150
+        try:
+            logs = kubernetes_client.pod_logs(
+                pod_name,
+                request.GET.get("namespace", current_namespace()).strip(),
+                container=container,
+                tail_lines=tail_lines,
+            )
+        except KubernetesAPIError as exc:
+            status_code = exc.status_code if exc.status_code in {400, 403, 404} else 503
+            return JsonResponse({"ok": False, "error": str(exc)}, status=status_code)
+        return JsonResponse({"ok": True, "pod": pod_name, "container": container, "logs": logs})
 
 
 def _k8s_ready(status: dict) -> bool:
@@ -500,30 +485,41 @@ def _k8s_images(spec: dict) -> list:
 # API: Security Audit & Threat Intelligence
 # ─────────────────────────────────────────────────────────────────────────────
 
-class SecurityAuditAPI(LoginRequiredMixin, View):
-    login_url = "/login/"
-
+class SecurityAuditAPI(MonitoringAccessMixin, View):
     def get(self, request):
         risks = []
         score = 100
 
-        # 1. Containers port exposure check via docker_client
+        # Kubernetes Services publish endpoints outside the cluster as NodePort
+        # or LoadBalancer resources. Database/cache ports must stay internal.
         try:
-            containers = docker_client.list_containers()
-            for c in containers:
-                ports_str = c.get("ports", "")
-                name = c.get("name", "")
-                if "0.0.0.0" in ports_str and any(p in ports_str for p in ("5432", "6379", "15432", "16379", "27017")):
+            for service in kubernetes_client.list_resources("services"):
+                spec = service.get("spec") or {}
+                service_type = spec.get("type", "ClusterIP")
+                exposed_ports = [
+                    port.get("port")
+                    for port in spec.get("ports") or []
+                    if port.get("port") in {5432, 6379, 15432, 16379, 27017}
+                ]
+                if service_type in {"NodePort", "LoadBalancer"} and exposed_ports:
+                    name = (service.get("metadata") or {}).get("name", "unnamed service")
                     risks.append({
                         "severity": "CRITICAL",
-                        "category": "Docker Security",
-                        "title": f"Container '{name}' exposes raw DB/Cache port globally",
-                        "detail": f"Port configuration ({ports_str}) is reachable outside the internal Docker network.",
-                        "recommendation": "Bind exclusively to 127.0.0.1 or utilize isolated Docker networks.",
+                        "category": "Kubernetes Network",
+                        "title": f"Service '{name}' externally exposes a database/cache port",
+                        "detail": f"{service_type} service publishes port(s) {', '.join(map(str, exposed_ports))}.",
+                        "recommendation": "Keep PostgreSQL and Redis Services ClusterIP-only and restrict access with namespace network policies.",
                     })
                     score -= 20
-        except Exception:
-            pass
+        except KubernetesAPIError as exc:
+            risks.append({
+                "severity": "WARNING",
+                "category": "Kubernetes Monitoring",
+                "title": "Service exposure could not be inspected",
+                "detail": str(exc),
+                "recommendation": "Restore the web service-account read access to Services in the qad namespace.",
+            })
+            score -= 5
 
         # 2. Failed login attempts from audit log
         try:
@@ -635,9 +631,7 @@ class SecurityAuditAPI(LoginRequiredMixin, View):
 # API: Django App & Infrastructure Health
 # ─────────────────────────────────────────────────────────────────────────────
 
-class AppHealthAPI(LoginRequiredMixin, View):
-    login_url = "/login/"
-
+class AppHealthAPI(MonitoringAccessMixin, View):
     def get(self, request):
         checks = []
 
@@ -672,22 +666,25 @@ class AppHealthAPI(LoginRequiredMixin, View):
         except Exception as exc:
             checks.append({"name": "Redis Memory Engine", "status": "error", "detail": str(exc), "icon": "⚡"})
 
-        # 3. Docker Engine Daemon
-        if docker_client.is_available():
-            containers = docker_client.list_containers()
-            running = sum(1 for c in containers if c.get("state") == "running")
+        # 3. Kubernetes application workloads
+        try:
+            summary = _kubernetes_summary()
             checks.append({
-                "name": "Docker Engine Daemon",
-                "status": "healthy",
-                "detail": f"{running}/{len(containers)} containers running",
-                "icon": "🐳",
+                "name": "Kubernetes Workloads",
+                "status": "healthy" if summary["status"] == "healthy" else "warning",
+                "detail": (
+                    f"{summary['ready_replicas']}/{summary['desired_replicas']} replicas ready · "
+                    f"{summary['running_pods']}/{summary['total_pods']} pods running "
+                    f"in namespace {summary['namespace']}"
+                ),
+                "icon": "☸️",
             })
-        else:
+        except KubernetesAPIError as exc:
             checks.append({
-                "name": "Docker Engine Daemon",
+                "name": "Kubernetes Workloads",
                 "status": "warning",
-                "detail": "Proxy socket not connected",
-                "icon": "🐳",
+                "detail": str(exc),
+                "icon": "☸️",
             })
 
         # 4. Celery Task Queue
@@ -695,8 +692,8 @@ class AppHealthAPI(LoginRequiredMixin, View):
             from qad.celery import app as celery_app
             insp = celery_app.control.inspect(timeout=1.5)
             active = insp.active()
-            if active is not None:
-                worker_count = len(active)
+            worker_count = sum(1 for workers in (active or {}).values() if workers is not None)
+            if worker_count > 0:
                 checks.append({
                     "name": "Celery Distributed Fleet",
                     "status": "healthy",
@@ -778,9 +775,7 @@ class AppHealthAPI(LoginRequiredMixin, View):
 # API: Daily Operations Report
 # ─────────────────────────────────────────────────────────────────────────────
 
-class DailyReportAPI(LoginRequiredMixin, View):
-    login_url = "/login/"
-
+class DailyReportAPI(MonitoringAccessMixin, View):
     def get(self, request):
         now = timezone.now()
         yesterday = now - datetime.timedelta(days=1)
@@ -809,10 +804,11 @@ class DailyReportAPI(LoginRequiredMixin, View):
             active_users = 0
             locked_users = 0
 
-        # Containers summary
-        containers = docker_client.list_containers()
-        running_cnt = sum(1 for c in containers if c.get("state") == "running")
-        total_cnt = len(containers)
+        # Kubernetes workload readiness summary
+        try:
+            workload_summary = _kubernetes_summary()
+        except KubernetesAPIError:
+            workload_summary = None
 
         # Automated alerts
         alerts = []
@@ -820,8 +816,17 @@ class DailyReportAPI(LoginRequiredMixin, View):
             alerts.append({"level": "CRITICAL", "msg": f"Elevated failed logins: {failed_logins_24h} in past 24h."})
         if locked_users > 0:
             alerts.append({"level": "WARNING", "msg": f"{locked_users} account(s) currently locked in directory."})
-        if total_cnt > 0 and running_cnt < total_cnt:
-            alerts.append({"level": "WARNING", "msg": f"{total_cnt - running_cnt} Docker container(s) are stopped or unhealthy."})
+        if workload_summary and workload_summary["status"] != "healthy":
+            alerts.append({
+                "level": "WARNING",
+                "msg": (
+                    f"Kubernetes namespace {workload_summary['namespace']} has "
+                    f"{workload_summary['ready_replicas']}/{workload_summary['desired_replicas']} "
+                    "workload replicas ready."
+                ),
+            })
+        elif workload_summary is None:
+            alerts.append({"level": "WARNING", "msg": "Kubernetes workload readiness could not be inspected."})
         if not alerts:
             alerts.append({"level": "INFO", "msg": "All core subsystems and security metrics nominal over the past 24 hours."})
 
@@ -833,8 +838,10 @@ class DailyReportAPI(LoginRequiredMixin, View):
                 "failed_logins": failed_logins_24h,
                 "active_users": active_users,
                 "locked_users": locked_users,
-                "containers_running": running_cnt,
-                "containers_total": total_cnt,
+                "workloads_ready": workload_summary["ready_replicas"] if workload_summary else None,
+                "workloads_total": workload_summary["desired_replicas"] if workload_summary else None,
+                "pods_running": workload_summary["running_pods"] if workload_summary else None,
+                "pods_total": workload_summary["total_pods"] if workload_summary else None,
             },
             "alerts": alerts,
             "generated_at": now.isoformat(),

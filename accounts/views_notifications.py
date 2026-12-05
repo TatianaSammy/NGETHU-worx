@@ -29,41 +29,99 @@ class DashboardNotificationsView(LoginRequiredMixin, View):
                 limit=25,
             )
 
+        from alerts.models import VoiceAlert, VoiceSetting
+
+        active_voice_setting = VoiceSetting.get_active_for_user(user)
+        voice_settings_payload = (
+            active_voice_setting.to_client_dict()
+            if active_voice_setting
+            else VoiceSetting.default_client_dict()
+        )
+        default_auto_voice = bool(voice_settings_payload.get("enabled", True))
+        browser_only_mode = voice_settings_payload.get("engine_mode") == VoiceSetting.EngineMode.BROWSER_ONLY
+        offline_espeak_mode = voice_settings_payload.get("engine_mode") == VoiceSetting.EngineMode.OFFLINE_ESPEAK
+        active_voice_profile = (
+            "Browser speech"
+            if browser_only_mode
+            else (active_voice_setting.profile_label() if active_voice_setting else str(voice_settings_payload.get("name") or "Kenyan Female (Offline)"))
+        )
+
         now = timezone.now()
         for alert in alerts:
             alert["urgency"] = self._urgency(alert, now)
             alert_type = str(alert.get("type", ""))
 
-            # Read already-persisted audio only. The feed endpoint must not
-            # create voice jobs on every poll; alert lifecycle hooks queue
-            # idempotent audio generation when the event is first created.
+            # Use one consistent voice profile across notifications.
             alert["voice_url"] = None
-            alert["voice_profile"] = "Browser speech"
-            alert["auto_voice"] = True
-            try:
-                from alerts.models import VoiceAlert
+            alert["voice_profile"] = active_voice_profile
+            alert["auto_voice"] = default_auto_voice
+            if not browser_only_mode:
+                try:
+                    from django.core.cache import cache
 
-                voices = VoiceAlert.objects.select_related(
-                    "alert_config",
-                    "alert_config__template",
-                )
-                if alert_type == "alert_state" and alert.get("db_id"):
-                    voice = voices.filter(
-                        alert_state_id=alert["db_id"],
-                    ).exclude(audio_file="").order_by("-created_at").first()
-                elif alert_type == "ca_workflow_alert":
-                    alert_id = str(alert.get("id", ""))
-                    source_id = alert_id.removeprefix("ca_workflow_alert_")
-                    voice = voices.filter(
-                        source_key=f"ca-workflow:{source_id}",
-                    ).exclude(audio_file="").first()
-                else:
-                    voice = None
-                if voice and voice.profile_audio_ready:
-                    alert["voice_url"] = voice.audio_file.url
-                    alert["voice_profile"] = "TTS"
-            except Exception:
-                pass
+                    voices = VoiceAlert.objects.select_related(
+                        "alert_config",
+                        "alert_config__template",
+                    )
+                    source_key = None
+                    alert_state_id = None
+                    if alert_type == "alert_state" and alert.get("db_id"):
+                        alert_state_id = alert["db_id"]
+                        source_key = f"alert-state:{alert_state_id}"
+                        voice = voices.filter(
+                            alert_state_id=alert_state_id,
+                        ).exclude(audio_file="").order_by("-created_at").first()
+                    elif alert_type == "ca_workflow_alert":
+                        alert_id = str(alert.get("id", ""))
+                        source_id = alert_id.removeprefix("ca_workflow_alert_")
+                        source_key = f"ca-workflow:{source_id}"
+                        voice = voices.filter(
+                            source_key=source_key,
+                        ).exclude(audio_file="").first()
+                    else:
+                        alert_id = str(alert.get("id", ""))
+                        if alert_id:
+                            source_key = f"feed:{alert_id}"
+                            voice = voices.filter(
+                                source_key=source_key,
+                            ).exclude(audio_file="").first()
+                        else:
+                            voice = None
+
+                    if voice and voice.profile_audio_ready:
+                        alert["voice_url"] = voice.audio_file.url
+                        alert["voice_profile"] = active_voice_profile
+                    elif not alert.get("acknowledged") and source_key and (alert.get("message") or alert.get("title")):
+                        voice_text = (
+                            f"{alert.get('title', '').strip()}. {alert.get('message', '').strip()}"
+                            if alert.get("title") and alert.get("message")
+                            else (alert.get("message") or alert.get("title") or "")
+                        )
+                        if offline_espeak_mode and voice_text:
+                            voice = VoiceAlert.generate_persistent_voice_alert(
+                                message=voice_text,
+                                title=str(alert.get("title") or "Notification"),
+                                alert_state_id=alert_state_id,
+                                source_key=source_key,
+                                speaker_user=user,
+                                voice_setting=active_voice_setting,
+                            )
+                        if voice and voice.profile_audio_ready:
+                            alert["voice_url"] = voice.audio_file.url
+                            alert["voice_profile"] = active_voice_profile
+                        else:
+                            lock_key = f"voice-backfill-queued:{source_key}"
+                            if cache.add(lock_key, 1, timeout=120):
+                                from alerts.tasks import generate_voice_notification
+
+                                generate_voice_notification.delay(
+                                    message=voice_text,
+                                    title=str(alert.get("title") or "Notification"),
+                                    alert_state_id=alert_state_id,
+                                    source_key=source_key,
+                                )
+                except Exception:
+                    pass
 
             if alert_type == "ca_workflow_alert":
                 # Durable CA workflow alerts carry a per-recipient decision
@@ -86,6 +144,7 @@ class DashboardNotificationsView(LoginRequiredMixin, View):
             "alerts": alerts,
             "unread_count": unread,
             "plant_id": getattr(plant, "pk", None),
+            "voice_settings": voice_settings_payload,
             "timestamp": now.isoformat(),
         })
         response["Cache-Control"] = "no-store, max-age=0"
@@ -160,6 +219,21 @@ class DashboardNotificationsView(LoginRequiredMixin, View):
 
 class DashboardNotificationAckView(LoginRequiredMixin, View):
     """Acknowledge a shared notification after rechecking its scope and access."""
+
+    def handle_no_permission(self):
+        # The notification bell calls this endpoint with fetch(). Returning the
+        # normal login redirect makes fetch follow an HTML page, which the
+        # client then incorrectly tries to parse as JSON.
+        request = self.request
+        if (
+            request.headers.get("X-Requested-With") == "XMLHttpRequest"
+            or "application/json" in request.headers.get("Accept", "")
+        ):
+            return JsonResponse(
+                {"success": False, "error": "Your session has expired. Please sign in again."},
+                status=401,
+            )
+        return super().handle_no_permission()
 
     def post(self, request, alert_id, *args, **kwargs):
         from ca.services.alerts_service import ChemicalAlertsService

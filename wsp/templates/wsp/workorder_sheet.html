@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>{{ wo.work_order_no }} — Chemical Dosage Delegation Sheet</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 28px; color: #0f172a; }
+        .sheet { border: 2px solid #0284c7; border-radius: 10px; padding: 24px; max-width: 820px; margin: auto; }
+        .hdr { display: flex; justify-content: space-between; border-bottom: 2px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 18px; }
+        h1 { margin: 0; font-size: 20px; color: #0369a1; }
+        table { width: 100%; border-collapse: collapse; margin-bottom: 18px; }
+        th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; font-size: 13px; }
+        th { background: #f1f5f9; width: 32%; }
+        .sigs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 20px; }
+        .sig-box { border: 1px dashed #64748b; padding: 12px; border-radius: 6px; font-size: 12px; }
+        @media print { .no-print { display: none; } }
+    </style>
+</head>
+<body>
+<div class="sheet">
+    <div class="hdr">
+        <div>
+            <h1>NCWSC Water Treatment Chemical Work Order</h1>
+            <div>Delegation, Mixing &amp; Three-Stage Verification Sheet</div>
+        </div>
+        <div style="text-align:right;">
+            <strong>{{ wo.work_order_no }}</strong><br>
+            <small>{{ wo.recorded_at|date:"Y-m-d H:i" }}</small>
+        </div>
+    </div>
+
+    <table>
+        <tr><th>Treatment Plant / Phase</th><td>{{ wo.treatment_plant_name }} — {{ wo.plant_phase }} ({{ wo.get_season_display }})</td></tr>
+        <tr><th>Chemical</th><td>{{ wo.get_chemical_type_display }} (Purity: {{ wo.purity_percent }}%)</td></tr>
+        <tr><th>Optimum Lab Dose (mg/L)</th><td>{{ wo.optimum_dose_mg_l }} mg/L ({{ wo.lab_test_reference|default:"Lab Jar/Chlorine Test" }})</td></tr>
+        <tr><th>Raw Water Flow (m3/hr)</th><td>{{ wo.plant_flow_m3_hr }} m3/hr</td></tr>
+        <tr><th>Theoretical Feed Rate</th><td>{{ wo.theoretical_kg_hr }} kg/hr</td></tr>
+        <tr><th>Purity-Corrected Feed Rate</th><td><strong>{{ wo.corrected_kg_hr }} kg/hr</strong> ({{ wo.corrected_kg_day }} kg/day)</td></tr>
+        <tr><th>Required Stock Issue / Day</th><td><strong>{{ wo.packs_per_day }} {{ wo.pack_unit }} / day</strong></td></tr>
+        <tr><th>Workflow Stage</th><td>{{ wo.get_stage_display }}</td></tr>
+        <tr><th>Notes / Instructions</th><td>{{ wo.notes|default:"Mix according to plant SOP and log volumetric calibration every hour." }}</td></tr>
+    </table>
+
+    <div class="sigs">
+        <div class="sig-box">
+            <strong>1. Operator Mixing Sign-Off</strong><br><br>
+            Assigned: {{ wo.assigned_operator_name|default:"--" }}<br>
+            Signed: {{ wo.operator_signature|default:"Pending" }}<br>
+            At: {{ wo.operator_signed_at|default:"--" }}
+        </div>
+        <div class="sig-box">
+            <strong>2. Supervisor Verification</strong><br><br>
+            Verified By: {{ wo.supervisor_verified_by|default:"Pending" }}<br>
+            At: {{ wo.supervisor_verified_at|default:"--" }}
+        </div>
+        <div class="sig-box">
+            <strong>3. Treatment Works Officer (TWO) Approval</strong><br><br>
+            Approved &amp; Closed By: {{ wo.two_approved_by|default:"Pending" }}<br>
+            At: {{ wo.two_approved_at|default:"--" }}
+        </div>
+    </div>
+
+    <div class="no-print" style="margin-top:20px; display:flex; gap:10px;">
+        <button onclick="window.print()">Print / Save PDF</button>
+        <a href="?format=csv">Download CSV</a>
+        <a href="{% url 'wsp:dashboard' %}">Back to WSP Command</a>
+    </div>
+</div>
+</body>
+</html>

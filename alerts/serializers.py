@@ -13,6 +13,7 @@ from .models import (
     AlarmAcknowledgment,
     AlertLog,
     UserAlertPreference,
+    VoiceSetting,
 )
 
 
@@ -269,3 +270,40 @@ class UserAlertPreferenceSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
+
+
+class VoiceSettingSerializer(serializers.ModelSerializer):
+    user_username = serializers.CharField(source="user.username", read_only=True)
+    client_config = serializers.SerializerMethodField()
+
+    class Meta:
+        model = VoiceSetting
+        fields = [
+            "id",
+            "name",
+            "user",
+            "user_username",
+            "is_default",
+            "is_active",
+            "engine_mode",
+            "language",
+            "gtts_tld",
+            "voice_gender",
+            "voice_variant",
+            "browser_voice_name",
+            "speaking_rate_wpm",
+            "pitch",
+            "word_gap_ms",
+            "volume",
+            "speech_prefix",
+            "auto_voice_enabled",
+            "play_chime_before_voice",
+            "repeat_unread_enabled",
+            "client_config",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "user_username", "client_config", "created_at", "updated_at"]
+
+    def get_client_config(self, obj):
+        return obj.to_client_dict()

@@ -16,8 +16,51 @@ from sc.models import (
     ShiftSupervisor,
     WeeklyShiftTeam,
     _has_valid_shift_assignment_for_week,
+    is_user_incharge,
 )
 from accounts.models import CustomUser
+
+
+def _resolve_section_supervisor_pool(treatment_plant_id: int, section_id: int) -> Tuple[List[CustomUser], List[CustomUser], bool]:
+    """
+    Returns (primary_pool_users, all_section_users, has_explicit_pool).
+    Standing ShiftSupervisor designations are shift-agnostic across the section.
+    When no standing pool rows exist, every active non-incharge user in the
+    section is dynamically eligible to supervise any shift.
+    """
+    all_section_users = [
+        user
+        for user in CustomUser.objects.filter(
+            assigned_treatment_plant_id=treatment_plant_id,
+            section_id=section_id,
+            is_active=True,
+        ).order_by("first_name", "last_name", "username")
+        if not is_user_incharge(user, section_id=section_id)
+    ]
+
+    pool_designations = list(
+        ShiftSupervisor.objects.filter(
+            treatment_plant_id=treatment_plant_id,
+            section_id=section_id,
+            is_active=True,
+            user__is_active=True,
+        )
+        .select_related("user")
+        .order_by("user__first_name", "user__last_name", "user__username")
+    )
+    seen_ids = set()
+    explicit_pool = []
+    for des in pool_designations:
+        if des.user_id in seen_ids:
+            continue
+        if is_user_incharge(des.user, section_id=section_id):
+            continue
+        seen_ids.add(des.user_id)
+        explicit_pool.append(des.user)
+
+    if explicit_pool:
+        return explicit_pool, all_section_users, True
+    return all_section_users, all_section_users, False
 
 
 def get_supervisor_workload_summary(
@@ -27,19 +70,11 @@ def get_supervisor_workload_summary(
     month: int,
 ) -> Dict[str, Any]:
     """
-    Returns current supervisory workload distribution across all standing pool
-    supervisors for the specified plant, section, and month.
+    Returns current supervisory workload distribution across all eligible
+    section supervisors for the specified plant, section, and month.
     """
-    pool_supervisors = list(
-        ShiftSupervisor.objects.filter(
-            treatment_plant_id=treatment_plant_id,
-            section_id=section_id,
-            is_active=True,
-            week_start__isnull=True,
-            user__is_active=True,
-        )
-        .select_related("user")
-        .order_by("user__first_name", "user__last_name", "user__username")
+    pool_users, _all_section_users, _has_explicit = _resolve_section_supervisor_pool(
+        treatment_plant_id, section_id
     )
     roster_weeks = MonthlyDutyRoster.get_weeks_in_month(year, month)
     shifts = list(
@@ -55,7 +90,7 @@ def get_supervisor_workload_summary(
 
     if not roster_weeks or not shifts:
         return {
-            "total_supervisors": len(pool_supervisors),
+            "total_supervisors": len(pool_users),
             "total_slots": 0,
             "assigned_slots": 0,
             "supervisors": [],
@@ -70,42 +105,45 @@ def get_supervisor_workload_summary(
         month_end = date(year, month + 1, 1) - timedelta(days=1)
 
     weekly_designations = list(
-        ShiftSupervisor.objects.filter(
-            treatment_plant_id=treatment_plant_id,
+        WeeklyShiftTeam.objects.filter(
+            duty_roster__treatment_plant_id=treatment_plant_id,
             section_id=section_id,
             week_start__range=(month_start, month_end),
-            week_start__isnull=False,
-            is_active=True,
-        ).select_related("user", "shift")
+            supervisor__isnull=False,
+        ).select_related("supervisor", "shift")
     )
 
-    workload_by_user = {s.user_id: [] for s in pool_supervisors}
+    workload_by_user = {u.pk: [] for u in pool_users}
     for des in weekly_designations:
-        if des.user_id in workload_by_user:
-            workload_by_user[des.user_id].append({
-                "shift_id": des.shift_id,
-                "shift_name": des.shift.name if des.shift else "Unknown",
-                "week_start": des.week_start.isoformat(),
-                "week_end": des.week_end.isoformat(),
-            })
+        workload_by_user.setdefault(des.supervisor_id, []).append({
+            "shift_id": des.shift_id,
+            "shift_name": des.shift.name if des.shift else "Unknown",
+            "week_start": des.week_start.isoformat(),
+            "week_end": des.week_end.isoformat(),
+        })
+
+    tracked_users = {u.pk: u for u in pool_users}
+    for des in weekly_designations:
+        if des.supervisor_id not in tracked_users and des.supervisor:
+            tracked_users[des.supervisor_id] = des.supervisor
 
     summary_list = []
-    for s in pool_supervisors:
-        assigned = workload_by_user.get(s.user_id, [])
+    for u in tracked_users.values():
+        assigned = workload_by_user.get(u.pk, [])
         summary_list.append({
-            "user_id": s.user_id,
-            "username": s.user.username,
-            "full_name": s.user.get_full_name() or s.user.username,
-            "standing_shift": s.shift.name if s.shift else None,
+            "user_id": u.pk,
+            "username": u.username,
+            "full_name": u.get_full_name() or u.username,
+            "standing_shift": None,
             "weeks_count": len(assigned),
             "assignments": assigned,
         })
 
-    counts = [item["weeks_count"] for item in summary_list]
+    counts = [len(workload_by_user.get(u.pk, [])) for u in pool_users]
     fairness_spread = (max(counts) - min(counts)) if counts else 0
 
     return {
-        "total_supervisors": len(pool_supervisors),
+        "total_supervisors": len(pool_users),
         "total_slots": total_slots,
         "assigned_slots": len(weekly_designations),
         "supervisors": summary_list,
@@ -127,7 +165,7 @@ def _ensure_candidate_has_shift_assignment(
     on the designated shift during the given roster week, and aligns any existing
     assignments of this user during this week to the designated shift.
     """
-    # 1. Align any assignments this user has in this week that are on other shifts to this shift
+    # Fast path: user is already cleanly assigned to this shift during the week
     other_assignments = list(
         ShiftAssignment.objects.filter(
             staff_id=user.pk,
@@ -136,6 +174,16 @@ def _ensure_candidate_has_shift_assignment(
             is_deleted=False,
         ).exclude(shift_id=shift.pk)
     )
+    if not other_assignments and _has_valid_shift_assignment_for_week(
+        user_id=user.pk,
+        shift_id=shift.pk,
+        section_id=section_id,
+        week_start=week_start,
+        week_end=week_end,
+    ):
+        return True
+
+    # 1. Align any assignments this user has in this week that are on other shifts to this shift
     for other_asg in other_assignments:
         day_type = (
             ShiftAssignment.DAYTYPE_WEEKEND
@@ -143,6 +191,7 @@ def _ensure_candidate_has_shift_assignment(
             else ShiftAssignment.DAYTYPE_WEEKDAY
         )
         try:
+            other_asg._weekly_team_change_allowed = True
             other_asg.move_assignment(
                 target_shift=shift,
                 target_date=other_asg.date,
@@ -153,6 +202,9 @@ def _ensure_candidate_has_shift_assignment(
         except ValidationError:
             # A designation cannot bypass roster section capacity or eligibility rules.
             continue
+        finally:
+            if hasattr(other_asg, "_weekly_team_change_allowed"):
+                del other_asg._weekly_team_change_allowed
 
     # A weekly supervisor must belong to every category crew in the week.
     week_dates = []
@@ -304,21 +356,13 @@ def balance_supervisors_for_roster(
             "slots_assigned": 0,
         }
 
-    pool_supervisors = list(
-        ShiftSupervisor.objects.filter(
-            treatment_plant_id=treatment_plant_id,
-            section_id=section_id,
-            is_active=True,
-            week_start__isnull=True,
-            user__is_active=True,
-        )
-        .select_related("user")
-        .order_by("pk")
+    primary_pool_users, all_section_users, has_explicit_pool = _resolve_section_supervisor_pool(
+        treatment_plant_id, section_id
     )
-    if not pool_supervisors:
+    if not primary_pool_users and not all_section_users:
         return {
             "success": False,
-            "message": "No active standing supervisors registered for this plant and section.",
+            "message": "No active staff are assigned to this plant and section.",
             "slots_assigned": 0,
         }
 
@@ -328,51 +372,87 @@ def balance_supervisors_for_roster(
     else:
         month_end = date(year, month + 1, 1) - timedelta(days=1)
 
+    from core.models import Section
+    section_obj = Section.objects.filter(pk=section_id).first()
+    if not section_obj:
+        return {
+            "success": False,
+            "message": "Section not found.",
+            "slots_assigned": 0,
+        }
+
+    duty_roster, _created = MonthlyDutyRoster.objects.get_or_create(
+        treatment_plant_id=treatment_plant_id,
+        year=year,
+        month=month,
+    )
+
     with transaction.atomic():
         # Track weekly assignments already established
         existing_weekly = list(
-            ShiftSupervisor.objects.filter(
-                treatment_plant_id=treatment_plant_id,
+            WeeklyShiftTeam.objects.filter(
+                duty_roster__treatment_plant_id=treatment_plant_id,
                 section_id=section_id,
                 week_start__range=(month_start, month_end),
-                week_start__isnull=False,
+                supervisor__isnull=False,
             )
-            .select_related("user", "shift")
+            .select_related("supervisor", "shift")
         )
 
-        workload_counter = {s.user_id: 0 for s in pool_supervisors}
+        combined_users = list({u.pk: u for u in (primary_pool_users + all_section_users)}.values())
+        workload_counter = {u.pk: 0 for u in combined_users}
         existing_by_shift_week = {}
         for des in existing_weekly:
             if overwrite_existing:
-                des.delete()
+                des.supervisor = None
+                des.supervisor_designated_by = None
+                des.save(update_fields=("supervisor", "supervisor_designated_by"))
             else:
                 existing_by_shift_week[(des.shift_id, des.week_start)] = des
-                if des.user_id in workload_counter:
-                    workload_counter[des.user_id] += 1
+                workload_counter[des.supervisor_id] = workload_counter.get(des.supervisor_id, 0) + 1
 
         assigned_count = 0
-        all_pool_users = [s.user for s in pool_supervisors]
+        primary_ids = {u.pk for u in primary_pool_users}
 
         for week_idx, (week_start, week_end) in enumerate(roster_weeks):
+            # Rotate shift processing order by week so standing supervisors
+            # without crew assignments yet never default to the same shift weekly.
+            week_shifts = shifts[week_idx % len(shifts):] + shifts[:week_idx % len(shifts)]
+
+            # Snapshot existing weekly shift memberships for this week so crew
+            # rotations already built on the roster are preserved whenever possible.
+            user_shifts_in_week: Dict[int, Set[int]] = {}
+            for uid, sid in ShiftAssignment.objects.filter(
+                staff_id__in=[u.pk for u in combined_users],
+                staff__section_id=section_id,
+                date__range=(week_start, week_end),
+                is_deleted=False,
+            ).values_list("staff_id", "shift_id"):
+                user_shifts_in_week.setdefault(uid, set()).add(sid)
+
             # Track who is already supervising any shift in this specific week
             supervisors_in_week = set()
-            for shift in shifts:
+            for shift in week_shifts:
                 existing_des = existing_by_shift_week.get((shift.id, week_start))
-                if existing_des and existing_des.user_id:
-                    supervisors_in_week.add(existing_des.user_id)
+                if existing_des and existing_des.supervisor_id:
+                    supervisors_in_week.add(existing_des.supervisor_id)
 
-            for shift in shifts:
+            for shift in week_shifts:
                 if (shift.id, week_start) in existing_by_shift_week and not overwrite_existing:
                     continue
 
-                # Filter eligible candidates for this week and shift
+                # Score every active non-incharge user in the section dynamically:
+                # 1. Keep existing crew intact: avoid pulling someone off another
+                #    already-rostered shift in this same week.
+                # 2. Explicit pool member first (when a standing pool is configured)
+                # 3. Fewest supervisory weeks this month (workload fairness)
+                # 4. Already assigned to this shift crew this week
+                # 5. Deterministic round-robin tie-breaker across users & weeks
                 eligible_candidates = []
-                for sup_user in all_pool_users:
-                    # Constraint 1: User cannot supervise more than one shift per week
+                for sup_user in combined_users:
                     if sup_user.pk in supervisors_in_week:
                         continue
 
-                    # Constraint 2: Cannot supervise if on annual leave during the week
                     is_on_leave = AnnualLeave.objects.filter(
                         staff_id=sup_user.pk,
                         treatment_plant_id=treatment_plant_id,
@@ -383,7 +463,6 @@ def balance_supervisors_for_roster(
                     if is_on_leave:
                         continue
 
-                    # Check if already has an assignment on this shift (bonus score)
                     has_assignment = _has_valid_shift_assignment_for_week(
                         user_id=sup_user.pk,
                         shift_id=shift.pk,
@@ -391,15 +470,15 @@ def balance_supervisors_for_roster(
                         week_start=week_start,
                         week_end=week_end,
                     )
+                    assigned_shifts = user_shifts_in_week.get(sup_user.pk, set())
+                    assigned_elsewhere = bool(assigned_shifts and shift.pk not in assigned_shifts)
 
-                    # Dynamic score tuple:
-                    # 1. Total supervisory workload in this month (minimize for fairness)
-                    # 2. Has assignment already on this shift (0 if yes, 1 if requires move/add)
-                    # 3. Round-robin tie-breaker using (user_id + week_idx + shift.id)
                     score = (
+                        1 if assigned_elsewhere else 0,
+                        0 if (not has_explicit_pool or sup_user.pk in primary_ids) else 1,
                         workload_counter[sup_user.pk],
                         0 if has_assignment else 1,
-                        (sup_user.pk + week_idx * len(shifts) + shift.pk) % len(all_pool_users),
+                        (sup_user.pk + week_idx * len(shifts) + shift.pk) % max(1, len(combined_users)),
                     )
                     eligible_candidates.append((score, sup_user))
 
@@ -408,7 +487,6 @@ def balance_supervisors_for_roster(
 
                 eligible_candidates.sort(key=lambda item: item[0])
 
-                # Find the first candidate for whom a valid shift assignment is present or successfully created
                 selected_user = None
                 for _score, candidate in eligible_candidates:
                     has_or_made_assignment = _ensure_candidate_has_shift_assignment(
@@ -425,31 +503,29 @@ def balance_supervisors_for_roster(
                         break
 
                 if not selected_user:
-                    # If assignment creation failed for top candidate, take the best candidate and attempt save
-                    selected_user = eligible_candidates[0][1]
+                    continue
 
-                # Clear any other shift assignment for this user in this week to guarantee clean state
-                ShiftSupervisor.objects.filter(
-                    user_id=selected_user.pk,
-                    week_start__isnull=False,
+                # Clear any other shift designation for this user in this week
+                WeeklyShiftTeam.objects.filter(
+                    supervisor_id=selected_user.pk,
                     week_start__lte=week_end,
                     week_end__gte=week_start,
-                ).exclude(shift_id=shift.pk, section_id=section_id).delete()
-
-                designation, _created = ShiftSupervisor.objects.update_or_create(
-                    shift=shift,
-                    section_id=section_id,
-                    week_start=week_start,
-                    defaults={
-                        "treatment_plant_id": treatment_plant_id,
-                        "week_end": week_end,
-                        "user": selected_user,
-                        "designated_by": designated_by,
-                        "is_active": True,
-                    },
+                ).exclude(shift_id=shift.pk, section_id=section_id).update(
+                    supervisor=None,
+                    supervisor_designated_by=None,
                 )
 
-                # Overridden save updates ShiftAssignment.supervisor automatically, but we also ensure here
+                weekly_team, _created = WeeklyShiftTeam.get_for_date(
+                    duty_roster=duty_roster,
+                    shift=shift,
+                    section=section_obj,
+                    target_date=week_start,
+                    create=True,
+                )
+                weekly_team.supervisor = selected_user
+                weekly_team.supervisor_designated_by = designated_by
+                weekly_team.save()
+
                 ShiftAssignment.objects.filter(
                     shift=shift,
                     staff__section_id=section_id,
@@ -459,13 +535,14 @@ def balance_supervisors_for_roster(
 
                 workload_counter[selected_user.pk] += 1
                 supervisors_in_week.add(selected_user.pk)
-                existing_by_shift_week[(shift.id, week_start)] = designation
+                existing_by_shift_week[(shift.id, week_start)] = weekly_team
                 assigned_count += 1
 
         summary = get_supervisor_workload_summary(treatment_plant_id, section_id, year, month)
+        pool_label = len(primary_pool_users) if has_explicit_pool else len(all_section_users)
         return {
             "success": True,
-            "message": f"Successfully balanced workload across {len(pool_supervisors)} supervisors for {len(roster_weeks)} weeks.",
+            "message": f"Successfully balanced workload across {pool_label} section supervisors for {len(roster_weeks)} weeks.",
             "slots_assigned": assigned_count,
             "total_slots": len(roster_weeks) * len(shifts),
             "summary": summary,

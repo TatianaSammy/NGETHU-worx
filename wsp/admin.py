@@ -572,3 +572,128 @@ class DashboardWidgetLayoutAdmin(admin.ModelAdmin):
 
     def size(self, obj):
         return f"{obj.width} × {obj.height}"
+
+
+# ==============================================================================
+# WSP OPERATIONAL COMMAND SUITE ADMIN REGISTRATIONS
+# ==============================================================================
+from .models_ops import (
+    WSPAssessment,
+    WaterSafetyIncident,
+    ChemicalDosageWorkOrder,
+    ChemicalFlowLog,
+    WSPEquipmentStatus,
+    WSPChemicalStock,
+    CatchmentWQI,
+    ChemicalMSDS,
+    OSHIncident,
+    OSHBriefing,
+    DisinfectionCTRecord,
+    CCPTelemetryReading,
+    SanitarySurveyRecord,
+    ComplianceMonitoringRecord,
+    CustomerSurveyResponse,
+    WSPComplaint,
+)
+
+
+@admin.register(WSPAssessment)
+class WSPAssessmentAdmin(admin.ModelAdmin):
+    list_display = ("phase", "operational_unit_name", "department", "station_head_name", "total_score", "updated_at")
+    list_filter = ("phase", "department", "unit_category")
+    search_fields = ("operational_unit_name", "station_head_name", "business_process_owner")
+
+
+@admin.register(WaterSafetyIncident)
+class WaterSafetyIncidentAdmin(admin.ModelAdmin):
+    list_display = ("incident_code", "category", "facility_type", "location_name", "alert_zone", "regulator_report_required", "resolution_status", "occurrence_date")
+    list_filter = ("category", "facility_type", "alert_zone", "resolution_status", "regulator_report_required")
+    search_fields = ("incident_code", "location_name", "description")
+
+
+@admin.register(ChemicalDosageWorkOrder)
+class ChemicalDosageWorkOrderAdmin(admin.ModelAdmin):
+    list_display = ("work_order_no", "treatment_plant_name", "chemical_type", "optimum_dose_mg_l", "corrected_kg_hr", "stage", "season", "recorded_at")
+    list_filter = ("treatment_plant_name", "chemical_type", "stage", "season")
+    search_fields = ("work_order_no", "assigned_operator_name", "lab_test_reference")
+
+
+@admin.register(ChemicalFlowLog)
+class ChemicalFlowLogAdmin(admin.ModelAdmin):
+    list_display = ("treatment_plant_name", "chemical_type", "log_date", "hour_slot", "shift_name", "flow_rate_l_hr", "supervisor_confirmed")
+    list_filter = ("treatment_plant_name", "chemical_type", "shift_name", "supervisor_confirmed", "log_date")
+
+
+@admin.register(WSPEquipmentStatus)
+class WSPEquipmentStatusAdmin(admin.ModelAdmin):
+    list_display = ("equipment_name", "current_lab_location", "status", "servicing_company", "next_calibration_date", "qac_failure_flag")
+    list_filter = ("status", "qac_failure_flag")
+    search_fields = ("equipment_name", "serial_number", "current_lab_location")
+
+
+@admin.register(WSPChemicalStock)
+class WSPChemicalStockAdmin(admin.ModelAdmin):
+    list_display = ("chemical_name", "lab_location", "current_count", "ideal_count", "unit_container", "expiry_date")
+    list_filter = ("lab_location",)
+    search_fields = ("chemical_name", "responsible_chemist")
+
+
+@admin.register(CatchmentWQI)
+class CatchmentWQIAdmin(admin.ModelAdmin):
+    list_display = ("catchment_name", "month", "wqi_score", "rating_band", "k_constant")
+    list_filter = ("catchment_name", "rating_band", "month")
+
+
+@admin.register(ChemicalMSDS)
+class ChemicalMSDSAdmin(admin.ModelAdmin):
+    list_display = ("chemical_code", "chemical_name", "hazard_class", "un_number", "updated_at")
+    search_fields = ("chemical_code", "chemical_name", "hazard_class")
+
+
+@admin.register(OSHIncident)
+class OSHIncidentAdmin(admin.ModelAdmin):
+    list_display = ("incident_date", "facility_name", "chemical_involved", "severity", "alert_sent")
+    list_filter = ("severity", "alert_sent")
+    search_fields = ("facility_name", "injury_or_hazard")
+
+
+@admin.register(OSHBriefing)
+class OSHBriefingAdmin(admin.ModelAdmin):
+    list_display = ("title", "target_section", "shared_by", "shared_at")
+    list_filter = ("target_section",)
+
+
+@admin.register(DisinfectionCTRecord)
+class DisinfectionCTRecordAdmin(admin.ModelAdmin):
+    list_display = ("treatment_plant_name", "year", "week_number", "ct_calculated", "ct_required", "compliant")
+    list_filter = ("treatment_plant_name", "year", "compliant", "option_mode")
+
+
+@admin.register(CCPTelemetryReading)
+class CCPTelemetryReadingAdmin(admin.ModelAdmin):
+    list_display = ("plant_name", "parameter_name", "measured_value", "unit", "status", "source_tag", "recorded_at")
+    list_filter = ("plant_name", "status", "parameter_name")
+
+
+@admin.register(SanitarySurveyRecord)
+class SanitarySurveyRecordAdmin(admin.ModelAdmin):
+    list_display = ("facility_name", "survey_year", "score", "risk_band", "has_intact_covers", "has_intact_fence")
+    list_filter = ("survey_year", "risk_band", "facility_category")
+
+
+@admin.register(ComplianceMonitoringRecord)
+class ComplianceMonitoringRecordAdmin(admin.ModelAdmin):
+    list_display = ("location_group", "location_name", "year", "quarter", "compliance_pct", "performance_pct")
+    list_filter = ("location_group", "year", "quarter")
+
+
+@admin.register(CustomerSurveyResponse)
+class CustomerSurveyResponseAdmin(admin.ModelAdmin):
+    list_display = ("region_name", "survey_year", "respondent_name", "overall_satisfaction", "submitted_at")
+    list_filter = ("region_name", "survey_year")
+
+
+@admin.register(WSPComplaint)
+class WSPComplaintAdmin(admin.ModelAdmin):
+    list_display = ("period_label", "region", "nature_of_complaint", "resolution_status", "resampling_needed", "created_at")
+    list_filter = ("region", "resolution_status", "resampling_needed")

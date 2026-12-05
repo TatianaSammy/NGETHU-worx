@@ -58,7 +58,8 @@ class StandardizationDashboardView(LoginRequiredMixin, TemplateView):
             messages.success(
                 request,
                 f"Standardization recorded for {record.titrant.rname} on "
-                f"{record.preparation_date:%d %b %Y}. Actual titrant normality: "
+                f"{record.preparation_date:%d %b %Y}. {record.standard.rname} reference: "
+                f"{record.standard_normality:.4f} N. Calculated {record.titrant.rname} titrant normality: "
                 f"{record.actual_normality:.4f} N.",
             )
             return redirect("standardization:dashboard")
@@ -73,10 +74,10 @@ class StandardizationDashboardView(LoginRequiredMixin, TemplateView):
         response.write("\ufeff")
         writer = csv.writer(response)
         writer.writerow((
-            "Preparation date", "Titrant", "Aliquot (titrand)",
-            "Known titrand normality", "Aliquot volume (mL)", "Titre 1 (mL)",
+            "Preparation date", "Titrant", "Reference standard",
+            "Known reference normality", "Aliquot volume (mL)", "Titre 1 (mL)",
             "Titre 2 (mL)", "Titre 3 (mL)", "Average titre (mL)",
-            "Actual titrant normality", "Prepared by", "Remarks",
+            "Calculated titrant normality", "Prepared by", "Remarks",
         ))
         for record in self.get_queryset().order_by("-preparation_date", "-created_at"):
             writer.writerow((

@@ -27,12 +27,11 @@ from .models import (
     ChemicalAnalysisRequest,
     ChemicalBatch,
     ChemicalBatchInspection,
+    ChemicalInspectionCommitteeMember,
+    ChemicalInspectionPlantNetwork,
     ChemicalCoA,
-    ChemicalBatchHold,
     ChemicalInventoryMovement,
     ChemicalAnalysisProcess,
-    ChemicalLabComparisonResult,
-    ChemicalLabReferral,
     ChemicalWorkflowEvent,
     ChemicalWorkflowAlert,
     ChecklistForWaterTreatmentChemicalAnalysis,
@@ -54,10 +53,7 @@ def persist_domain_invalidation(sender, instance, created=False, raw=False, **kw
         ChecklistForWaterTreatmentChemicalAnalysis,
         ChemicalCoA,
         ChemicalWorkflowAlert,
-        ChemicalLabReferral,
-        ChemicalLabComparisonResult,
-        ChemicalBatchHold,
-        ChemicalInventoryMovement,
+                    ChemicalInventoryMovement,
     }:
         return
     from ca.services.outbox import enqueue_ca_event
@@ -147,6 +143,38 @@ def notify_unassigned_analysis_request_on_save(sender, instance, raw=False, **kw
 
 @receiver(m2m_changed, sender=ChemicalAnalysisRequest._meta.get_field("assigned_analysts").remote_field.through, dispatch_uid="ca.journal_analyst_assignment")
 def journal_chemical_analyst_assignment(sender, instance, action, reverse, model, pk_set, **kwargs):
+    if action == "pre_add" and reverse and pk_set:
+        requests = ChemicalAnalysisRequest.objects.filter(
+            pk__in=pk_set,
+            batch__treatment_plant_id=getattr(instance, "assigned_treatment_plant_id", None),
+            status__in=(ChemicalAnalysisRequest.Status.PENDING, ChemicalAnalysisRequest.Status.IN_PROGRESS),
+        ).select_related("batch")
+        committee_plants = set(ChemicalInspectionCommitteeMember.objects.filter(
+            user_id=instance.pk,
+            is_active=True,
+        ).values_list("treatment_plant_id", flat=True))
+        for request in requests:
+            policy = ChemicalInspectionPlantNetwork.objects.filter(
+                treatment_plant_id=request.batch.treatment_plant_id,
+            ).first()
+            if (
+                request.batch.treatment_plant_id in committee_plants
+                and (policy is None or policy.exclude_committee_from_analysis)
+            ):
+                raise ValidationError("Inspection Committee members are excluded from analyst assignment at this plant.")
+        return
+    if action == "pre_add" and not reverse and instance.batch_id and pk_set:
+        plant_id = instance.batch.treatment_plant_id
+        policy = ChemicalInspectionPlantNetwork.objects.filter(treatment_plant_id=plant_id).first()
+        if policy is None or policy.exclude_committee_from_analysis:
+            conflicts = ChemicalInspectionCommitteeMember.objects.filter(
+                treatment_plant_id=plant_id,
+                is_active=True,
+                user_id__in=pk_set,
+            )
+            if conflicts.exists():
+                raise ValidationError("Inspection Committee members are excluded from analyst assignment at this plant.")
+        return
     if action not in {"post_add", "post_remove", "post_clear"} or reverse or not instance.batch_id:
         return
 
@@ -926,78 +954,6 @@ def log_test_result_save(
             dedupe_key__startswith=f"quality-result:{instance.pk}:",
             acknowledged_at__isnull=True,
         ).update(acknowledged_at=timezone.now())
-
-
-@receiver(
-    post_save,
-    sender=ChemicalLabComparisonResult,
-    dispatch_uid="ca.alert_inventory_equipment_for_lab_comparison",
-)
-def alert_lab_comparison_equipment(sender, instance, created, raw=False, **kwargs):
-    if raw or not instance.inventory_equipment_id:
-        return
-
-    def notify_equipment_use(result_id=instance.pk):
-        try:
-            result = ChemicalLabComparisonResult.objects.select_related(
-                "batch", "process", "parameter", "inventory_equipment__section__treatment_plant",
-                "inventory_equipment__category",
-            ).get(pk=result_id)
-            from .inventory_instruments import trigger_equipment_alerts
-
-            trigger_equipment_alerts(
-                result.inventory_equipment,
-                batch=result.batch,
-                process=result.process,
-                parameter=result.parameter,
-                source="interlaboratory_comparison",
-            )
-        except Exception:
-            logger.exception("Unable to evaluate Inventory equipment alerts for comparison result %s", result_id)
-
-    transaction.on_commit(notify_equipment_use)
-
-
-@receiver(
-    post_save,
-    sender=ChemicalAnalysisRequest,
-    dispatch_uid="ca.log_chemical_analysis_request_save",
-)
-def log_request_save(
-    sender,
-    instance: ChemicalAnalysisRequest,
-    created,
-    raw=False,
-    **kwargs,
-):
-    if raw:
-        return
-
-    _audit_after_commit(
-        instance=instance,
-        action=(
-            "Created ChemicalAnalysisRequest"
-            if created
-            else "Updated ChemicalAnalysisRequest"
-        ),
-        additional_data={
-            "request_id": getattr(
-                instance,
-                "request_id",
-                "",
-            ),
-            "status": getattr(
-                instance,
-                "status",
-                "",
-            ),
-            "batch_id": getattr(
-                instance,
-                "batch_id",
-                None,
-            ),
-        },
-    )
 
 
 @receiver(

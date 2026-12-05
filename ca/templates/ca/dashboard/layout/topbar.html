@@ -119,28 +119,6 @@
             </span>
         </a>
 
-        <a
-            href="{% url 'ca:dashboard2' %}"
-            class="ca-topbar-view{% if request.resolver_match.url_name == 'dashboard2' %} is-active{% endif %}"
-            title="Quality and Intelligence Dashboard"
-        >
-            <span class="ca-topbar-view-mark">02</span>
-            <span class="ca-topbar-view-label">
-                Intelligence
-            </span>
-        </a>
-
-        <a
-            href="{% url 'ca:dashboard3' %}"
-            class="ca-topbar-view{% if request.resolver_match.url_name == 'dashboard3' %} is-active{% endif %}"
-            title="Workflow and Performance Dashboard"
-        >
-            <span class="ca-topbar-view-mark">03</span>
-            <span class="ca-topbar-view-label">
-                Performance
-            </span>
-        </a>
-
     </nav>
 
 
@@ -264,36 +242,6 @@
             <span>
                 <strong>Command Center</strong>
                 <small>Operational control</small>
-            </span>
-        </a>
-
-
-        <a
-            href="{% url 'ca:dashboard2' %}"
-            class="ca-topbar-menu-item"
-        >
-            <span class="ca-topbar-menu-code">
-                02
-            </span>
-
-            <span>
-                <strong>Quality &amp; Intelligence</strong>
-                <small>Analytical intelligence</small>
-            </span>
-        </a>
-
-
-        <a
-            href="{% url 'ca:dashboard3' %}"
-            class="ca-topbar-menu-item"
-        >
-            <span class="ca-topbar-menu-code">
-                03
-            </span>
-
-            <span>
-                <strong>Performance</strong>
-                <small>Workflow performance</small>
             </span>
         </a>
 

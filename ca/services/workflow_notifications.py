@@ -14,7 +14,6 @@ from ca.models import (
     ChemicalAnalysisProcess,
     ChemicalAnalysisRequest,
     ChemicalBatch,
-    ChemicalBatchHold,
     ChemicalWorkflowAlert,
 )
 
@@ -120,7 +119,8 @@ def notify_inspection_committee(batch):
                     f"{batch.chemical.name} consignment {batch.sample_id} has been received at "
                     f"{batch.treatment_plant}. {sample_summary}"
                     f"{attendance_guidance}The inspection checklist unlocks when at least two-thirds "
-                    "of the appointed committee, including the secretary, have acknowledged their alerts."
+                    "of active committee members, excluding the secretary, have acknowledged their alerts. "
+                    "The secretary must also acknowledge to submit the checklist."
                 ),
                 "url": f"/ca/batches/{batch.pk}/?stage=inspection",
                 "severity": "high",
@@ -294,7 +294,7 @@ def clear_assignment_notifications(analysis_request):
 
 def escalate_due_chemical_workflows(*, now=None):
     now = now or timezone.now()
-    counts = {"assignment_pending": 0, "assignment": 0, "analysis": 0, "supplier_collection": 0, "holds": 0, "stalled": 0}
+    counts = {"assignment_pending": 0, "assignment": 0, "analysis": 0, "supplier_collection": 0, "stalled": 0}
 
     # Backfill persistent reminders for pending requests created before this
     # notification lifecycle was installed. The helper is idempotent.
@@ -407,26 +407,6 @@ def escalate_due_chemical_workflows(*, now=None):
         except Exception:
             logger.exception("Supplier collection SLA escalation failed for batch %s", batch.pk)
 
-    open_holds = ChemicalBatchHold.objects.filter(
-        status=ChemicalBatchHold.Status.OPEN,
-    ).select_related("batch", "batch__chemical", "batch__analysis_process")
-    for hold in open_holds.iterator(chunk_size=100):
-        batch = hold.batch
-        try:
-            created = create_workflow_alert(
-                batch=batch,
-                alert_type="ca_batch_hold",
-                title="Chemical batch is on intake hold",
-                message=f"{hold.get_issue_display()}: {hold.details}",
-                url=f"/ca/batches/{batch.pk}/",
-                severity="high",
-                dedupe_key=f"intake-hold:{hold.pk}",
-                permissions=("ca.resolve_chemical_batch_hold", "ca.view_chemicalanalysisprocess"),
-            )
-            counts["holds"] += len(created)
-        except Exception:
-            logger.exception("CA hold reminder failed for hold %s", hold.pk)
-
     stalled_before = now - timedelta(hours=24)
     stalled = ChemicalAnalysisProcess.objects.filter(
         updated_at__lt=stalled_before,
@@ -443,7 +423,7 @@ def escalate_due_chemical_workflows(*, now=None):
     ).select_related("batch", "batch__chemical")
     for process in stalled.iterator(chunk_size=100):
         batch = process.batch
-        if not batch or batch.has_active_holds:
+        if not batch:
             continue
         permission_by_status = {
             "RECEIVED": ("ca.receive_chemical_batch",),

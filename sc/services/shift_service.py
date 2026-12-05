@@ -21,7 +21,8 @@ from sc.models import (
     ShiftSupervisor,
     MonthlyDutyRoster,
     Apparatus,
-    ApparatusCondition
+    ApparatusCondition,
+    is_user_incharge,
 )
 
 logger = logging.getLogger(__name__)
@@ -257,8 +258,9 @@ def get_current_shift_data(user, request=None) -> Dict[str, Any]:
 
 def user_belongs_to_shift(user, shift: Shift, target_date: Optional[date] = None) -> bool:
     """
-    Checks if a user belongs to the specified shift.
-    Superusers automatically have cross-shift authorization.
+    Checks if a user belongs to the specified shift on target_date.
+    No user or supervisor is tied to a fixed shift; eligibility comes from the
+    user's section + active designation/assignment/temporary supervision on that shift.
     """
     target_date = target_date or timezone.localdate()
     if AnnualLeave.is_unavailable(user.pk, target_date):
@@ -281,20 +283,37 @@ def user_belongs_to_shift(user, shift: Shift, target_date: Optional[date] = None
     if designated and designated.pk == user.pk:
         return True
     now = timezone.now()
-    return ShiftAssignment.objects.filter(
+    if ShiftAssignment.objects.filter(
         shift_id=shift.pk,
         date=target_date,
         staff__section_id=user.section_id,
         is_deleted=False,
-        temp_supervisor_id=user.pk,
-        temp_supervisor_start__lte=now,
-        temp_supervisor_end__gte=now,
-    ).exists()
+    ).filter(
+        Q(supervisor_id=user.pk)
+        | Q(
+            temp_supervisor_id=user.pk,
+            temp_supervisor_start__lte=now,
+            temp_supervisor_end__gte=now,
+        )
+    ).exists():
+        return True
+    # If no explicit supervisor is designated for this shift/section/date, allow
+    # an active non-incharge section member who is rostered on this shift.
+    if not designated and not is_user_incharge(user, section_id=user.section_id):
+        return ShiftAssignment.objects.filter(
+            shift_id=shift.pk,
+            date=target_date,
+            staff_id=user.pk,
+            staff__section_id=user.section_id,
+            is_deleted=False,
+        ).exists()
+    return False
 
 
 def get_eligible_supervisors_for_shift(shift: Shift, target_date: Optional[date] = None, section_id=None, allow_cross_scope=False) -> List[User]:
     """
-    Returns users who belong to the target shift and can take over or hand over.
+    Returns eligible supervisors within the section(s) for the target shift and date.
+    Supervisors are selected from section users and are never tied to a fixed shift.
     """
     target_date = target_date or timezone.localdate()
     if not section_id and not allow_cross_scope:
@@ -305,67 +324,89 @@ def get_eligible_supervisors_for_shift(shift: Shift, target_date: Optional[date]
         end_date__gte=target_date,
     ).values_list("staff_id", flat=True))
 
+    now = timezone.now()
     if section_id:
+        eligible = set()
         active_supervisor = ShiftSupervisor.get_active_supervisor(
             shift.treatment_plant_id,
             section_id=section_id,
             shift_id=shift.pk,
             assignment_date=target_date,
         )
-        eligible = {active_supervisor} if active_supervisor and active_supervisor.is_active and active_supervisor.pk not in unavailable_ids else set()
+        if active_supervisor and active_supervisor.is_active and active_supervisor.pk not in unavailable_ids:
+            eligible.add(active_supervisor)
+        assigned_sup_ids = ShiftAssignment.objects.filter(
+            shift_id=shift.pk,
+            date=target_date,
+            staff__section_id=section_id,
+            is_deleted=False,
+            supervisor__isnull=False,
+        ).values_list("supervisor_id", flat=True)
+        eligible.update(User.objects.filter(pk__in=assigned_sup_ids, is_active=True).exclude(pk__in=unavailable_ids))
         temporary_ids = ShiftAssignment.objects.filter(
             shift_id=shift.pk,
             date=target_date,
             staff__section_id=section_id,
             is_deleted=False,
             temp_supervisor__isnull=False,
-            temp_supervisor_start__lte=timezone.now(),
-            temp_supervisor_end__gte=timezone.now(),
+            temp_supervisor_start__lte=now,
+            temp_supervisor_end__gte=now,
         ).values_list("temp_supervisor_id", flat=True)
         eligible.update(User.objects.filter(pk__in=temporary_ids, is_active=True).exclude(pk__in=unavailable_ids))
+        # Also include active section users currently rostered on this shift
+        rostered_staff_ids = ShiftAssignment.objects.filter(
+            shift_id=shift.pk,
+            date=target_date,
+            staff__section_id=section_id,
+            staff__is_active=True,
+            is_deleted=False,
+        ).values_list("staff_id", flat=True)
+        for member in User.objects.filter(pk__in=rostered_staff_ids, is_active=True).exclude(pk__in=unavailable_ids):
+            if not is_user_incharge(member, section_id=section_id):
+                eligible.add(member)
         return sorted(eligible, key=lambda user: (not user.is_superuser, user.get_full_name() or user.username))
 
-    designations = ShiftSupervisor.objects.filter(
-        treatment_plant=shift.treatment_plant,
-        shift=shift,
-        is_active=True,
-        user__is_active=True,
-    ).exclude(user_id__in=unavailable_ids).select_related("user", "section")
-    if section_id:
-        designations = designations.filter(section_id=section_id)
-    week_start, week_end = MonthlyDutyRoster.get_week_bounds(target_date)
-    weekly_by_section = {
-        designation.section_id: designation.user
-        for designation in ShiftSupervisor.objects.filter(
-            treatment_plant_id=shift.treatment_plant_id,
-            shift_id=shift.pk,
-            week_start=week_start,
-            week_end=week_end,
-            week_start__isnull=False,
-            user__is_active=True,
-        ).select_related("user")
-    }
     eligible = set()
-    static_by_section = {designation.section_id: designation for designation in designations}
-    for supervisor_section_id in set(static_by_section) | set(weekly_by_section):
-        designation = static_by_section.get(supervisor_section_id)
-        candidate = weekly_by_section.get(supervisor_section_id) or (designation.user if designation else None)
-        if candidate and candidate.pk not in unavailable_ids and (
-            candidate.is_superuser
-            or (
-                candidate.assigned_treatment_plant_id == shift.treatment_plant_id
-                and candidate.section_id == supervisor_section_id
-            )
-        ):
+    req_section_ids = list(
+        ShiftSectionRequirement.objects.filter(
+            shift_id=shift.pk,
+            section__is_active=True,
+        ).values_list("section_id", flat=True)
+    )
+    for sec_id in req_section_ids:
+        candidate = ShiftSupervisor.get_active_supervisor(
+            shift.treatment_plant_id,
+            section_id=sec_id,
+            shift_id=shift.pk,
+            assignment_date=target_date,
+        )
+        if candidate and candidate.is_active and candidate.pk not in unavailable_ids:
             eligible.add(candidate)
+
+    rostered_and_assigned_ids = set(
+        ShiftAssignment.objects.filter(
+            shift_id=shift.pk,
+            date=target_date,
+            is_deleted=False,
+            supervisor__is_active=True,
+        ).values_list("supervisor_id", flat=True)
+    ) | set(
+        ShiftAssignment.objects.filter(
+            shift_id=shift.pk,
+            date=target_date,
+            is_deleted=False,
+            staff__is_active=True,
+        ).values_list("staff_id", flat=True)
+    )
+    eligible.update(User.objects.filter(pk__in=rostered_and_assigned_ids, is_active=True).exclude(pk__in=unavailable_ids))
 
     temporary_ids = ShiftAssignment.objects.filter(
         shift_id=shift.pk,
         date=target_date,
         is_deleted=False,
         temp_supervisor__is_active=True,
-        temp_supervisor_start__lte=timezone.now(),
-        temp_supervisor_end__gte=timezone.now(),
+        temp_supervisor_start__lte=now,
+        temp_supervisor_end__gte=now,
     ).values_list("temp_supervisor_id", flat=True)
     eligible.update(User.objects.filter(pk__in=temporary_ids).exclude(pk__in=unavailable_ids))
     return sorted(eligible, key=lambda user: (not user.is_superuser, user.get_full_name() or user.username))

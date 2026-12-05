@@ -13,9 +13,9 @@
     --bc-danger: var(--color-danger, #ef4444);
     --bc-info: var(--color-info, var(--theme-accent, #60a5fa));
     --bc-violet: color-mix(in srgb, var(--theme-accent, #7c3aed) 55%, var(--bc-info));
-    width: min(100%, 1680px);
-    margin: 0 auto;
-    padding: 8px clamp(8px, 1vw, 15px) 18px;
+    width: 100%;
+    margin: 0;
+    padding: 2px 4px 14px;
     color: var(--bc-ink);
 }
 
@@ -301,29 +301,6 @@
     display: flex;
     align-items: center;
     gap: 8px;
-}
-
-.batch-register__receive {
-    display: inline-flex;
-    min-height: 30px;
-    align-items: center;
-    gap: 6px;
-    padding: 0 11px;
-    border: 1px solid var(--theme-accent);
-    border-radius: 7px;
-    color: var(--theme-on-accent, #ffffff) !important;
-    background: var(--theme-accent);
-    font-size: 0.775rem;
-    font-weight: 800;
-    text-decoration: none;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
-    transition: all 0.18s ease;
-}
-
-.batch-register__receive:hover {
-    background: var(--theme-accent-hover, #0284c7);
-    border-color: var(--theme-accent-hover, #0284c7);
-    transform: translateY(-1px);
 }
 
 .batch-columns,

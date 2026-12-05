@@ -23,21 +23,14 @@ from .models import (
     ChemicalBatchInspectionSample,
     ChemicalInspectionAttendance,
     ChemicalInspectionCommitteeMember,
+    ChemicalInspectionReportVote,
     ChemicalInspectionPlantNetwork,
-    ChemicalBatchHold,
     ChemicalCorrectiveAction,
-    ChemicalCustodyEvent,
     ChemicalInventoryMovement,
     ChemicalCertApprover,
     ChemicalCoA,
     ChemicalCoAAuditEvent,
-    ChemicalLabComparisonResult,
-    ChemicalLabReferral,
-    ChemicalMethodQualityPlan,
-    ChemicalMethodQCControl,
-    ChemicalQCCheckResult,
     ChemicalOOSInvestigation,
-    ChemicalKEBSReferral,
     ChemicalOutboxEvent,
     ChemicalSuperuserPurgeAudit,
     ChemicalLocation,
@@ -621,10 +614,7 @@ class ChemicalSpecificationRemarkInline(admin.StackedInline):
     fields = ("on_pass", "on_fail")
 
 
-class ChemicalSpecificationAdmin(CaSuperuserDeletionAdminMixin, PlantScopedAdminMixin, admin.ModelAdmin):
-    plant_field = "treatment_plant"
-    plant_filter_field = "treatment_plant"
-
+class ChemicalSpecificationAdmin(CaSuperuserDeletionAdminMixin, admin.ModelAdmin):
     list_display = (
         "chemical",
         "parameter_name",
@@ -634,7 +624,6 @@ class ChemicalSpecificationAdmin(CaSuperuserDeletionAdminMixin, PlantScopedAdmin
         "is_active",
         "version",
         "method",
-        "treatment_plant",
     )
     search_fields = (
         "chemical__name",
@@ -644,7 +633,6 @@ class ChemicalSpecificationAdmin(CaSuperuserDeletionAdminMixin, PlantScopedAdmin
         "method__method",
     )
     list_filter = (
-        PlantFilter,
         "is_required",
         "is_active",
         "version",
@@ -653,7 +641,6 @@ class ChemicalSpecificationAdmin(CaSuperuserDeletionAdminMixin, PlantScopedAdmin
     autocomplete_fields = (
         "chemical",
         "method",
-        "treatment_plant",
     )
     ordering = (
         "chemical__name",
@@ -667,7 +654,6 @@ class ChemicalSpecificationAdmin(CaSuperuserDeletionAdminMixin, PlantScopedAdmin
     fieldsets = (
         (None, {
             "fields": (
-                "treatment_plant",
                 "chemical",
                 "parameter_name",
                 "unit",
@@ -1611,9 +1597,8 @@ class ChecklistAdmin(
         "chemical",
         "batch_number",
         "treatment_plant",
-        "grade",
+        "records_verified",
         "completed_badge",
-        "expiry_status_display",
         "sampled_by",
         "completed_by",
         "created_at",
@@ -1629,7 +1614,7 @@ class ChecklistAdmin(
     list_filter = (
         PlantFilter,
         "completed",
-        "grade",
+        "records_verified",
         "created_at",
     )
     date_hierarchy = "created_at"
@@ -1668,55 +1653,7 @@ class ChecklistAdmin(
                 )
             },
         ),
-        (
-            "Product Identification",
-            {
-                "fields": (
-                    "label",
-                    "manufacturer",
-                    "grade",
-                    "net_weight",
-                    "country_of_origin",
-                )
-            },
-        ),
-        (
-            "Dates",
-            {
-                "fields": (
-                    "manufacture_date",
-                    "expiry_date",
-                    "expiry_status_display",
-                )
-            },
-        ),
-        (
-            "Container label evidence",
-            {
-                "fields": ("chemical_label_photo",),
-            },
-        ),
-        (
-            "Storage & Handling",
-            {
-                "fields": (
-                    "storage_conditions",
-                    "handling_instructions",
-                    "minimum_mass_requirement_met",
-                )
-            },
-        ),
-        (
-            "Safety",
-            {
-                "fields": (
-                    "hazardous",
-                    "flammable",
-                    "corrosive",
-                    "toxic",
-                )
-            },
-        ),
+        ("Record verification", {"fields": ("records_verified",)}),
         (
             "Workflow",
             {
@@ -2860,7 +2797,7 @@ ChemicalCoAAdmin.form = ChemicalCoAAdminForm
 
 
 class PlantScopedAppendOnlyAdmin(CaSuperuserDeletionAdminMixin, PlantScopedAdminMixin, admin.ModelAdmin):
-    """Read-only admin views for audit, custody and stock ledgers."""
+    """Read-only admin views for audit and stock ledgers."""
     plant_field = "batch__treatment_plant"
     plant_filter_field = "batch__treatment_plant"
     list_per_page = 100
@@ -2882,30 +2819,10 @@ class PlantScopedAppendOnlyAdmin(CaSuperuserDeletionAdminMixin, PlantScopedAdmin
             getattr(request.user, "is_active", False)
             and getattr(request.user, "is_superuser", False)
         )
-
-
-@admin.register(ChemicalBatchHold)
-class ChemicalBatchHoldAdmin(PlantScopedAppendOnlyAdmin):
-    list_display = ("batch", "issue", "status", "opened_at", "opened_by", "resolved_at", "resolved_by")
-    list_filter = (PlantFilter, "status", "issue", "opened_at")
-    search_fields = ("batch__sample_id", "batch__batch_number", "details", "resolution")
-
-
-@admin.register(ChemicalWorkflowEvent)
 class ChemicalWorkflowEventAdmin(PlantScopedAppendOnlyAdmin):
     list_display = ("occurred_at", "batch", "event_type", "action", "from_status", "to_status", "actor")
     list_filter = (PlantFilter, "event_type", "occurred_at")
     search_fields = ("batch__sample_id", "batch__batch_number", "action", "details")
-
-
-@admin.register(ChemicalCustodyEvent)
-class ChemicalCustodyEventAdmin(PlantScopedAppendOnlyAdmin):
-    list_display = ("occurred_at", "batch", "event_type", "from_location", "to_location", "seal_number", "actor")
-    list_filter = (PlantFilter, "event_type", "occurred_at")
-    search_fields = ("batch__sample_id", "batch__batch_number", "seal_number", "remarks")
-
-
-@admin.register(ChemicalInventoryMovement)
 class ChemicalInventoryMovementAdmin(PlantScopedAppendOnlyAdmin):
     list_display = ("created_at", "batch", "movement_type", "quantity_delta", "quantity_after", "unit", "actor")
     list_filter = (PlantFilter, "movement_type", "created_at")
@@ -2926,30 +2843,6 @@ class ChemicalWorkflowAlertAdmin(PlantScopedAppendOnlyAdmin):
     list_display = ("created_at", "recipient", "batch", "alert_type", "severity", "acknowledged_at")
     list_filter = (PlantFilter, "alert_type", "severity", "acknowledged_at", "created_at")
     search_fields = ("recipient__username", "title", "message", "batch__sample_id")
-
-
-@admin.register(ChemicalLabReferral)
-class ChemicalLabReferralAdmin(PlantScopedAppendOnlyAdmin):
-    plant_field = "treatment_plant"
-    plant_filter_field = "treatment_plant"
-    list_display = ("requested_at", "batch", "treatment_plant", "status", "requested_by", "submitted_by", "submitted_at")
-    list_filter = (PlantFilter, "status", "requested_at", "submitted_at")
-    search_fields = ("batch__sample_id", "batch__batch_number", "batch__chemical__name", "treatment_plant__name")
-
-
-@admin.register(ChemicalLabComparisonResult)
-class ChemicalLabComparisonResultAdmin(PlantScopedAppendOnlyAdmin):
-    plant_field = "treatment_plant"
-    plant_filter_field = "treatment_plant"
-    list_display = ("recorded_at", "batch", "treatment_plant", "parameter", "source", "run_number", "value", "status", "inventory_equipment", "analyst")
-    list_filter = (PlantFilter, "source", "status", "recorded_at")
-    search_fields = ("batch__sample_id", "batch__batch_number", "parameter__parameter_name", "remarks")
-
-
-@admin.register(ChemicalCorrectiveAction)
-class ChemicalCorrectiveActionAdmin(PlantScopedAppendOnlyAdmin):
-    list_display = ("submitted_at", "batch", "status", "submitted_by", "reviewed_by", "reviewed_at")
-    list_filter = (PlantFilter, "status", "submitted_at", "reviewed_at")
     search_fields = (
         "batch__sample_id", "batch__batch_number", "qa_observation",
         "corrective_action", "preventive_action", "review_notes",
@@ -2977,69 +2870,6 @@ class SuperuserOnlyAuditAdmin(CaSuperuserDeletionAdminMixin, admin.ModelAdmin):
 
     def get_readonly_fields(self, request, obj=None):
         return tuple(field.name for field in self.model._meta.fields)
-
-
-class ChemicalMethodQCControlInline(admin.TabularInline):
-    model = ChemicalMethodQCControl
-    extra = 1
-    fields = (
-        "code", "label", "check_type", "evaluation", "required", "target_value",
-        "spike_amount", "acceptance_min", "acceptance_max", "warning_sigma",
-        "corrective_instruction", "is_active",
-    )
-
-
-@admin.register(ChemicalMethodQualityPlan)
-class ChemicalMethodQualityPlanAdmin(CaSuperuserDeletionAdminMixin, admin.ModelAdmin):
-    list_display = (
-        "method", "version", "treatment_plant", "consensus_rule", "interlab_tolerance_absolute",
-        "interlab_tolerance_percent", "require_measurement_uncertainty", "is_active", "created_at",
-    )
-    list_filter = ("is_active", "consensus_rule", "treatment_plant", "require_measurement_uncertainty")
-    search_fields = ("method__method", "method__kebs_reference", "treatment_plant__name", "change_reason")
-    readonly_fields = ("created_at",)
-    inlines = (ChemicalMethodQCControlInline,)
-    fieldsets = (
-        ("Method and scope", {"fields": ("method", "treatment_plant", "version", "is_active", "change_reason", "created_by", "created_at")}),
-        ("Interlaboratory decision", {"fields": ("consensus_rule", "interlab_tolerance_absolute", "interlab_tolerance_percent", "uncertainty_coverage_factor")}),
-        ("Measurement traceability requirements", {"fields": ("require_measurement_uncertainty", "require_reference_standard_lot", "require_reagent_lot_numbers")}),
-    )
-
-    def get_queryset(self, request):
-        queryset = super().get_queryset(request).select_related("method", "treatment_plant")
-        if request.user.is_superuser:
-            return queryset
-        plant_id = getattr(request.user, "assigned_treatment_plant_id", None)
-        return queryset.filter(Q(treatment_plant_id=plant_id) | Q(treatment_plant__isnull=True)) if plant_id else queryset.none()
-
-    def has_delete_permission(self, request, obj=None):
-        return False
-
-
-@admin.register(ChemicalQCCheckResult)
-class ChemicalQCCheckResultAdmin(PlantScopedAppendOnlyAdmin):
-    list_display = ("recorded_at", "batch", "control", "parameter", "run_number", "observed_value", "evaluated_value", "status", "inventory_equipment", "analyst")
-    list_filter = (PlantFilter, "status", "control__check_type", "control__plan__method", "recorded_at")
-    search_fields = ("batch__sample_id", "control__label", "parameter__parameter_name", "remarks")
-
-
-@admin.register(ChemicalOOSInvestigation)
-class ChemicalOOSInvestigationAdmin(PlantScopedAppendOnlyAdmin):
-    list_display = ("opened_at", "batch", "parameter", "status", "opened_by", "closed_by", "closed_at")
-    list_filter = (PlantFilter, "status", "opened_at", "closed_at")
-    search_fields = ("batch__sample_id", "parameter__parameter_name", "assignable_cause", "corrective_action", "final_disposition")
-
-
-@admin.register(ChemicalKEBSReferral)
-class ChemicalKEBSReferralAdmin(PlantScopedAppendOnlyAdmin):
-    list_display = ("dispatched_at", "batch", "destination", "kebs_reference", "dispatch_method", "shipment_reference", "dispatched_by")
-    list_filter = (PlantFilter, "status", "dispatch_method", "dispatched_at")
-    search_fields = ("batch__sample_id", "batch__batch_number", "kebs_reference", "shipment_reference", "remarks")
-
-
-@admin.register(ChemicalOutboxEvent)
-class ChemicalOutboxEventAdmin(SuperuserOnlyAuditAdmin):
-    list_display = ("created_at", "event_type", "aggregate_type", "aggregate_id", "attempt_count", "available_at", "delivered_at")
     list_filter = ("event_type", "delivered_at", "created_at")
     search_fields = ("idempotency_key", "aggregate_id", "last_error")
 
@@ -3109,7 +2939,19 @@ class ChemicalBatchInspectionSampleInline(admin.TabularInline):
         "measured_weight",
         "weight_difference",
         "within_tolerance",
+        "disposition",
     )
+    readonly_fields = fields
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+class ChemicalInspectionReportVoteInline(admin.TabularInline):
+    model = ChemicalInspectionReportVote
+    extra = 0
+    can_delete = False
+    fields = ("member", "decision", "remarks", "created_at", "updated_at")
     readonly_fields = fields
 
     def has_add_permission(self, request, obj=None):
@@ -3135,7 +2977,7 @@ class ChemicalBatchInspectionAdmin(PlantScopedAdminMixin, admin.ModelAdmin):
     list_filter = ("status", "created_at", "completed_at")
     search_fields = ("batch__sample_id", "batch__batch_number")
     list_select_related = ("batch", "batch__chemical", "completed_by", "reviewed_by")
-    inlines = (ChemicalBatchInspectionSampleInline,)
+    inlines = (ChemicalBatchInspectionSampleInline, ChemicalInspectionReportVoteInline)
     readonly_fields = tuple(field.name for field in ChemicalBatchInspection._meta.fields) + ("committee_members",)
 
     def has_add_permission(self, request):
@@ -3259,16 +3101,79 @@ class ChemicalInspectionCommitteeMemberAdmin(
 @admin.register(ChemicalInspectionPlantNetwork)
 class ChemicalInspectionPlantNetworkAdmin(PlantScopedAdminMixin, admin.ModelAdmin):
     plant_field = "treatment_plant"
-    list_display = ("treatment_plant", "ip_restriction_enabled", "lan_cidr", "updated_at")
-    list_filter = ("ip_restriction_enabled",)
+    list_display = ("treatment_plant", "ip_restriction_enabled", "exclude_committee_from_analysis", "lan_cidr", "updated_at")
+    list_filter = ("ip_restriction_enabled", "exclude_committee_from_analysis")
     search_fields = ("treatment_plant__name", "treatment_plant__code", "lan_cidr")
     readonly_fields = ("updated_at",)
-    fields = ("treatment_plant", "ip_restriction_enabled", "lan_cidr", "updated_at")
+    fields = ("treatment_plant", "ip_restriction_enabled", "lan_cidr", "exclude_committee_from_analysis", "updated_at")
+    actions = ("enable_lan_restriction", "disable_lan_restriction")
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        if not request.user.is_superuser:
+            actions.pop("enable_lan_restriction", None)
+            actions.pop("disable_lan_restriction", None)
+        return actions
+
+    @admin.action(description="Require committee acknowledgements from the plant LAN")
+    def enable_lan_restriction(self, request, queryset):
+        if not request.user.is_superuser:
+            self.message_user(request, "Only superusers can change the plant LAN policy.", level=messages.ERROR)
+            return
+
+        enabled = 0
+        rejected = 0
+        for network in queryset:
+            network.ip_restriction_enabled = True
+            try:
+                network.full_clean()
+            except ValidationError:
+                rejected += 1
+                continue
+            network.save(update_fields={"ip_restriction_enabled", "updated_at"})
+            enabled += 1
+
+        if enabled:
+            self.message_user(request, f"LAN restriction enabled for {enabled} plant(s).", level=messages.SUCCESS)
+        if rejected:
+            self.message_user(
+                request,
+                f"{rejected} plant(s) were not changed. Add a valid LAN CIDR before enabling restriction.",
+                level=messages.WARNING,
+            )
+
+    @admin.action(description="Allow committee acknowledgements from any network")
+    def disable_lan_restriction(self, request, queryset):
+        if not request.user.is_superuser:
+            self.message_user(request, "Only superusers can change the plant LAN policy.", level=messages.ERROR)
+            return
+        updated = queryset.exclude(ip_restriction_enabled=False).update(
+            ip_restriction_enabled=False,
+            updated_at=timezone.now(),
+        )
+        self.message_user(request, f"LAN restriction disabled for {updated} plant(s).", level=messages.SUCCESS)
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        formfield = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if db_field.name == "ip_restriction_enabled" and formfield is not None:
+            formfield.label = "Restrict committee acknowledgements to the plant LAN"
+            formfield.help_text = (
+                "When enabled, committee attendance counts only when acknowledged from this plant's configured LAN. "
+                "When disabled, an active committee member may acknowledge from any network. "
+                "Only superusers can change this setting."
+            )
+        if db_field.name == "exclude_committee_from_analysis" and formfield is not None:
+            formfield.help_text = (
+                "When enabled, active committee members are excluded from this plant's analyst pool. "
+                "Only superusers can change this setting."
+            )
+        return formfield
 
     def get_readonly_fields(self, request, obj=None):
         fields = list(super().get_readonly_fields(request, obj))
         if not request.user.is_superuser:
             fields.append("ip_restriction_enabled")
+            fields.append("exclude_committee_from_analysis")
         return tuple(fields)
 
     def save_model(self, request, obj, form, change):
@@ -3277,8 +3182,12 @@ class ChemicalInspectionPlantNetworkAdmin(PlantScopedAdminMixin, admin.ModelAdmi
                 obj.ip_restriction_enabled = type(obj).objects.only(
                     "ip_restriction_enabled"
                 ).get(pk=obj.pk).ip_restriction_enabled
+                obj.exclude_committee_from_analysis = type(obj).objects.only(
+                    "exclude_committee_from_analysis"
+                ).get(pk=obj.pk).exclude_committee_from_analysis
             else:
                 obj.ip_restriction_enabled = True
+                obj.exclude_committee_from_analysis = True
         obj.full_clean()
         super().save_model(request, obj, form, change)
 

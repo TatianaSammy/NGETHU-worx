@@ -9,6 +9,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.middleware.csrf import get_token
 from django.views import View
 from django.http import JsonResponse
+from django.urls import reverse
 from .utils import get_user_landing_url
 
 
@@ -30,6 +31,8 @@ class LoginView(View):
         get_token(request)  # 🔥 FORCE CSRF COOKIE
 
         if request.user.is_authenticated:
+            if self._password_change_required(request.user):
+                return redirect("accounts:change_password")
             return redirect(get_user_landing_url(request.user))
 
         reason = request.GET.get("reason", "")
@@ -37,6 +40,9 @@ class LoginView(View):
         feedback_level = "info"
         if reason == "logged_out":
             error_msg = "Your session has ended. Sign in again to continue."
+        elif request.GET.get("password_reset") == "success":
+            error_msg = "Your password has been reset. Sign in with your new password."
+            feedback_level = "success"
 
         min_username_length, min_password_length = self._credential_thresholds()
 
@@ -88,7 +94,12 @@ class LoginView(View):
 
         request.session.save()
 
-        redirect_url = get_user_landing_url(user)
+        password_change_required = self._password_change_required(user)
+        redirect_url = (
+            reverse("accounts:change_password")
+            if password_change_required
+            else get_user_landing_url(user)
+        )
 
         logger.info(
             "LOGIN_SUCCESS user=%s ip=%s groups=%s",
@@ -100,11 +111,19 @@ class LoginView(View):
         if is_ajax:
             response = JsonResponse({
                 "success": True,
-                "redirect": redirect_url
+                "redirect": redirect_url,
+                "password_change_required": password_change_required,
             })
             return self._disable_login_caching(response)
 
         return self._disable_login_caching(redirect(redirect_url))
+
+    @staticmethod
+    def _password_change_required(user):
+        checker = getattr(user, "require_password_change", None)
+        return bool(checker()) if callable(checker) else bool(
+            getattr(user, "must_change_password", False)
+        )
 
     @staticmethod
     def _credential_thresholds():
@@ -176,20 +195,10 @@ class LoginView(View):
                 )
                 return "Account inactive"
 
-            if hasattr(user, "is_password_expired"):
-                try:
-                    if user.is_password_expired():
-                        logger.warning(
-                            "VALIDATION_PASSWORD_EXPIRED user=%s",
-                            user.username,
-                        )
-                        return "Password expired"
-                except Exception as exc:
-                    logger.exception(
-                        "PASSWORD_EXPIRY_CHECK_ERROR user=%s error=%s",
-                        user.username,
-                        exc,
-                    )
+            if self._password_change_required(user):
+                logger.info("VALIDATION_PASSWORD_CHANGE_REQUIRED user=%s", user.username)
+                self._validated_group_names = self._groups(user)
+                return None
 
             groups = self._groups(user)
             self._validated_group_names = groups

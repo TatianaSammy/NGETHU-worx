@@ -53,7 +53,7 @@ spec:
     spec:
       serviceAccountName: qad-serviceaccount
       terminationGracePeriodSeconds: 60
-      automountServiceAccountToken: false
+      automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -147,6 +147,15 @@ spec:
                 name: qad-config
             - secretRef:
                 name: qad-secrets
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: false

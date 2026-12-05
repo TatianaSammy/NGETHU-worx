@@ -24,6 +24,7 @@ from sc.models import (
     ShiftSectionRequirement,
     ShiftSupervisor,
     WeeklyShiftTeam,
+    is_user_incharge,
 )
 from t.models import TreatmentPlant
 from accounts.models import CustomUser
@@ -142,24 +143,7 @@ def temporary_supervisor_options(request):
     if not shift:
         return _json_error("The selected shift is not configured for this section.", 409)
 
-    eligible_supervisor_ids = ShiftSupervisor.objects.filter(
-        treatment_plant_id=plant_id,
-        section_id=section_id,
-        is_active=True,
-        user__is_active=True,
-        section__is_active=True,
-    ).filter(
-        Q(shift_id=shift_id)
-        | Q(shift__isnull=True)
-        | Q(shift__treatment_plant_id=plant_id)
-    ).filter(
-        Q(week_start__isnull=True)
-        | Q(week_start__lte=assignment_date, week_end__gte=assignment_date)
-    ).values("user_id")
     candidates = CustomUser.objects.filter(is_active=True).filter(
-        Q(pk__in=eligible_supervisor_ids)
-        | Q(groups__name__in=INCHARGE_GROUPS)
-    ).filter(
         Q(is_superuser=True)
         | Q(assigned_treatment_plant_id=plant_id, section_id=section_id)
     ).exclude(
@@ -259,17 +243,16 @@ def _assign_weekly_supervisor(request, data):
             ).first()
             if not staff:
                 return _json_error("The selected user does not belong to this plant and section.", 409)
-            if not ShiftSupervisor.objects.filter(
+            if is_user_incharge(staff, section_id=section_id):
+                return _json_error("The section in-charge is exempt from routine shift supervision.", 409)
+            if AnnualLeave.objects.filter(
+                staff_id=user_id,
                 treatment_plant_id=plant_id,
-                section_id=section_id,
-                user_id=user_id,
-                is_active=True,
-                user__is_active=True,
-                section__is_active=True,
-            ).filter(
-                Q(shift_id=shift_id) | Q(shift__isnull=True) | Q(shift__treatment_plant_id=plant_id)
+                status__in=AnnualLeave.UNAVAILABLE_STATUSES,
+                start_date__lte=week_end,
+                end_date__gte=week_start,
             ).exists():
-                return _json_error("Choose an active shift supervisor designated for this plant and section.", 409)
+                return _json_error("This staff member is on leave or off duty during the selected week.", 409)
             week_dates = []
             current_date = week_start
             while current_date <= week_end:
@@ -404,28 +387,87 @@ def _assign_weekly_supervisor(request, data):
                             remarks=f"Reassigned as weekly supervisor for {shift.name}.",
                         )
                 else:
-                    return _json_error("The shift supervisor must have a roster assignment on this shift during the selected week.", 409)
+                    # Dynamically roster an unassigned section user onto this shift for the week
+                    duty_roster, _created = MonthlyDutyRoster.objects.get_or_create(
+                        treatment_plant_id=plant_id,
+                        month=week_start.month,
+                        year=week_start.year,
+                    )
+                    for target_date in week_dates:
+                        target_day_type = (
+                            ShiftAssignment.DAYTYPE_WEEKEND
+                            if target_date.weekday() >= 5
+                            else ShiftAssignment.DAYTYPE_HOLIDAY
+                            if target_date in holiday_dates
+                            else ShiftAssignment.DAYTYPE_WEEKDAY
+                        )
+                        is_eligible, eligibility_message = shift.is_staff_eligible(
+                            staff,
+                            target_date,
+                            section=section_id,
+                        )
+                        if not is_eligible:
+                            raise ValidationError(eligibility_message)
+                    weekly_team, _created = WeeklyShiftTeam.get_for_date(
+                        duty_roster=duty_roster,
+                        shift=shift,
+                        section=requirement.section,
+                        target_date=week_start,
+                        create=True,
+                    )
+                    existing_team_ids = set(weekly_team.members.values_list("pk", flat=True))
+                    weekly_team.replace_staff_ids(
+                        existing_team_ids | {staff.pk},
+                        reconciled=False,
+                        enforce_maximum=False,
+                    )
+                    for target_date in week_dates:
+                        target_day_type = (
+                            ShiftAssignment.DAYTYPE_WEEKEND
+                            if target_date.weekday() >= 5
+                            else ShiftAssignment.DAYTYPE_HOLIDAY
+                            if target_date in holiday_dates
+                            else ShiftAssignment.DAYTYPE_WEEKDAY
+                        )
+                        assignment_row = ShiftAssignment(
+                            duty_roster=duty_roster,
+                            shift=shift,
+                            staff=staff,
+                            date=target_date,
+                            day_type=target_day_type,
+                            supervisor=staff,
+                            remarks=f"Assigned as weekly supervisor for {shift.name}.",
+                        )
+                        assignment_row._allow_capacity_override = True
+                        assignment_row._weekly_team_change_allowed = True
+                        assignment_row.save()
+                    weekly_team.refresh_reconciliation()
 
             # Remove any weekly supervisor designation this user held on any other shift for this week
-            ShiftSupervisor.objects.filter(
-                user_id=user_id,
-                week_start__isnull=False,
+            WeeklyShiftTeam.objects.filter(
+                supervisor_id=user_id,
                 week_start__lte=week_end,
                 week_end__gte=week_start,
-            ).exclude(shift_id=shift_id, section_id=section_id).delete()
-
-            designation, _created = ShiftSupervisor.objects.update_or_create(
-                shift_id=shift_id,
-                section_id=section_id,
-                week_start=week_start,
-                defaults={
-                    "treatment_plant_id": plant_id,
-                    "week_end": week_end,
-                    "user_id": user_id,
-                    "is_active": True,
-                    "designated_by": request.user,
-                },
+            ).exclude(shift_id=shift_id, section_id=section_id).update(
+                supervisor=None,
+                supervisor_designated_by=None,
             )
+
+            duty_roster, _created = MonthlyDutyRoster.objects.get_or_create(
+                treatment_plant_id=plant_id,
+                month=week_start.month,
+                year=week_start.year,
+            )
+            weekly_team, _created = WeeklyShiftTeam.get_for_date(
+                duty_roster=duty_roster,
+                shift=shift,
+                section=requirement.section,
+                target_date=week_start,
+                create=True,
+            )
+            weekly_team.supervisor = staff
+            weekly_team.supervisor_designated_by = request.user
+            weekly_team.save()
 
     except (IntegrityError, ValidationError) as error:
         detail = "; ".join(error.messages) if isinstance(error, ValidationError) else "The weekly supervisor assignment conflicts with another duty."
@@ -439,7 +481,7 @@ def _assign_weekly_supervisor(request, data):
         "section_id": section_id,
         "week_start": week_start.isoformat(),
         "week_end": week_end.isoformat(),
-        "assignment_id": designation.pk,
+        "assignment_id": weekly_team.pk,
     })
 
 
@@ -504,56 +546,49 @@ def shift_supervisor_options(request):
     ):
         return _json_error("The selected plant is outside your assigned scope.", 403)
 
-    shifts = Shift.objects.filter(
-        treatment_plant_id=plant_id,
-        is_deleted=False,
-        section_requirements__section__is_active=True,
-    ).filter(section_scope_q(
-        "section_requirements__section__treatment_plant_id",
-        plant_id,
-    )).distinct().order_by("start_time", "name")
+    profile_sections = Section.objects.filter(is_active=True).filter(
+        section_scope_q("treatment_plant_id", plant_id)
+    )
     if not request.user.is_superuser:
-        shifts = shifts.filter(section_requirements__section_id=actor_section_id)
-
-    shift_id = (request.GET.get("shift_id") or "").strip()
-    selected_shift = None
-    if shift_id:
-        if not shift_id.isdecimal():
-            return _json_error("Choose a valid shift.")
-        selected_shift = shifts.filter(pk=shift_id).first()
-        if not selected_shift:
-            return _json_error("The selected shift is not configured for this plant and section.", 409)
-
-    sections = ShiftSectionRequirement.objects.none()
-    if selected_shift:
-        sections = ShiftSectionRequirement.objects.filter(
-            shift=selected_shift,
-            section__is_active=True,
-        ).filter(section_scope_q("section__treatment_plant_id", plant_id))
-        if not request.user.is_superuser:
-            sections = sections.filter(section_id=actor_section_id)
-        sections = sections.select_related("section").order_by("section__name")
+        profile_sections = profile_sections.filter(pk=actor_section_id)
 
     section_id = (request.GET.get("section_id") or "").strip()
-    users = CustomUser.objects.none()
     if section_id:
-        if not section_id.isdecimal() or not sections.filter(section_id=section_id).exists():
-            return _json_error("The selected section is not configured for this shift.", 409)
-        users = CustomUser.objects.filter(is_active=True).filter(
-            Q(is_superuser=True)
-            | Q(assigned_treatment_plant_id=plant_id, section_id=section_id)
-        ).order_by("last_name", "first_name", "username")
+        if not section_id.isdecimal() or not profile_sections.filter(pk=section_id).exists():
+            return _json_error("The selected section is not available for this plant.", 409)
+        profile_sections = profile_sections.filter(pk=section_id)
+
+    users = CustomUser.objects.filter(
+        is_active=True,
+        section__is_active=True,
+        section__in=profile_sections,
+    ).filter(
+        Q(is_superuser=True) | Q(assigned_treatment_plant_id=plant_id)
+    )
+    if not request.user.is_superuser:
+        users = users.filter(
+            assigned_treatment_plant_id=actor_plant_id,
+            section_id=actor_section_id,
+        )
+    users = [
+        user
+        for user in users.select_related("section").prefetch_related("groups").order_by("last_name", "first_name", "username")
+        if not is_user_incharge(user, section_id=user.section_id)
+    ]
 
     return JsonResponse({
         "ok": True,
-        "shifts": [{
-            "id": shift.pk,
-            "label": f"{shift.name} · {shift.start_time:%H:%M}–{shift.end_time:%H:%M}",
-        } for shift in shifts],
-        "sections": [{"id": item.section_id, "label": item.section.name} for item in sections],
+        "sections": [
+            {"id": item.pk, "label": f"{item.name} ({item.code})" if item.code else item.name}
+            for item in profile_sections.order_by("name")
+        ],
         "users": [{
             "id": user.pk,
             "label": user.get_full_name() or user.get_username(),
+            "section_id": user.section_id,
+            "section_label": (
+                f"{user.section.name} ({user.section.code})" if user.section.code else user.section.name
+            ),
         } for user in users],
     })
 
@@ -800,12 +835,11 @@ def _assign_leave(request, data):
                 return _json_error("Staff member does not belong to this treatment plant.", 409)
 
             # 1. Remove any weekly supervisor assignments held by this staff for this week
-            ShiftSupervisor.objects.filter(
-                user_id=staff_id,
-                week_start__isnull=False,
+            WeeklyShiftTeam.objects.filter(
+                supervisor_id=staff_id,
                 week_start__lte=week_end,
                 week_end__gte=week_start,
-            ).delete()
+            ).update(supervisor=None, supervisor_designated_by=None)
 
             if availability_status != AnnualLeave.STATUS_IN_CHARGE:
                 # Leave and off-duty periods also clear supervisory duties. In-charge
@@ -898,12 +932,11 @@ def _assign_leave(request, data):
                 leave.status = availability_status
                 leave.updated_by = request.user
                 # Remove week-level supervisor anchors before their roster rows.
-                ShiftSupervisor.objects.filter(
-                    user_id=staff_id,
-                    week_start__isnull=False,
+                WeeklyShiftTeam.objects.filter(
+                    supervisor_id=staff_id,
                     week_start__lte=leave.end_date,
                     week_end__gte=leave.start_date,
-                ).delete()
+                ).update(supervisor=None, supervisor_designated_by=None)
                 if availability_status != AnnualLeave.STATUS_IN_CHARGE:
                     ShiftHandover.objects.filter(
                         date__range=(leave.start_date, leave.end_date),
@@ -1405,14 +1438,13 @@ def _move_mixed_source_weekly_crew(
     for old_shift_id, person_ids in old_shift_people.items():
         old_shift = shifts_for_supervisors[old_shift_id]
         for person_id in person_ids:
-            ShiftSupervisor.objects.filter(
-                user_id=person_id,
+            WeeklyShiftTeam.objects.filter(
+                supervisor_id=person_id,
                 shift_id=old_shift_id,
                 section_id=section_id,
                 week_start=week_start,
                 week_end=week_end,
-                week_start__isnull=False,
-            ).delete()
+            ).update(supervisor=None, supervisor_designated_by=None)
             fallback = ShiftSupervisor.get_active_supervisor(
                 old_shift.treatment_plant_id,
                 section_id,
@@ -1637,12 +1669,11 @@ def _flexible_roster_crew_move(
 
     if source_shift_id and source_shift_id != target_shift.pk:
         for person_id in staff_ids:
-            ShiftSupervisor.objects.filter(
-                user_id=person_id,
+            WeeklyShiftTeam.objects.filter(
+                supervisor_id=person_id,
                 shift_id=source_shift_id,
                 week_start=source_week_start,
-                week_start__isnull=False,
-            ).delete()
+            ).update(supervisor=None, supervisor_designated_by=None)
 
     for row in source_rows:
         row._weekly_team_change_allowed = True
@@ -1967,9 +1998,8 @@ def roster_assignment_action(request):
                             shift_id=shift.pk,
                             assignment_date=assignment.date,
                         )
-                        has_other_weekly_shift = supervisor and ShiftSupervisor.objects.filter(
-                            user_id=supervisor.pk,
-                            week_start__isnull=False,
+                        has_other_weekly_shift = supervisor and WeeklyShiftTeam.objects.filter(
+                            supervisor_id=supervisor.pk,
                             week_start__lte=assignment.date,
                             week_end__gte=assignment.date,
                         ).exclude(shift_id=shift.pk).exists()
@@ -2006,12 +2036,12 @@ def roster_assignment_action(request):
                     for assignment in created_assignments
                 ])
                 weekly_team.refresh_reconciliation()
-                eligible_supervisor_ids = set(ShiftSupervisor.objects.filter(
-                    treatment_plant_id=shift.treatment_plant_id,
-                    section_id=section_id,
-                    is_active=True,
-                    user__is_active=True,
-                ).values_list("user_id", flat=True))
+                section_obj = Section.objects.filter(pk=section_id).first()
+                eligible_supervisor_ids = {
+                    assignment.staff_id
+                    for assignment in created_assignments
+                    if not is_user_incharge(assignment.staff, section=section_obj or section_id)
+                }
                 add_result = {
                     "ok": True,
                     "message": f"Weekly shift team updated for {len(staff_ids)} selected staff.",

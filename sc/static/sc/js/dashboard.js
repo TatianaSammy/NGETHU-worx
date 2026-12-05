@@ -806,12 +806,11 @@
         if (dragged.plantId !== zone.dataset.plantId) return notify("Supervisors must remain within the same treatment plant.", true);
         if (dragged.sectionId !== zone.dataset.sectionId) return notify("Supervisors must remain within the same section.", true);
         if (dragged.weekStart !== zone.dataset.weekStart || dragged.weekEnd !== zone.dataset.weekEnd) return notify("Choose a user assigned during this roster week.", true);
-        if (!dragged.supervisorEligible) return notify("This staff member is not registered as a section supervisor. Add them as a Shift Supervisor in admin first.", true);
         try {
           await postAction({
             action: "supervisor",
             user_id: dragged.staffId,
-            assignment_id: dragged.id,
+            assignment_id: dragged.id || "",
             shift_id: zone.dataset.shiftId,
             section_id: zone.dataset.sectionId,
             plant_id: zone.dataset.plantId,

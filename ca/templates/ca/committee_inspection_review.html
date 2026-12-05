@@ -1,0 +1,129 @@
+{% extends "ca/base.html" %}
+{% load static %}
+
+{% block title %}Inspection report review · {{ batch.sample_id }}{% endblock %}
+
+{% block extra_styles %}
+{{ block.super }}
+<style>
+    .ca-report-review{max-width:1180px;margin:1.4rem auto 3rem;padding:0 1rem;color:#e8f1fb}
+    .ca-report-review__hero,.ca-report-review__card{border:1px solid rgba(151,179,208,.2);border-radius:18px;background:linear-gradient(145deg,rgba(26,45,65,.96),rgba(15,29,45,.96));box-shadow:0 12px 30px rgba(3,13,26,.16)}
+    .ca-report-review__hero{padding:1.25rem 1.4rem;margin-bottom:1rem}
+    .ca-report-review__eyebrow{margin:0 0 .4rem;color:#59d1dc;font-size:.68rem;font-weight:850;letter-spacing:.13em;text-transform:uppercase}
+    .ca-report-review h1{margin:0;color:#f5f9ff;font-size:1.45rem}
+    .ca-report-review__hero p:last-child{margin:.5rem 0 0;color:#bfd0e1}
+    .ca-report-review__grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:.8rem}
+    .ca-report-review__card{padding:1rem}
+    .ca-report-review__card h2{margin:0 0 .75rem;font-size:.9rem;color:#f2f7fd}
+    .ca-report-review__facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.55rem}
+    .ca-report-review__fact{padding:.6rem;border:1px solid rgba(151,179,208,.14);border-radius:10px;background:rgba(5,18,31,.28)}
+    .ca-report-review__fact span{display:block;color:#a8bdd1;font-size:.68rem}
+    .ca-report-review__fact strong{display:block;margin-top:.2rem;color:#eef6ff;font-size:.78rem;overflow-wrap:anywhere}
+    .ca-report-review table{width:100%;border-collapse:collapse;font-size:.77rem}
+    .ca-report-review th,.ca-report-review td{padding:.55rem .6rem;text-align:left;border-bottom:1px solid rgba(151,179,208,.16)}
+    .ca-report-review th{color:#a8c2da;font-weight:750}
+    .ca-report-review__vote{margin-top:1rem}
+    .ca-report-review__actions{display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.8rem}
+    .ca-report-review__button{border:1px solid #26a7b4;border-radius:10px;padding:.68rem .9rem;background:#087f91;color:#fff;font-weight:800;cursor:pointer}
+    .ca-report-review__button--reject{border-color:#bf6266;background:#833e48}
+    .ca-report-review textarea{width:100%;min-height:72px;border:1px solid rgba(151,179,208,.3);border-radius:9px;background:#0e1c2b;color:#f3f7fb;padding:.65rem}
+    .ca-report-review__status{padding:.75rem;border-radius:10px;background:rgba(30,129,142,.16);color:#d5f5f6}
+    @media(max-width:640px){.ca-report-review table{font-size:.69rem}.ca-report-review th,.ca-report-review td{padding:.4rem}}
+</style>
+{% endblock %}
+
+{% block content %}
+<main class="ca-report-review">
+    <header class="ca-report-review__hero">
+        <p class="ca-report-review__eyebrow">Inspection complete · Committee decision</p>
+        <h1>{{ batch.chemical.name }} · Batch {{ batch.batch_number }}</h1>
+        <p>{{ batch.treatment_plant.name }} · {{ batch.supplier.name }} · Attempt {{ inspection.attempt }}</p>
+    </header>
+
+    <section class="ca-report-review__grid">
+        <article class="ca-report-review__card">
+            <h2>Consignment record</h2>
+            <div class="ca-report-review__facts">
+                <div class="ca-report-review__fact"><span>Sample ID</span><strong>{{ batch.sample_id }}</strong></div>
+                <div class="ca-report-review__fact"><span>Origin</span><strong>{{ inspection.get_country_of_origin_display }}</strong></div>
+                <div class="ca-report-review__fact"><span>Packages</span><strong>{{ inspection.package_count }}</strong></div>
+                <div class="ca-report-review__fact"><span>Accepted / rejected</span><strong>{{ inspection.accepted_package_count }} / {{ inspection.rejected_package_count }}</strong></div>
+                <div class="ca-report-review__fact"><span>Sampling stage</span><strong>{{ inspection.sampling_stage }}% · {{ inspection.sample_count }} packages</strong></div>
+                <div class="ca-report-review__fact"><span>Completed</span><strong>{{ inspection.completed_at|date:"l, d F Y H:i" }}</strong></div>
+                <div class="ca-report-review__fact"><span>Manufacturer batch</span><strong>{{ inspection.manufacturer_batch_number }}</strong></div>
+                <div class="ca-report-review__fact"><span>Manufacture / expiry</span><strong>{{ inspection.manufacture_date|date:"d M Y" }} / {{ inspection.expiry_date|date:"d M Y" }}</strong></div>
+            </div>
+            {% if inspection.bill_of_lading %}<p><a href="{{ inspection.bill_of_lading.url }}" target="_blank" rel="noopener">View Bill of Lading</a></p>{% endif %}
+        </article>
+
+        <article class="ca-report-review__card">
+            <h2>Committee decision</h2>
+            <div class="ca-report-review__facts">
+                <div class="ca-report-review__fact"><span>Present</span><strong>{{ present_count }}</strong></div>
+                <div class="ca-report-review__fact"><span>Approval threshold</span><strong>{{ threshold }} votes</strong></div>
+                <div class="ca-report-review__fact"><span>Approvals</span><strong>{{ approvals }}</strong></div>
+                <div class="ca-report-review__fact"><span>Rejections</span><strong>{{ rejections }}</strong></div>
+            </div>
+            <p class="ca-report-review__status">More than two-thirds approval submits the report and generates the analysis request.</p>
+        </article>
+    </section>
+
+    <section class="ca-report-review__card" style="margin-top:.8rem">
+        <h2>Sample measurements · ±{{ inspection.weight_tolerance }} {{ batch.unit }}</h2>
+        <table>
+            <thead><tr><th>Package</th><th>Declared</th><th>Measured</th><th>Difference</th><th>Disposition</th></tr></thead>
+            <tbody>
+                {% for sample in samples %}
+                <tr>
+                    <td>{{ sample.package_number }}</td>
+                    <td>{{ sample.declared_weight|floatformat:1 }}</td>
+                    <td>{{ sample.measured_weight|floatformat:1|default:"—" }}</td>
+                    <td>{{ sample.weight_difference|floatformat:1|default:"—" }}</td>
+                    <td>{{ sample.get_disposition_display }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </section>
+
+    {% if sampling_history %}
+    <section class="ca-report-review__card" style="margin-top:.8rem">
+        <h2>Escalation history</h2>
+        {% for stage in sampling_history %}
+            <h3>{{ stage.stage }}% sample · {{ stage.completed_at_display }}</h3>
+            <table>
+                <thead><tr><th>Package</th><th>Measured</th><th>Difference</th><th>Disposition</th></tr></thead>
+                <tbody>
+                    {% for sample in stage.sampled %}
+                    <tr>
+                        <td>{{ sample.package_number }}</td>
+                        <td>{{ sample.measured_weight|floatformat:1 }}</td>
+                        <td>{{ sample.difference|floatformat:1 }}</td>
+                        <td>{{ sample.disposition }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        {% endfor %}
+    </section>
+    {% endif %}
+
+    <section class="ca-report-review__card ca-report-review__vote">
+        <h2>Committee vote</h2>
+        {% if inspection.report_approval_status == "PENDING" %}
+            <p>{% if my_vote %}Your current vote: {{ my_vote.get_decision_display }}. You may change it while the report is open.{% else %}Review the inspection record, then cast your decision.{% endif %}</p>
+            <form method="post">
+                {% csrf_token %}
+                <label for="report-vote-remarks">Reason (required for rejection)</label>
+                <textarea id="report-vote-remarks" name="remarks" maxlength="500">{{ my_vote.remarks }}</textarea>
+                <div class="ca-report-review__actions">
+                    <button class="ca-report-review__button" type="submit" name="decision" value="APPROVE">Approve report</button>
+                    <button class="ca-report-review__button ca-report-review__button--reject" type="submit" name="decision" value="REJECT">Reject report</button>
+                </div>
+            </form>
+        {% else %}
+            <p class="ca-report-review__status">Report status: {{ inspection.get_report_approval_status_display }}.</p>
+        {% endif %}
+    </section>
+</main>
+{% endblock %}

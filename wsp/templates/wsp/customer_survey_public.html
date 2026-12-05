@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NCWSC Customer Water Quality Satisfaction Survey</title>
+    <style>
+        body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 24px; }
+        .card { max-width: 620px; margin: 20px auto; background: #1e293b; border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 16px; padding: 24px; }
+        h1 { margin-top: 0; font-size: 1.35rem; color: #38bdf8; }
+        label { display: block; font-size: 0.82rem; font-weight: 600; margin: 12px 0 4px; color: #cbd5e1; }
+        input, select, textarea { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; }
+        button { margin-top: 18px; width: 100%; padding: 12px; border: none; border-radius: 10px; background: #0284c7; color: #fff; font-weight: 700; cursor: pointer; }
+        .ok { background: rgba(16, 185, 129, 0.16); border: 1px solid #10b981; color: #34d399; padding: 14px; border-radius: 10px; margin-bottom: 16px; }
+    </style>
+</head>
+<body>
+<div class="card">
+    <h1>Nairobi City Water — Customer Water Quality Survey</h1>
+    <p style="color:#94a3b8;font-size:0.9rem;">Your feedback supports continuous Water Safety Plan (WSP) verification across our service regions.</p>
+
+    {% if submitted %}
+        <div class="ok">Thank you! Your response has been recorded in the NCWSC WSP Verification register.</div>
+    {% endif %}
+
+    <form method="post">
+        {% csrf_token %}
+        <label>Service Region</label>
+        <select name="region_name">
+            {% for r in regions %}<option value="{{ r }}">{{ r }}</option>{% endfor %}
+        </select>
+
+        <label>Survey Year</label>
+        <select name="survey_year">
+            {% for y in years %}<option value="{{ y }}" {% if y == 2026 %}selected{% endif %}>{{ y }}</option>{% endfor %}
+        </select>
+
+        <label>Customer Name (Optional)</label>
+        <input type="text" name="respondent_name" placeholder="Optional">
+
+        <label>Water Taste (1 = Poor, 5 = Excellent)</label>
+        <input type="number" name="taste_score" min="1" max="5" value="4" required>
+
+        <label>Water Clarity / Color (1 = Poor, 5 = Excellent)</label>
+        <input type="number" name="clarity_score" min="1" max="5" value="4" required>
+
+        <label>Odor acceptability (1 = Poor, 5 = Excellent)</label>
+        <input type="number" name="odor_score" min="1" max="5" value="4" required>
+
+        <label>Supply Reliability (1 = Poor, 5 = Excellent)</label>
+        <input type="number" name="reliability_score" min="1" max="5" value="4" required>
+
+        <label>Overall Satisfaction (1 = Very Dissatisfied, 5 = Very Satisfied)</label>
+        <input type="number" name="overall_satisfaction" min="1" max="5" value="4" required>
+
+        <label>Additional Comments</label>
+        <textarea name="comments" rows="3" placeholder="Share any observations in your estate or region..."></textarea>
+
+        <button type="submit">Submit Feedback</button>
+    </form>
+</div>
+</body>
+</html>

@@ -65,7 +65,17 @@
 
                             <tr>
                                 <th>Password Expiry</th>
-                                <td>{{ configuration.password_expire_days }} days</td>
+                                <td>{% if configuration.password_expiry_enabled %}{{ configuration.password_expire_days }} days{% else %}Disabled{% endif %}</td>
+                            </tr>
+
+                            <tr>
+                                <th>Require change on login</th>
+                                <td>{{ configuration.require_password_change_on_login|yesno:"Enabled,Disabled" }}</td>
+                            </tr>
+
+                            <tr>
+                                <th>Apply to superusers</th>
+                                <td>{{ configuration.password_policy_apply_to_superusers|yesno:"Yes,No" }}</td>
                             </tr>
 
                             <tr>

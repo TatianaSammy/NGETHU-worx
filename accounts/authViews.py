@@ -1,10 +1,11 @@
 #accounts/authViews.py
 import logging
+from urllib.parse import urljoin
 
 from django.conf import settings
 from django.utils import timezone
 from django.urls import reverse_lazy
-from django.core.mail import send_mail
+from django.core.mail import EmailMultiAlternatives
 from django.core.exceptions import ValidationError
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
@@ -17,9 +18,12 @@ from django.shortcuts import resolve_url
 from django.views import View
 from django.contrib.auth import authenticate, login as auth_login, logout as auth_logout, get_user_model
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.contrib.auth.password_validation import validate_password
 from CompanyInfo.context_processors import company_context
+from CompanyInfo.models import CompanyInfo
 from .models import CustomUser
 from .password_policy import apply_password_reset
+from .utils import get_user_landing_url
 from core.models import validate_pf_number, validate_mobile_number, validate_password_strength
 from django.urls import reverse, reverse_lazy, NoReverseMatch
 from django.contrib import messages
@@ -50,6 +54,45 @@ def get_client_ip(request):
 def _password_version(user):
     value = getattr(user, "password_last_set", None)
     return value.isoformat() if value else ""
+
+
+def _password_reset_email_branding(request=None):
+    """Return compact company branding without embedding email attachments."""
+    try:
+        company = CompanyInfo.objects.first()
+    except Exception:
+        logger.exception("Could not load company branding for the password reset email")
+        company = None
+    company_name = (
+        (company.name or "").strip()
+        if company
+        else ""
+    ) or "Nairobi City Water & Sewerage Company"
+    company_motto = (
+        (company.motto or "").strip()
+        if company
+        else ""
+    ) or "Enabling Quality Living"
+    logo_url = ""
+    if company and company.logo:
+        try:
+            logo_path = company.logo.url
+            if logo_path.startswith(("https://", "http://")):
+                logo_url = logo_path
+            else:
+                public_origin = getattr(settings, "PUBLIC_ORIGIN", "").strip().rstrip("/")
+                if public_origin:
+                    logo_url = urljoin(f"{public_origin}/", logo_path.lstrip("/"))
+                elif request is not None:
+                    logo_url = request.build_absolute_uri(logo_path)
+        except Exception:
+            logger.exception("Could not prepare the company logo URL for the password reset email")
+
+    return {
+        "company_name": company_name,
+        "company_motto": company_motto,
+        "company_logo_url": logo_url,
+    }
 
 
 # =========================================================
@@ -139,25 +182,30 @@ class ResetPasswordRequestView(View):
 
         # ── Render email ──
         from django.template.loader import render_to_string
-        from django.utils.html import strip_tags
-
         context = {
             "user": user,
             "reset_url": reset_url,
             "expiry_minutes": self.RESET_TOKEN_MAX_AGE // 60,
         }
+        branding = _password_reset_email_branding(request)
+        context.update(branding)
         html_message = render_to_string("accounts/emails/password_reset_email.html", context)
-        plain_message = strip_tags(html_message)
+        plain_message = (
+            f"Hello {user.get_full_name() or user.username},\n\n"
+            "Use the Reset Password button in this email to choose a new password.\n"
+            f"It expires in {self.RESET_TOKEN_MAX_AGE // 60} minutes.\n\n"
+            "If you did not request this, ignore this message."
+        )
 
         try:
-            sent_count = send_mail(
-                subject="Password Reset Request",
-                message=plain_message,
+            email = EmailMultiAlternatives(
+                subject="Reset your NCWSC password",
+                body=plain_message,
                 from_email=settings.DEFAULT_FROM_EMAIL,
-                recipient_list=[user.email],
-                html_message=html_message,
-                fail_silently=False,
+                to=[user.email],
             )
+            email.attach_alternative(html_message, "text/html")
+            sent_count = email.send(fail_silently=False)
             if not sent_count:
                 raise RuntimeError("Email backend did not accept the reset message")
             logger.info("Password reset email sent for user=%s", user.username)
@@ -274,9 +322,7 @@ class PasswordResetConfirmView(View):
 
         logger.info("Password reset completed for user=%s from IP=%s", user.username, get_client_ip(request))
 
-        ctx["success"] = True
-        ctx["token_valid"] = False  # Prevent re-submission
-        return render(request, self.template_name, ctx)
+        return redirect(f"{reverse('accounts:login')}?password_reset=success")
 
 
 # =========================================================
@@ -287,40 +333,75 @@ class PasswordResetConfirmView(View):
 # =========================================================
 class ChangePasswordView(LoginRequiredMixin, View):
     template_name = "accounts/profile/change_password.html"
+
+    def _must_change_password(self, user):
+        checker = getattr(user, "require_password_change", None)
+        return bool(checker()) if callable(checker) else bool(
+            getattr(user, "must_change_password", False)
+        )
+
+    def _render_forced_change(self, request, context, status=200):
+        return render(
+            request,
+            "accounts/forced_password_change.html",
+            context,
+            status=status,
+        )
+
     def get(self, request):
         context = get_company_context(request)
         context["password_changed"] = False
+        context["must_change_password"] = self._must_change_password(request.user)
+        if context["must_change_password"]:
+            return self._render_forced_change(request, context)
         return render(request, self.template_name, context)
+
     def post(self, request):
         user = request.user
+        mandatory_change = self._must_change_password(user)
         old_password = request.POST.get("old_password", "").strip()
-        new_password = request.POST.get("new_password", "").strip()
-        confirm_password = request.POST.get("confirm_password", "").strip()
+        new_password = (
+            request.POST.get("new_password")
+            or request.POST.get("new_password1")
+            or ""
+        ).strip()
+        confirm_password = (
+            request.POST.get("confirm_password")
+            or request.POST.get("new_password2")
+            or ""
+        ).strip()
 
         context = get_company_context(request)
         context["password_changed"] = False
+        context["must_change_password"] = mandatory_change
+
+        def render_error(message):
+            context["error"] = message
+            if mandatory_change:
+                return self._render_forced_change(request, context, status=400)
+            return render(request, self.template_name, context, status=400)
+
         if not user.check_password(old_password):
-            context["error"] = "Current password is incorrect."
-            return render(request, self.template_name, context)
+            return render_error("Current password is incorrect.")
         if new_password != confirm_password:
-            context["error"] = "Passwords do not match."
-            return render(request, self.template_name, context)
+            return render_error("Passwords do not match.")
         if user.check_password(new_password):
-            context["error"] = (
+            return render_error(
                 "New password cannot be the same as the current password."
             )
-            return render(request, self.template_name, context)
 
         try:
+            validate_password(new_password, user)
             validate_password_strength(new_password)
         except ValidationError as e:
-            context["error"] = e.messages[0]
-            return render(request, self.template_name, context)
+            return render_error(e.messages[0])
+
         user.set_password(new_password)
-        user.password_last_set = timezone.now()
+        user.must_change_password = False
         user.save(update_fields=[
             "password",
             "password_last_set",
+            "must_change_password",
         ])
         update_session_auth_hash(request, user)
 
@@ -329,6 +410,10 @@ class ChangePasswordView(LoginRequiredMixin, View):
             user.username,
             get_client_ip(request),
         )
+        if mandatory_change:
+            messages.success(request, "Your password has been updated. You may now continue.")
+            return redirect(get_user_landing_url(user))
+
         context["success"] = "Password changed successfully."
         context["password_changed"] = True
         return render(request, self.template_name, context)

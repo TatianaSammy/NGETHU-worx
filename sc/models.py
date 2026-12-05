@@ -275,6 +275,10 @@ class Shift(SoftDeleteMixin, models.Model):
         return self.end_time <= self.start_time
 
     @property
+    def extends_past_midnight(self):
+        return self.is_overnight and self.end_time > time(0, 0)
+
+    @property
     def duration(self):
         start = datetime.combine(date.today(), self.start_time)
         end = datetime.combine(date.today(), self.end_time)
@@ -608,9 +612,8 @@ class Shift(SoftDeleteMixin, models.Model):
                 f"{existing_supervisory_duty.shift.name} on {assignment_date:%Y-%m-%d}."
             )
 
-        weekly_supervisor = ShiftSupervisor.objects.filter(
-            user_id=staff_id,
-            week_start__isnull=False,
+        weekly_supervisor = WeeklyShiftTeam.objects.filter(
+            supervisor_id=staff_id,
             week_start__lte=assignment_date,
             week_end__gte=assignment_date,
         ).exclude(shift_id=self.pk).select_related("shift").first()
@@ -619,10 +622,9 @@ class Shift(SoftDeleteMixin, models.Model):
                 f"A weekly supervisor can work only one shift per day. "
                 f"Staff is designated for {weekly_supervisor.shift.name} on {assignment_date:%Y-%m-%d}."
             )
-        if self.is_overnight and self.end_time > time(0, 0):
-            next_day_supervisor = ShiftSupervisor.objects.filter(
-                user_id=staff_id,
-                week_start__isnull=False,
+        if self.extends_past_midnight:
+            next_day_supervisor = WeeklyShiftTeam.objects.filter(
+                supervisor_id=staff_id,
                 week_start__lte=assignment_date + timedelta(days=1),
                 week_end__gte=assignment_date + timedelta(days=1),
             ).exclude(shift_id=self.pk).select_related("shift").first()
@@ -644,14 +646,14 @@ class Shift(SoftDeleteMixin, models.Model):
             | models.Q(handover_to_id=staff_id)
         ))
         for prev in yesterday_assignments.select_related("shift"):
-            if prev.shift.is_overnight and prev.shift.end_time > time(0, 0):
+            if prev.shift.extends_past_midnight:
                 return True, (
                     f"A user can only work for 8 hours in a single day and cannot work across shifts. "
                     f"Staff already completed an overnight shift ({prev.shift.name}) extending into {assignment_date:%Y-%m-%d}."
                 )
 
         # 3. If current shift is overnight, it extends into tomorrow; staff cannot work another shift tomorrow
-        if self.is_overnight and self.end_time > time(0, 0):
+        if self.extends_past_midnight:
             tomorrow = assignment_date + timedelta(days=1)
             tomorrow_assignments = exclude_mutable_assignments(ShiftAssignment.objects.filter(
                 date=tomorrow,
@@ -1092,21 +1094,13 @@ class ShiftSupervisor(AuditMixin, models.Model):
         related_name="supervisors",
         help_text="Treatment plant served by this shift supervisor designation."
     )
-    shift = models.ForeignKey(
-        "Shift",
-        on_delete=models.CASCADE,
-        null=True,
-        blank=True,
-        related_name="supervisor_designations",
-        help_text="Shift covered by this supervisor designation.",
-    )
     section = models.ForeignKey(
         "core.Section",
         on_delete=models.CASCADE,
         null=True,
         blank=True,
         related_name="shift_supervisors",
-        help_text="Section covered on the selected shift.",
+        help_text="Section covered by this supervisor pool member.",
     )
     user: settings.AUTH_USER_MODEL = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -1117,115 +1111,44 @@ class ShiftSupervisor(AuditMixin, models.Model):
     is_active: bool = models.BooleanField(
         default=True,
         db_index=True,
-        help_text="Only one active supervisor is allowed for each shift and section.",
-    )
-    week_start = models.DateField(
-        null=True,
-        blank=True,
-        db_index=True,
-        help_text="Week start for weekly roster assignment. Null for standing designations.",
-    )
-    week_end = models.DateField(
-        null=True,
-        blank=True,
-        help_text="Week end for weekly roster assignment.",
-    )
-    designated_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="created_shift_supervisor_weeks",
-        help_text="Admin who designated this weekly roster assignment.",
+        help_text="Active supervisors can be dynamically scheduled across any shift in their section.",
     )
 
     class Meta:
         verbose_name = "Shift Supervisor"
         verbose_name_plural = "Shift Supervisors"
-        ordering = ("week_start", "id")
+        ordering = ("treatment_plant__name", "section__name", "user__username")
         constraints = [
-            # --- Standing designation constraints ---
-            models.UniqueConstraint(
-                fields=("shift", "section"),
-                condition=models.Q(is_active=True, week_start__isnull=True, shift__isnull=False),
-                name="sc_one_active_supervisor_per_shift_section",
-            ),
             models.UniqueConstraint(
                 fields=("user",),
-                condition=models.Q(is_active=True, week_start__isnull=True),
-                name="sc_active_sup_one_shift",
+                condition=models.Q(is_active=True),
+                name="sc_active_sup_one_section",
             ),
             models.CheckConstraint(
                 condition=(
-                    models.Q(week_start__isnull=False)  # weekly assignments bypass this check
-                    | models.Q(is_active=False)
+                    models.Q(is_active=False)
                     | models.Q(section__isnull=False)
                 ),
-                name="sc_active_supervisor_requires_shift_section",
-            ),
-            # --- Weekly assignment constraints ---
-            models.UniqueConstraint(
-                fields=("shift", "section", "week_start"),
-                condition=models.Q(week_start__isnull=False),
-                name="sc_shiftsup_weekly_unique_shift_section_week",
-            ),
-            models.UniqueConstraint(
-                fields=("user", "week_start"),
-                condition=models.Q(week_start__isnull=False),
-                name="sc_shiftsup_weekly_one_user_per_week",
-            ),
-            models.CheckConstraint(
-                condition=(
-                    models.Q(week_start__isnull=True)
-                    | models.Q(week_end__isnull=False, week_end__gte=models.F("week_start"))
-                ),
-                name="sc_shiftsup_weekly_valid_dates",
+                name="sc_active_supervisor_requires_section",
             ),
         ]
         indexes = [
             models.Index(fields=["treatment_plant", "is_active"], name="sc_shiftsup_plant_act_idx"),
             models.Index(fields=["treatment_plant", "section", "is_active"], name="sc_shiftsup_sec_act_idx"),
-            models.Index(fields=["shift", "section", "is_active"], name="sc_shiftsup_shift_sec_act"),
-            models.Index(
-                fields=["treatment_plant", "week_start", "shift", "section"],
-                name="sc_shiftsup_weekly_scope_idx",
-            ),
-            models.Index(
-                fields=["user", "week_start", "week_end"],
-                name="sc_shiftsup_weekly_user_idx",
-            ),
         ]
-
-    @property
-    def is_weekly_assignment(self) -> bool:
-        """True when this record is a weekly roster designation (not a standing designation)."""
-        return self.week_start is not None
 
     def __str__(self) -> str:
         sec_label = f" [{self.section.name}]" if self.section else ""
-        if self.is_weekly_assignment:
-            shift_label = f" · {self.shift.name}" if self.shift_id else ""
-            week_label = f" [{self.week_start}–{self.week_end}]"
-            user_name = self.user.get_full_name() or getattr(self.user, "username", "Unknown")
-            plant_name = getattr(self.treatment_plant, "name", "Unknown Plant")
-            return f"{user_name}{shift_label}{sec_label}{week_label} @ {plant_name}"
-        shift_label = f" · {self.shift.name}" if self.shift_id else " · legacy scope"
         user_name = self.user.get_full_name() or getattr(self.user, "username", "Unknown")
         plant_name = getattr(self.treatment_plant, "name", "Unknown Plant")
-        return f"{user_name}{shift_label}{sec_label} @ {plant_name}"
+        return f"{user_name}{sec_label} @ {plant_name}"
 
     def clean(self):
         super().clean()
         errors = {}
 
-        if self.is_weekly_assignment:
-            if not self.shift_id:
-                errors["shift"] = "A weekly supervisor designation requires a shift."
-            if not self.section_id:
-                errors["section"] = "A weekly supervisor designation requires a section."
-        else:
-            if self.is_active and not self.section_id:
-                errors["section"] = "An active supervisor must be assigned to a section."
+        if self.is_active and not self.section_id:
+            errors["section"] = "An active supervisor must be assigned to a section."
 
         if not self.user_id:
             if errors:
@@ -1244,117 +1167,17 @@ class ShiftSupervisor(AuditMixin, models.Model):
         elif not is_superuser:
             errors["section"] = "A section is required for non-superuser shift supervisors."
 
-        if self.shift_id:
-            if self.shift.is_deleted and self.is_active:
-                errors["shift"] = "An active supervisor cannot be assigned to an inactive shift."
-            if self.shift.treatment_plant_id != self.treatment_plant_id:
-                errors["shift"] = "The shift must belong to the selected treatment plant."
-            if self.section_id and not ShiftSectionRequirement.objects.filter(
-                shift_id=self.shift_id,
-                section_id=self.section_id,
-            ).exists():
-                errors["section"] = "The selected section is not configured for this shift."
+        if is_user_incharge(self.user, section_id=self.section_id):
+            errors["user"] = "The overall section in-charge cannot be designated as a routine shift supervisor."
 
-        if self.is_active and self.shift_id and self.section_id and not self.is_weekly_assignment and ShiftSupervisor.objects.filter(
-            shift_id=self.shift_id,
-            section_id=self.section_id,
-            is_active=True,
-            week_start__isnull=True,
-        ).exclude(pk=self.pk).exists():
-            errors["is_active"] = "This shift and section already have an active standing supervisor."
-
-        if self.is_active and self.user_id and not self.is_weekly_assignment:
+        if self.is_active and self.user_id:
             if ShiftSupervisor.objects.filter(
                 user_id=self.user_id,
                 is_active=True,
-                week_start__isnull=True,
             ).exclude(pk=self.pk).exists():
-                errors["user"] = "A supervisor can have only one active standing designation at a time."
-            if self.shift_id and ShiftSupervisor.objects.filter(
-                user_id=self.user_id,
-                week_end__gte=timezone.localdate(),
-                week_start__isnull=False,
-            ).exclude(shift_id=self.shift_id).exists():
-                errors["user"] = "This user is assigned to supervise another shift during a current or future roster week."
+                errors["user"] = "A supervisor can have only one active section supervisor designation at a time."
 
-        # --- Weekly assignment validation ---
-        if self.is_weekly_assignment:
-            if self.shift_id and self.treatment_plant_id != self.shift.treatment_plant_id:
-                errors["treatment_plant"] = "The supervisor week, shift, and treatment plant must match."
-            if self.shift_id and self.section_id:
-                if self.shift.is_deleted:
-                    errors["shift"] = "An inactive shift cannot have a weekly supervisor."
-                if not section_belongs_to_plant(self.section, self.treatment_plant_id):
-                    errors["section"] = "The section is not available to the selected treatment plant."
-                if not ShiftSectionRequirement.objects.filter(
-                    shift_id=self.shift_id,
-                    section_id=self.section_id,
-                    section__is_active=True,
-                ).exists():
-                    errors["section"] = "The selected section is not configured for this shift."
-            if self.week_start and self.week_end:
-                valid_weeks = MonthlyDutyRoster.get_weeks_in_month(self.week_start.year, self.week_start.month)
-                if (self.week_start, self.week_end) not in valid_weeks:
-                    errors["week_start"] = "Choose one complete roster week defined by the monthly duty roster."
-
-            if self.user_id:
-                if not self.user.is_active:
-                    errors["user"] = "An inactive user cannot supervise a duty week."
-                elif not self.user.is_superuser and (
-                    self.user.assigned_treatment_plant_id != self.treatment_plant_id
-                    or self.user.section_id != self.section_id
-                ):
-                    errors["user"] = "The weekly supervisor must belong to this treatment plant and section."
-
-                if self.shift_id and self.section_id and not ShiftSupervisor.objects.filter(
-                    treatment_plant_id=self.treatment_plant_id,
-                    section_id=self.section_id,
-                    user_id=self.user_id,
-                    is_active=True,
-                    week_start__isnull=True,
-                    user__is_active=True,
-                    section__is_active=True,
-                ).filter(
-                    models.Q(shift_id=self.shift_id) | models.Q(shift__isnull=True) | models.Q(shift__treatment_plant_id=self.treatment_plant_id)
-                ).exists():
-                    errors["user"] = "The weekly supervisor must be an active supervisor for this plant and section."
-
-                if self.week_start and self.week_end:
-                    has_valid_shift_assignment = self.shift_id and self.section_id and _has_valid_shift_assignment_for_week(
-                        user_id=self.user_id,
-                        shift_id=self.shift_id,
-                        section_id=self.section_id,
-                        week_start=self.week_start,
-                        week_end=self.week_end,
-                    )
-                    if self.shift_id and self.section_id and not has_valid_shift_assignment:
-                        errors["user"] = "The weekly supervisor must have a roster assignment on this shift during the selected week."
-
-                    if AnnualLeave.objects.filter(
-                        staff_id=self.user_id,
-                        treatment_plant_id=self.treatment_plant_id,
-                        status__in=AnnualLeave.UNAVAILABLE_STATUSES,
-                        start_date__lte=self.week_end,
-                        end_date__gte=self.week_start,
-                    ).exists():
-                        errors["user"] = "A user on annual leave or off duty cannot supervise this week."
-
-                    if ShiftSupervisor.objects.filter(
-                        user_id=self.user_id,
-                        week_start=self.week_start,
-                        week_start__isnull=False,
-                    ).exclude(pk=self.pk).exists():
-                        errors["user"] = "A user can hold only one weekly supervisor designation per roster week."
-
-                    if ShiftSupervisor.objects.filter(
-                        user_id=self.user_id,
-                        week_start__lte=self.week_end,
-                        week_end__gte=self.week_start,
-                        week_start__isnull=False,
-                    ).exclude(shift_id=self.shift_id).exclude(pk=self.pk).exists():
-                        errors["user"] = "A supervisor can cover only one designated shift during the same week."
-
-        if not is_superuser and not self.is_weekly_assignment:
+        if not is_superuser:
             if self.user.assigned_treatment_plant_id != self.treatment_plant_id:
                 errors["treatment_plant"] = "The supervisor and treatment plant must match the user's assigned plant."
             if not self.user.section_id or self.user.section_id != self.section_id:
@@ -1364,46 +1187,8 @@ class ShiftSupervisor(AuditMixin, models.Model):
             raise ValidationError(errors)
 
     def save(self, *args, **kwargs):
-        if self.is_weekly_assignment:
-            with transaction.atomic():
-                user_ids = {self.user_id} if self.user_id else set()
-                if self.pk:
-                    previous_user_id = type(self).objects.filter(pk=self.pk).values_list("user_id", flat=True).first()
-                    if previous_user_id:
-                        user_ids.add(previous_user_id)
-                list(User.objects.select_for_update().filter(pk__in=user_ids).order_by("pk"))
-                if self.shift_id and self.section_id:
-                    list(ShiftSectionRequirement.objects.order_by().select_for_update(of=("self",)).filter(
-                        shift_id=self.shift_id,
-                        section_id=self.section_id,
-                        section__is_active=True,
-                    ).values_list("pk", flat=True))
-                    list(ShiftSupervisor.objects.order_by().select_for_update(of=("self",)).filter(
-                        treatment_plant_id=self.treatment_plant_id,
-                        section_id=self.section_id,
-                        is_active=True,
-                        week_start__isnull=True,
-                    ).values_list("pk", flat=True))
-                    roster_assignments = list(ShiftAssignment.objects.order_by().select_for_update(of=("self",)).filter(
-                        shift_id=self.shift_id,
-                        staff__section_id=self.section_id,
-                        date__range=(self.week_start, self.week_end),
-                        is_deleted=False,
-                    ))
-                else:
-                    roster_assignments = []
-                self.full_clean()
-                super().save(*args, **kwargs)
-                if self.shift_id and self.section_id:
-                    ShiftAssignment.objects.filter(
-                        shift_id=self.shift_id,
-                        staff__section_id=self.section_id,
-                        date__range=(self.week_start, self.week_end),
-                        is_deleted=False,
-                    ).exclude(supervisor_id=self.user_id).update(supervisor=self.user)
-        else:
-            self.full_clean()
-            super().save(*args, **kwargs)
+        self.full_clean()
+        super().save(*args, **kwargs)
 
     @classmethod
     def get_active_supervisor(
@@ -1416,12 +1201,12 @@ class ShiftSupervisor(AuditMixin, models.Model):
         """Returns the active supervisor for a plant, shift, and section scope."""
         if assignment_date and shift_id:
             week_start, week_end = MonthlyDutyRoster.get_week_bounds(assignment_date)
-            weekly_rows = cls.objects.filter(
-                treatment_plant_id=treatment_plant_id,
+            weekly_rows = WeeklyShiftTeam.objects.filter(
+                duty_roster__treatment_plant_id=treatment_plant_id,
                 shift_id=shift_id,
                 week_start=week_start,
                 week_end=week_end,
-                week_start__isnull=False,
+                supervisor__isnull=False,
                 shift__is_deleted=False,
                 section__is_active=True,
                 shift__section_requirements__section_id=models.F("section_id"),
@@ -1430,31 +1215,33 @@ class ShiftSupervisor(AuditMixin, models.Model):
             if section_id:
                 weekly_rows = weekly_rows.filter(section_id=section_id)
             else:
-                user_ids = set(weekly_rows.values_list("user_id", flat=True))
+                user_ids = set(weekly_rows.values_list("supervisor_id", flat=True))
                 if len(user_ids) > 1:
                     return None
-            weekly = weekly_rows.select_related("user").order_by("pk").first()
+            weekly = weekly_rows.select_related("supervisor").order_by("pk").first()
             if weekly:
-                is_shift_supervisor = cls.objects.filter(
-                    treatment_plant_id=treatment_plant_id,
-                    section_id=weekly.section_id,
-                    user_id=weekly.user_id,
-                    is_active=True,
-                    week_start__isnull=True,
-                    user__is_active=True,
-                    section__is_active=True,
-                ).filter(
-                    models.Q(shift_id=shift_id) | models.Q(shift__isnull=True) | models.Q(shift__treatment_plant_id=treatment_plant_id)
-                ).exists()
+                sup_user = weekly.supervisor
+                user_in_section = bool(
+                    weekly.supervisor_id
+                    and sup_user.is_active
+                    and not is_user_incharge(sup_user, section_id=weekly.section_id)
+                    and (
+                        sup_user.is_superuser
+                        or (
+                            sup_user.assigned_treatment_plant_id == treatment_plant_id
+                            and sup_user.section_id == weekly.section_id
+                        )
+                    )
+                )
                 has_week_assignment = _has_valid_shift_assignment_for_week(
-                    user_id=weekly.user_id,
+                    user_id=weekly.supervisor_id,
                     shift_id=shift_id,
                     section_id=weekly.section_id,
                     week_start=week_start,
                     week_end=week_end,
                 )
-                if is_shift_supervisor and has_week_assignment and not AnnualLeave.is_unavailable(weekly.user_id, assignment_date):
-                    return weekly.user
+                if user_in_section and has_week_assignment and not AnnualLeave.is_unavailable(weekly.supervisor_id, assignment_date):
+                    return sup_user
                 return None
 
         valid_user_scope = models.Q(user__is_superuser=True)
@@ -1466,15 +1253,7 @@ class ShiftSupervisor(AuditMixin, models.Model):
         qs = cls.objects.filter(
             treatment_plant_id=treatment_plant_id,
             is_active=True,
-            week_start__isnull=True,
             user__is_active=True,
-        ).filter(
-            models.Q(shift__isnull=True)
-            | models.Q(
-                shift__is_deleted=False,
-                shift__section_requirements__section_id=models.F("section_id"),
-                shift__section_requirements__section__is_active=True,
-            )
         ).filter(valid_user_scope).filter(
             section__is_active=True
         ).filter(
@@ -1483,24 +1262,23 @@ class ShiftSupervisor(AuditMixin, models.Model):
         )
         if section_id:
             qs = qs.filter(section_id=section_id)
-        if shift_id:
-            qs = qs.filter(models.Q(shift_id=shift_id) | models.Q(shift__isnull=True))
-            qs = qs.order_by(models.F("shift_id").desc(nulls_last=True), "pk")
-        elif qs.values("user_id").distinct().count() != 1:
+        if qs.values("user_id").distinct().count() != 1:
             return None
-        supervisor = qs.select_related("user").first()
-        if supervisor and assignment_date and shift_id and not _has_valid_shift_assignment_for_week(
-            user_id=supervisor.user_id,
-            shift_id=shift_id,
-            section_id=supervisor.section_id,
-            week_start=week_start,
-            week_end=week_end,
-        ):
-            return None
+        supervisor = qs.select_related("user").order_by("pk").first()
+        if supervisor and assignment_date and shift_id:
+            week_start, week_end = MonthlyDutyRoster.get_week_bounds(assignment_date)
+            if not _has_valid_shift_assignment_for_week(
+                user_id=supervisor.user_id,
+                shift_id=shift_id,
+                section_id=supervisor.section_id,
+                week_start=week_start,
+                week_end=week_end,
+            ):
+                return None
         return supervisor.user if supervisor else None
 
     @classmethod
-    def get_supervisors_map(cls, treatment_plant_ids=None, section_ids=None, shift_ids=None):
+    def get_supervisors_map(cls, treatment_plant_ids=None, section_ids=None):
         valid_user_scope = models.Q(user__is_superuser=True) | models.Q(
             section_id__isnull=False,
             user__assigned_treatment_plant_id=models.F("treatment_plant_id"),
@@ -1508,11 +1286,7 @@ class ShiftSupervisor(AuditMixin, models.Model):
         )
         qs = cls.objects.filter(
             is_active=True,
-            week_start__isnull=True,
             user__is_active=True,
-            shift__is_deleted=False,
-            shift__section_requirements__section_id=models.F("section_id"),
-            shift__section_requirements__section__is_active=True,
         ).filter(valid_user_scope).filter(
             section__is_active=True
         ).filter(
@@ -1523,14 +1297,9 @@ class ShiftSupervisor(AuditMixin, models.Model):
             qs = qs.filter(treatment_plant_id__in=treatment_plant_ids)
         if section_ids:
             qs = qs.filter(section_id__in=section_ids)
-        if shift_ids:
-            qs = qs.filter(shift_id__in=shift_ids)
         mapping = {}
         for item in qs.order_by("pk"):
-            if shift_ids:
-                mapping.setdefault((item.shift_id, item.section_id), item.user)
-            else:
-                mapping.setdefault((item.treatment_plant_id, item.section_id), item.user)
+            mapping.setdefault((item.treatment_plant_id, item.section_id), item.user)
         return mapping
 
 
@@ -1691,9 +1460,8 @@ class AnnualLeave(AuditMixin, models.Model):
             if existing_duties.exists():
                 conflict_messages.append("Reassign or remove overlapping shift duties before setting this status.")
 
-            if self.status != self.STATUS_IN_CHARGE and ShiftSupervisor.objects.filter(
-                user_id=self.staff_id,
-                week_start__isnull=False,
+            if self.status != self.STATUS_IN_CHARGE and WeeklyShiftTeam.objects.filter(
+                supervisor_id=self.staff_id,
                 week_start__lte=self.end_date,
                 week_end__gte=self.start_date,
             ).exists():
@@ -2073,25 +1841,24 @@ class ShiftAssignment(AuditMixin, SoftDeleteMixin, models.Model):
                 "is_deleted",
             ).first()
             if previous and not previous["is_deleted"]:
-                weekly_designations = ShiftSupervisor.objects.filter(
-                    user_id=previous["staff_id"],
+                weekly_designations = WeeklyShiftTeam.objects.filter(
+                    supervisor_id=previous["staff_id"],
                     shift_id=previous["shift_id"],
                     section_id=previous["staff__section_id"],
-                    week_start__isnull=False,
                     week_start__lte=previous["date"],
                     week_end__gte=previous["date"],
                 )
                 for designation in weekly_designations:
                     still_assigned_within_shift = (
                         not self.is_deleted
-                        and self.staff_id == designation.user_id
+                        and self.staff_id == designation.supervisor_id
                         and self.shift_id == designation.shift_id
                         and assignment_section_id == designation.section_id
                         and self.date
                         and designation.week_start <= self.date <= designation.week_end
                     )
                     replacement_exists = _has_valid_shift_assignment_for_week(
-                        user_id=designation.user_id,
+                        user_id=designation.supervisor_id,
                         shift_id=designation.shift_id,
                         section_id=designation.section_id,
                         week_start=designation.week_start,
@@ -2122,9 +1889,8 @@ class ShiftAssignment(AuditMixin, SoftDeleteMixin, models.Model):
                     ).exists()
                     if conflicting_duty:
                         errors[field_name] = "A temporary supervisor cannot work across multiple shifts on the same day."
-                weekly_conflict = ShiftSupervisor.objects.filter(
-                    user_id=person.pk,
-                    week_start__isnull=False,
+                weekly_conflict = WeeklyShiftTeam.objects.filter(
+                    supervisor_id=person.pk,
                     week_start__lte=self.date,
                     week_end__gte=self.date,
                 ).exclude(shift_id=self.shift_id).exists()
@@ -2132,26 +1898,14 @@ class ShiftAssignment(AuditMixin, SoftDeleteMixin, models.Model):
                     errors[field_name] = "A supervisor cannot work across multiple shifts on the same day."
             if field_name == "supervisor" and self.shift_id and self.date:
                 week_start, week_end = MonthlyDutyRoster.get_week_bounds(self.date)
-                static_designation = ShiftSupervisor.objects.filter(
-                    treatment_plant_id=self.shift.treatment_plant_id,
-                    section_id=assignment_section_id,
-                    user_id=person.pk,
-                    is_active=True,
-                    user__is_active=True,
-                    section__is_active=True,
-                ).filter(
-                    models.Q(shift_id=self.shift_id)
-                    | models.Q(shift__isnull=True)
-                    | models.Q(shift__treatment_plant_id=self.shift.treatment_plant_id)
-                ).exists()
-                weekly_designations = ShiftSupervisor.objects.filter(
+                weekly_designations = WeeklyShiftTeam.objects.filter(
                     shift_id=self.shift_id,
                     section_id=assignment_section_id,
                     week_start=week_start,
                     week_end=week_end,
-                    week_start__isnull=False,
+                    supervisor__isnull=False,
                 )
-                weekly_designation = weekly_designations.filter(user_id=person.pk).exists()
+                weekly_designation = weekly_designations.filter(supervisor_id=person.pk).exists()
                 is_anchor_assignment = (
                     not self.is_deleted
                     and self.staff_id == person.pk
@@ -2166,28 +1920,17 @@ class ShiftAssignment(AuditMixin, SoftDeleteMixin, models.Model):
                 )
                 if weekly_designations.exists():
                     if not weekly_designation or (not is_anchor_assignment and not has_other_week_assignment):
-                        errors[field_name] = "The supervisor must be designated for this shift and section and have a valid ShiftAssignment on that shift during the roster week."
-                else:
-                    if not static_designation:
-                        errors[field_name] = "The supervisor must be designated for this shift and section."
+                        errors[field_name] = "The supervisor must match this week's designated shift supervisor and have a valid ShiftAssignment on that shift during the roster week."
+                elif is_user_incharge(person, section=assignment_section_id):
+                    errors[field_name] = "The section in-charge cannot be assigned as a routine shift supervisor."
             if field_name == "temp_supervisor" and self.shift_id and self.date:
-                temp_designation = ShiftSupervisor.objects.filter(
-                    treatment_plant_id=self.shift.treatment_plant_id,
-                    section_id=assignment_section_id,
-                    user_id=person.pk,
-                    is_active=True,
-                    user__is_active=True,
-                    section__is_active=True,
-                ).filter(
-                    models.Q(shift_id=self.shift_id)
-                    | models.Q(shift__isnull=True)
-                    | models.Q(shift__treatment_plant_id=self.shift.treatment_plant_id)
-                ).filter(
-                    models.Q(week_start__isnull=True)
-                    | models.Q(week_start__lte=self.date, week_end__gte=self.date)
-                ).exists()
-                if not temp_designation and not is_user_incharge(person, section=assignment_section_id):
-                    errors[field_name] = "The temporary supervisor must be a designated shift supervisor or in-charge."
+                if not person.is_active:
+                    errors[field_name] = "An inactive user cannot be appointed as temporary supervisor."
+                elif not person.is_superuser and (
+                    person.assigned_treatment_plant_id != self.shift.treatment_plant_id
+                    or person.section_id != assignment_section_id
+                ):
+                    errors[field_name] = "The temporary supervisor must belong to this treatment plant and section."
 
         if self.temp_supervisor_id:
             if not self.temp_supervisor_start or not self.temp_supervisor_end:
@@ -2484,16 +2227,16 @@ class ShiftAssignment(AuditMixin, SoftDeleteMixin, models.Model):
             return self.temp_supervisor
         if self.shift_id and self.date and self.staff_id and self.staff.section_id:
             week_start, week_end = MonthlyDutyRoster.get_week_bounds(self.date)
-            weekly = ShiftSupervisor.objects.filter(
+            weekly = WeeklyShiftTeam.objects.filter(
                 shift_id=self.shift_id,
                 section_id=self.staff.section_id,
                 week_start=week_start,
                 week_end=week_end,
-                week_start__isnull=False,
-            ).select_related("user").first()
+                supervisor__isnull=False,
+            ).select_related("supervisor").first()
             if weekly:
-                if weekly.user.is_active and not AnnualLeave.is_unavailable(weekly.user_id, self.date):
-                    return weekly.user
+                if weekly.supervisor.is_active and not AnnualLeave.is_unavailable(weekly.supervisor_id, self.date):
+                    return weekly.supervisor
                 return None
         return self.supervisor
 
@@ -2550,13 +2293,13 @@ class ShiftAssignment(AuditMixin, SoftDeleteMixin, models.Model):
             is_active=True,
             user__is_active=True,
             section__is_active=True,
-        ).filter(
-            models.Q(shift_id=self.shift_id)
-            | models.Q(shift__isnull=True)
-            | models.Q(shift__treatment_plant_id=self.shift.treatment_plant_id)
-        ).filter(
-            models.Q(week_start__isnull=True)
-            | models.Q(week_start__lte=self.date, week_end__gte=self.date)
+        ).exists() or WeeklyShiftTeam.objects.filter(
+            duty_roster__treatment_plant_id=self.shift.treatment_plant_id,
+            section_id=self.staff.section_id,
+            supervisor_id=new_supervisor.pk,
+            supervisor__is_active=True,
+            week_start__lte=self.date,
+            week_end__gte=self.date,
         ).exists()
         if not is_designated and not is_user_incharge(new_supervisor, section=self.staff.section_id):
             raise ValidationError("Choose an active shift supervisor or in-charge staff member.")
@@ -2877,12 +2620,11 @@ class ShiftAssignment(AuditMixin, SoftDeleteMixin, models.Model):
                 is_deleted=False,
             ).exclude(pk=self.pk).exists()
             if not other_on_old:
-                ShiftSupervisor.objects.filter(
-                    user_id=self.staff_id,
+                WeeklyShiftTeam.objects.filter(
+                    supervisor_id=self.staff_id,
                     shift_id=old_shift.pk,
                     week_start=week_start,
-                    week_start__isnull=False,
-                ).delete()
+                ).update(supervisor=None, supervisor_designated_by=None)
                 fallback_sup = ShiftSupervisor.get_active_supervisor(
                     old_shift.treatment_plant_id,
                     self.staff.section_id,
@@ -3125,26 +2867,9 @@ class MonthlyDutyRoster(AuditMixin, models.Model):
                     current_unavailable_day += timedelta(days=1)
 
             staff_lookup = {s.id: s for s in staff_list}
-            supervisors_by_shift = {
-                supervisor.shift_id: supervisor.user
-                for supervisor in ShiftSupervisor.objects.filter(
-                    treatment_plant=duty_roster.treatment_plant,
-                    shift__treatment_plant=duty_roster.treatment_plant,
-                    shift__section_requirements__section=section,
-                    shift__section_requirements__section__is_active=True,
-                    user__is_active=True,
-                    is_active=True,
-                ).filter(
-                    models.Q(user__is_superuser=True)
-                    | models.Q(
-                        user__assigned_treatment_plant=duty_roster.treatment_plant,
-                        user__section=section,
-                    )
-                ).select_related("user", "shift").distinct()
-            }
-            static_supervisor_shifts_by_user = defaultdict(set)
-            for assigned_shift_id, supervisor_user in supervisors_by_shift.items():
-                static_supervisor_shifts_by_user[supervisor_user.pk].add(assigned_shift_id)
+            # Supervisors are section-scoped and never tied to a fixed shift;
+            # pool members rotate dynamically across all shifts with crews.
+            supervisors_by_shift = {}
             roster_weeks = MonthlyDutyRoster.get_weeks_in_month(duty_roster.year, duty_roster.month)
             assignment_start = max(month_start, start_date) if start_date else month_start
             assignment_end = min(month_end, end_date) if end_date else month_end
@@ -3173,31 +2898,17 @@ class MonthlyDutyRoster(AuditMixin, models.Model):
                 week_start__in=affected_week_starts,
             ).update(is_reconciled=False, updated_at=timezone.now())
 
-            if end_date is None:
-                try:
-                    from sc.services.supervisor_balance_service import balance_supervisors_for_roster
-                    balance_supervisors_for_roster(
-                        treatment_plant_id=duty_roster.treatment_plant_id,
-                        section_id=section.pk,
-                        year=duty_roster.year,
-                        month=duty_roster.month,
-                        designated_by=duty_roster.created_by,
-                        overwrite_existing=False,
-                    )
-                except Exception:
-                    pass
-
-            weekly_designations = list(ShiftSupervisor.objects.filter(
-                treatment_plant=duty_roster.treatment_plant,
+            weekly_designations = list(WeeklyShiftTeam.objects.filter(
+                duty_roster=duty_roster,
                 section=section,
-                week_start__isnull=False,
+                supervisor__isnull=False,
                 week_start__in=[week_start for week_start, _week_end in roster_weeks],
                 shift__is_deleted=False,
                 shift__section_requirements__section=section,
                 shift__section_requirements__section__is_active=True,
-            ).select_related("user", "shift"))
+            ).select_related("supervisor", "shift"))
             weekly_supervisors_by_shift_week = {
-                (designation.shift_id, designation.week_start): designation.user
+                (designation.shift_id, designation.week_start): designation.supervisor
                 for designation in weekly_designations
             }
             weekly_supervisor_team_keys = {
@@ -3214,7 +2925,7 @@ class MonthlyDutyRoster(AuditMixin, models.Model):
             for designation in weekly_designations:
                 current_day = designation.week_start
                 while current_day <= designation.week_end:
-                    weekly_supervisor_shift_by_user_date[(designation.user_id, current_day)].add(designation.shift_id)
+                    weekly_supervisor_shift_by_user_date[(designation.supervisor_id, current_day)].add(designation.shift_id)
                     current_day += timedelta(days=1)
             existing = list(
                 ShiftAssignment.objects.filter(
@@ -3263,7 +2974,7 @@ class MonthlyDutyRoster(AuditMixin, models.Model):
                 for supervisor_id in (assignment.supervisor_id, assignment.temp_supervisor_id, assignment.handover_to_id):
                     if supervisor_id:
                         supervisory_shift_by_date[(supervisor_id, assignment.date)].add(assignment.shift_id)
-                if assignment.shift.is_overnight and assignment.pk not in mutable_assignment_ids:
+                if assignment.shift.extends_past_midnight and assignment.pk not in mutable_assignment_ids:
                     assigned_by_date[assignment.date + timedelta(days=1)].add(assignment.staff_id)
 
                 staff_load[assignment.staff_id] += 1
@@ -3280,7 +2991,7 @@ class MonthlyDutyRoster(AuditMixin, models.Model):
                 if assignment.pk in mutable_assignment_ids:
                     continue
                 assigned_by_date[assignment.date].add(assignment.staff_id)
-                if assignment.shift.is_overnight:
+                if assignment.shift.extends_past_midnight:
                     assigned_by_date[assignment.date + timedelta(days=1)].add(assignment.staff_id)
             rotation_seed = duty_roster.month + duty_roster.year
             staff_order = sorted(
@@ -3502,13 +3213,7 @@ class MonthlyDutyRoster(AuditMixin, models.Model):
                                     if designated_shifts and shift.id not in designated_shifts:
                                         available_for_group = False
                                         break
-                                    static_designated_shifts = static_supervisor_shifts_by_user.get(staff.id, set())
-                                    if static_designated_shifts and any(
-                                        designated_shift_id != shift.id for designated_shift_id in static_designated_shifts
-                                    ):
-                                        available_for_group = False
-                                        break
-                                    if shift.is_overnight:
+                                    if shift.extends_past_midnight:
                                         next_day = group_date + timedelta(days=1)
                                         next_day_designations = weekly_supervisor_shift_by_user_date.get((staff.id, next_day), set())
                                         if next_day_designations and shift.id not in next_day_designations:
@@ -3704,7 +3409,7 @@ class MonthlyDutyRoster(AuditMixin, models.Model):
                             for group_date in group_dates:
                                 daily_team = category_teams[group_day_types[group_date]]
                                 planned_by_date[group_date].update(daily_team)
-                                if shift.is_overnight:
+                                if shift.extends_past_midnight:
                                     planned_by_date[group_date + timedelta(days=1)].update(daily_team)
 
                         required = weekly_requireds[team_key]
@@ -3758,7 +3463,7 @@ class MonthlyDutyRoster(AuditMixin, models.Model):
                             ))
                             assigned.add(staff_id)
                             assigned_by_date[current].add(staff_id)
-                            if shift.is_overnight:
+                            if shift.extends_past_midnight:
                                 assigned_by_date[current + timedelta(days=1)].add(staff_id)
                             staff_load[staff_id] += 1
 
@@ -3789,8 +3494,35 @@ class MonthlyDutyRoster(AuditMixin, models.Model):
                 weekly_team.refresh_reconciliation()
 
             # -----------------------------------------------------
-            # Supervisor assignment
+            # Supervisor assignment (post-crew balance so supervisors
+            # rotate dynamically with crews across all shifts)
             # -----------------------------------------------------
+            if end_date is None:
+                try:
+                    from sc.services.supervisor_balance_service import balance_supervisors_for_roster
+                    balance_supervisors_for_roster(
+                        treatment_plant_id=duty_roster.treatment_plant_id,
+                        section_id=section.pk,
+                        year=duty_roster.year,
+                        month=duty_roster.month,
+                        designated_by=duty_roster.created_by,
+                        overwrite_existing=False,
+                    )
+                    weekly_designations = list(WeeklyShiftTeam.objects.filter(
+                        duty_roster=duty_roster,
+                        section=section,
+                        supervisor__isnull=False,
+                        week_start__in=[week_start for week_start, _week_end in roster_weeks],
+                        shift__is_deleted=False,
+                        shift__section_requirements__section=section,
+                        shift__section_requirements__section__is_active=True,
+                    ).select_related("supervisor", "shift"))
+                    weekly_supervisors_by_shift_week = {
+                        (designation.shift_id, designation.week_start): designation.supervisor
+                        for designation in weekly_designations
+                    }
+                except Exception:
+                    pass
 
             if not supervisors_by_shift and not weekly_supervisors_by_shift_week:
                 return
@@ -3916,6 +3648,22 @@ class WeeklyShiftTeam(models.Model):
         through="WeeklyShiftTeamMember",
         related_name="weekly_shift_teams",
     )
+    supervisor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="supervised_weekly_teams",
+        help_text="Weekly supervisor designated to lead this shift team.",
+    )
+    supervisor_designated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_weekly_team_supervisors",
+        help_text="User who designated this weekly shift supervisor.",
+    )
     is_reconciled = models.BooleanField(default=False)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -3926,9 +3674,20 @@ class WeeklyShiftTeam(models.Model):
                 fields=("duty_roster", "shift", "section", "week_start"),
                 name="unique_weekly_shift_team_scope",
             ),
+            models.UniqueConstraint(
+                fields=("supervisor", "week_start"),
+                condition=models.Q(supervisor__isnull=False),
+                name="sc_weeklyteam_one_supervisor_per_week",
+            ),
             models.CheckConstraint(
                 condition=models.Q(week_end__gte=models.F("week_start")),
                 name="weekly_shift_team_valid_date_range",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["supervisor", "week_start", "week_end"],
+                name="sc_weeklyteam_sup_idx",
             ),
         ]
 
@@ -3964,12 +3723,61 @@ class WeeklyShiftTeam(models.Model):
                 section__is_active=True,
             ).exists():
                 errors["section"] = "The shift must have an active requirement for this section."
+
+        if self.supervisor_id:
+            sup_user = self.supervisor
+            plant_id = self.duty_roster.treatment_plant_id if self.duty_roster_id else None
+            if not sup_user.is_active:
+                errors["supervisor"] = "An inactive user cannot supervise a duty week."
+            elif is_user_incharge(sup_user, section_id=self.section_id):
+                errors["supervisor"] = "The overall section in-charge cannot be designated as a routine shift supervisor."
+            elif not sup_user.is_superuser and (
+                (plant_id and sup_user.assigned_treatment_plant_id != plant_id)
+                or sup_user.section_id != self.section_id
+            ):
+                errors["supervisor"] = "The weekly supervisor must belong to this treatment plant and section."
+
+            if self.week_start and self.week_end and self.shift_id and self.section_id:
+                if not getattr(self, "_skip_supervisor_assignment_check", False) and not _has_valid_shift_assignment_for_week(
+                    user_id=self.supervisor_id,
+                    shift_id=self.shift_id,
+                    section_id=self.section_id,
+                    week_start=self.week_start,
+                    week_end=self.week_end,
+                ):
+                    errors["supervisor"] = "The weekly supervisor must have a roster assignment on this shift during the selected week."
+
+                if plant_id and AnnualLeave.objects.filter(
+                    staff_id=self.supervisor_id,
+                    treatment_plant_id=plant_id,
+                    status__in=AnnualLeave.UNAVAILABLE_STATUSES,
+                    start_date__lte=self.week_end,
+                    end_date__gte=self.week_start,
+                ).exists():
+                    errors["supervisor"] = "A user on annual leave or off duty cannot supervise this week."
+
+                if WeeklyShiftTeam.objects.filter(
+                    supervisor_id=self.supervisor_id,
+                    week_start__lte=self.week_end,
+                    week_end__gte=self.week_start,
+                ).exclude(pk=self.pk).exists():
+                    errors["supervisor"] = "A supervisor can cover only one designated shift during the same week."
+
         if errors:
             raise ValidationError(errors)
 
     def save(self, *args, **kwargs):
-        self.full_clean()
-        return super().save(*args, **kwargs)
+        with transaction.atomic():
+            self.full_clean()
+            result = super().save(*args, **kwargs)
+            if self.supervisor_id and self.shift_id and self.section_id and self.week_start and self.week_end:
+                ShiftAssignment.objects.filter(
+                    shift_id=self.shift_id,
+                    staff__section_id=self.section_id,
+                    date__range=(self.week_start, self.week_end),
+                    is_deleted=False,
+                ).exclude(supervisor_id=self.supervisor_id).update(supervisor=self.supervisor)
+            return result
 
     @classmethod
     def get_for_date(cls, *, duty_roster, shift, section, target_date, create=False):

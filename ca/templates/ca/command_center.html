@@ -9,7 +9,7 @@
 {% endblock %}
 
 {% block page_css %}
-<link rel="stylesheet" href="{% static 'ca/css/pages/batch-command-center.css' %}?v=20261117-remove-dashboard-summary">
+<link rel="stylesheet" href="{% static 'ca/css/pages/batch-command-center.css' %}?v=20261128-compact-command-center-v1">
 {% endblock %}
 
 {% block content %}
@@ -64,7 +64,7 @@
                 <a class="batch-filter-reset" href="{% url 'ca:dashboard' %}?tab=register{% if plant_context.plant_id %}&{{ plant_context.query_param }}={{ plant_context.plant_id }}{% endif %}" title="Clear all filters"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i><span>Reset</span></a>
             </div>
 
-            <details class="batch-filters__advanced" {% if register_filters.chemical or register_filters.supplier or register_filters.location or register_filters.received_from or register_filters.received_to or register_filters.qty_min or register_filters.qty_max or register_filters.age or register_filters.coa or register_filters.hold or register_filters.stage or register_filters.analyst %}open{% endif %}>
+            <details class="batch-filters__advanced" {% if register_filters.chemical or register_filters.supplier or register_filters.location or register_filters.received_from or register_filters.received_to or register_filters.qty_min or register_filters.qty_max or register_filters.age or register_filters.coa or register_filters.stage or register_filters.analyst %}open{% endif %}>
                 <summary><i class="fa-solid fa-microchip" aria-hidden="true"></i> Advanced filters <span>+</span></summary>
                 <div class="batch-filters__grid">
                     <label><span>Chemical</span><select name="chemical"><option value="">Any chemical</option>{% for item in register_filter_options.chemicals %}<option value="{{ item.pk }}" {% if register_filters.chemical == item.pk|stringformat:'s' %}selected{% endif %}>{{ item.name }}</option>{% endfor %}</select></label>
@@ -76,7 +76,6 @@
                     <label><span>Quantity maximum</span><input type="number" name="qty_max" min="0" step="any" value="{{ register_filters.qty_max|default:'' }}" placeholder="No limit"></label>
                     <label><span>Time in store</span><select name="age"><option value="">Any age</option>{% for value,label in age_buckets %}<option value="{{ value }}" {% if register_filters.age == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
                     {% if can_view_coa %}<label><span>Certificate</span><select name="coa"><option value="">Any CoA state</option><option value="ready" {% if register_filters.coa == 'ready' %}selected{% endif %}>Generated</option><option value="pending" {% if register_filters.coa == 'pending' %}selected{% endif %}>Pending</option></select></label>{% endif %}
-                    <label><span>Intake hold</span><select name="hold"><option value="">Any hold state</option><option value="open" {% if register_filters.hold == 'open' %}selected{% endif %}>Open hold</option><option value="clear" {% if register_filters.hold == 'clear' %}selected{% endif %}>Clear</option></select></label>
                     {% if can_view_processes %}<label><span>Workflow stage</span><select name="stage"><option value="">Any stage</option><option value="NO_PROCESS" {% if register_filters.stage == 'NO_PROCESS' %}selected{% endif %}>No workflow</option>{% for value,label in workflow_statuses %}<option value="{{ value }}" {% if register_filters.stage == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>{% endif %}
                     {% if can_view_requests %}<label><span>Assigned analyst</span><select name="analyst"><option value="">Any analyst</option>{% for item in register_filter_options.analysts %}<option value="{{ item.pk }}" {% if register_filters.analyst == item.pk|stringformat:'s' %}selected{% endif %}>{{ item.get_full_name|default:item.username }}</option>{% endfor %}</select></label>{% endif %}
                     {% if can_view_requests %}<label><span>Analysis SLA</span><select name="sla"><option value="">Any SLA state</option>{% for value,label in sla_filters %}<option value="{{ value }}" {% if register_filters.sla == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>{% endif %}
@@ -98,7 +97,6 @@
                 {% else %}<span>·</span> {{ plant_context.plant_name }}{% endif %}
             </div>
             <div class="batch-register__tools">
-                {% if can_receive_batch %}<a class="batch-register__receive" href="{% url 'ca:batch-create' %}" data-open-modal="receive-batch-modal"><i class="fa-solid fa-plus" aria-hidden="true"></i> Receive batch</a>{% endif %}
                 <details class="batch-columns">
                     <summary><i class="fa-solid fa-table-columns" aria-hidden="true"></i> Columns</summary>
                     <div class="batch-columns__menu">
@@ -153,7 +151,6 @@
                             {% elif key == 'result' %}<span class="batch-result batch-result--{{ batch.latest_result|lower }}">{{ batch.latest_result }}</span>
                             {% elif key == 'result_date' %}{{ batch.latest_tested_at|date:'Y-m-d H:i'|default:'—' }}
                             {% elif key == 'coa' %}<span class="batch-signal {% if batch.coa_generated %}is-good{% else %}is-pending{% endif %}">{{ batch.coa_state }}</span>
-                            {% elif key == 'hold' %}<span class="batch-signal {% if batch.has_open_hold %}is-alert{% else %}is-good{% endif %}">{{ batch.hold_state }}</span>
                             {% elif key == 'received_by' %}{{ batch.received_by.get_full_name|default:batch.received_by.username|default:'—' }}
                             {% elif key == 'updated' %}<span title="{{ batch.updated_at|date:'Y-m-d H:i:s' }}">{{ batch.updated_at|timesince }} ago</span>
                             {% endif %}

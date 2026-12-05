@@ -166,7 +166,6 @@ text = text.replace(
         .select_related(
             \"chemical\",
             \"method\",
-            \"treatment_plant\",
         )
         .order_by(
             \"chemical__name\",
@@ -175,24 +174,7 @@ text = text.replace(
         )
     )
 
-    if SuperUserEngine.is_superuser(user):
-        if plant_id is None:
-            return queryset
-        return queryset.filter(
-            Q(treatment_plant_id=plant_id)
-            | Q(treatment_plant__isnull=True)
-        )
-
-    assigned = getattr(user, \"assigned_treatment_plant_id\", None)
-    if assigned is None:
-        raise PermissionDenied(
-            \"Your account is not assigned to a treatment plant.\"
-        )
-
-    return queryset.filter(
-        Q(treatment_plant_id=assigned)
-        | Q(treatment_plant__isnull=True)
-    )""",
+    return queryset""",
 )
 
 # Pass plant_id through nested queryset helpers where _scope_queryset is called

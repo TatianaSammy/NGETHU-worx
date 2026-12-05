@@ -133,7 +133,6 @@ document.addEventListener('DOMContentLoaded', () => {
     function clearCredentials() {
         usernameInput.value = '';
         passwordInput.value = '';
-        usernameInput.setAttribute('readonly', '');
         passwordInput.setAttribute('readonly', '');
         passwordWasActivated = false;
         passwordInput.type = 'password';
@@ -297,10 +296,6 @@ document.addEventListener('DOMContentLoaded', () => {
     updateNetworkStatus();
     window.addEventListener('online', updateNetworkStatus);
     window.addEventListener('offline', updateNetworkStatus);
-
-    usernameInput.addEventListener('focus', () => {
-        usernameInput.removeAttribute('readonly');
-    });
 
     usernameInput.addEventListener('input', () => {
         usernameInput.value = usernameInput.value.slice(0, maxUsernameLength).toUpperCase();

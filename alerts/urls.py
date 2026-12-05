@@ -13,6 +13,8 @@ from .viewsets import (
     AlarmAcknowledgmentViewSet,
     AlertLogViewSet,
     UserAlertPreferenceViewSet,
+    VoiceSettingViewSet,
+    voice_setting_preview,
 )
 
 app_name = "alerts"
@@ -24,6 +26,7 @@ router.register(r"configs", AlertConfigViewSet, basename="alert-config")
 router.register(r"templates", AlertTemplateViewSet, basename="alert-template")
 router.register(r"categories", AlertCategoryViewSet, basename="alert-category")
 router.register(r"voice-alerts", VoiceAlertViewSet, basename="voice-alert")
+router.register(r"voice-settings", VoiceSettingViewSet, basename="voice-setting")
 router.register(r"acknowledgments", AlarmAcknowledgmentViewSet, basename="alarm-acknowledgment")
 router.register(r"logs", AlertLogViewSet, basename="alert-log")
 router.register(r"preferences", UserAlertPreferenceViewSet, basename="user-alert-preference")
@@ -31,6 +34,7 @@ router.register(r"preferences", UserAlertPreferenceViewSet, basename="user-alert
 urlpatterns = [
     # ---------------- Dashboard ----------------
     path("", DashboardView.as_view(), name="dashboard"),
+    path("voice-settings/preview/", voice_setting_preview, name="voice-setting-preview"),
     # ---------------- REST API ----------------
     path("api/", include(router.urls)),
     # ---------------- Registry Views ----------------

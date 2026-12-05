@@ -12,6 +12,7 @@ labels:
 resources:
   - namespace.yaml
   - serviceaccount.yaml
+  - monitoring-rbac.yaml
   - configmap.yaml
   - pgbouncer-configmap.yaml
   - pvc.yaml

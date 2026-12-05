@@ -16,7 +16,7 @@ from django.urls import reverse
 from django.utils.safestring import mark_safe
 
 from core.models import Section
-from core.plant_section_scope import object_in_scope, scoped_queryset, section_scope_q, user_plant_section
+from core.plant_section_scope import object_in_scope, scoped_queryset, section_belongs_to_plant, section_scope_q, user_plant_section
 from t.models import TreatmentPlant
 from .models import (
     ShiftSectionRequirement,
@@ -474,28 +474,19 @@ class ShiftSupervisorAdminForm(forms.ModelForm):
             if actor_plant_id != plant_id:
                 plant_id = None
 
-        self.fields["treatment_plant"].widget.attrs["data-supervisor-options-url"] = reverse("sc:roster-supervisor-options")
-        self.fields["shift"].required = False
         self.fields["section"].required = True
+        self.fields["section"].disabled = False
+        self.fields["section"].label = "Section"
+        self.fields["section"].help_text = "Select the section first to load eligible staff members in that section."
 
-        self.fields["shift"].queryset = Shift.objects.filter(
-            is_deleted=False,
-            treatment_plant_id=plant_id,
-            section_requirements__section__is_active=True,
-        ).filter(
-            section_scope_q("section_requirements__section__treatment_plant_id", plant_id)
-        ).distinct().order_by("start_time", "name") if plant_id else Shift.objects.none()
+        section_queryset = self.fields["section"].queryset.filter(is_active=True)
+        if plant_id:
+            section_queryset = section_queryset.filter(section_scope_q("treatment_plant_id", plant_id))
+        else:
+            section_queryset = section_queryset.none()
         if self.request_user and not self.request_user.is_superuser:
-            self.fields["shift"].queryset = self.fields["shift"].queryset.filter(
-                section_requirements__section_id=actor_section_id,
-            ).distinct()
-
-        shift_id = None
-        if self.is_bound:
-            shift_value = self.data.get("shift")
-            shift_id = int(shift_value) if str(shift_value or "").isdecimal() else None
-        elif self.instance and getattr(self.instance, "shift_id", None):
-            shift_id = self.instance.shift_id
+            section_queryset = section_queryset.filter(pk=actor_section_id)
+        self.fields["section"].queryset = section_queryset.order_by("name")
 
         section_id = None
         if self.is_bound:
@@ -503,23 +494,14 @@ class ShiftSupervisorAdminForm(forms.ModelForm):
             section_id = int(section_value) if str(section_value or "").isdecimal() else None
         elif self.instance and getattr(self.instance, "section_id", None):
             section_id = self.instance.section_id
+        elif self.instance and getattr(self.instance, "user_id", None) and self.instance.user:
+            section_id = self.instance.user.section_id
 
-        section_queryset = self.fields["section"].queryset.filter(is_active=True)
-        if plant_id:
-            section_queryset = section_queryset.filter(section_scope_q("treatment_plant_id", plant_id))
-        if shift_id:
-            section_queryset = section_queryset.filter(shift_requirements__shift_id=shift_id).distinct()
-        elif not plant_id:
-            section_queryset = section_queryset.none()
-        if self.request_user and not self.request_user.is_superuser:
-            section_queryset = section_queryset.filter(pk=actor_section_id)
-        self.fields["section"].queryset = section_queryset.order_by("name")
-
-        user_qs = self.fields["user"].queryset.filter(is_active=True)
-        if plant_id and section_id:
+        user_qs = self.fields["user"].queryset.filter(is_active=True, section__is_active=True)
+        if plant_id and section_id and section_queryset.filter(pk=section_id).exists():
             user_qs = user_qs.filter(
-                Q(is_superuser=True)
-                | Q(assigned_treatment_plant_id=plant_id, section_id=section_id)
+                Q(is_superuser=True) | Q(assigned_treatment_plant_id=plant_id),
+                section_id=section_id,
             )
         else:
             user_qs = user_qs.none()
@@ -529,6 +511,32 @@ class ShiftSupervisorAdminForm(forms.ModelForm):
                 section_id=actor_section_id,
             )
         self.fields["user"].queryset = user_qs.order_by("username")
+
+    def clean(self):
+        cleaned_data = super().clean()
+        user = cleaned_data.get("user")
+        plant = cleaned_data.get("treatment_plant")
+        section = cleaned_data.get("section")
+        if not section or not section.is_active:
+            self.add_error("section", "Select an active section first.")
+            return cleaned_data
+
+        if plant and not section_belongs_to_plant(section, plant.pk):
+            self.add_error("section", "The selected section does not belong to the selected treatment plant.")
+            return cleaned_data
+
+        if not user:
+            return cleaned_data
+
+        if not user.section_id or user.section_id != section.pk:
+            self.add_error("user", "The selected user does not belong to the chosen section.")
+            return cleaned_data
+
+        if not user.is_superuser and user.assigned_treatment_plant_id != (plant.pk if plant else None):
+            self.add_error("user", "The user's assigned treatment plant does not match this designation.")
+            return cleaned_data
+
+        return cleaned_data
 
 
 @admin.register(ShiftSupervisor)
@@ -546,20 +554,14 @@ class ShiftSupervisorAdmin(SCScopedAdminMixin, admin.ModelAdmin):
     list_display = (
         "user",
         "treatment_plant",
-        "shift",
         "section",
         "is_active",
-        "week_start",
-        "week_end",
-        "designated_by",
     )
 
     list_filter = (
         "is_active",
         "treatment_plant",
-        "shift",
         "section",
-        ("week_start", DateFieldListFilter),
     )
 
     search_fields = (
@@ -567,7 +569,6 @@ class ShiftSupervisorAdmin(SCScopedAdminMixin, admin.ModelAdmin):
         "user__first_name",
         "user__last_name",
         "treatment_plant__name",
-        "shift__name",
         "section__name",
         "section__code",
     )
@@ -575,30 +576,15 @@ class ShiftSupervisorAdmin(SCScopedAdminMixin, admin.ModelAdmin):
     list_select_related = (
         "user",
         "treatment_plant",
-        "shift",
         "section",
-        "designated_by",
     )
 
     fieldsets = (
-        ("Standing Designation", {
-            "fields": (("treatment_plant", "shift", "section"), "user", "is_active"),
-            "description": "Standing (permanent) supervisor designation. Leave week fields blank.",
-        }),
-        ("Weekly Roster Override", {
-            "fields": (("week_start", "week_end"), "designated_by"),
-            "classes": ("collapse",),
-            "description": "Set week_start/week_end to create a weekly roster designation.",
+        ("Section Supervisor Pool", {
+            "fields": ("treatment_plant", "section", "user", "is_active"),
+            "description": "Select the treatment plant and section first, then choose a user from that section. Supervisors rotate dynamically across all shifts.",
         }),
     )
-
-    def save_model(self, request, obj, form, change):
-        if obj.week_start and (not change or not obj.designated_by_id):
-            obj.designated_by = request.user
-        super().save_model(request, obj, form, change)
-
-    class Media:
-        js = ("sc/js/shift_supervisor_admin.js",)
 
 
 class AnnualLeaveAdminForm(forms.ModelForm):
@@ -800,19 +786,20 @@ class WeeklyShiftTeamAdmin(SCScopedAdminMixin, ReadOnlyAdmin):
         "shift",
         "section",
         "treatment_plant_name",
+        "supervisor",
         "member_count",
         "is_reconciled",
     )
     list_filter = ("is_reconciled", "shift__treatment_plant", "section", "week_start")
-    search_fields = ("shift__name", "section__name", "duty_roster__treatment_plant__name")
+    search_fields = ("shift__name", "section__name", "duty_roster__treatment_plant__name", "supervisor__username")
     readonly_fields = (
         "duty_roster", "shift", "section", "week_start", "week_end",
-        "members_list", "is_reconciled", "updated_at",
+        "supervisor", "supervisor_designated_by", "members_list", "is_reconciled", "updated_at",
     )
 
     def get_queryset(self, request):
         return super().get_queryset(request).select_related(
-            "duty_roster__treatment_plant", "shift", "section"
+            "duty_roster__treatment_plant", "shift", "section", "supervisor", "supervisor_designated_by"
         ).prefetch_related("members")
 
     def treatment_plant_name(self, obj):

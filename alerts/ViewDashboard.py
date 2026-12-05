@@ -239,6 +239,20 @@ class DashboardView(WanjalaMixin, View):
         except Exception:
             entries = []
 
+        recent_voice_alerts = []
+        for va in VoiceAlert.objects.exclude(audio_file="").order_by("-created_at")[:8]:
+            try:
+                audio_url = va.audio_file.url if va.audio_file else ""
+            except Exception:
+                audio_url = ""
+            if audio_url:
+                recent_voice_alerts.append({
+                    "id": va.pk,
+                    "title": va.title or "Voice Alert",
+                    "audio_url": audio_url,
+                    "created_at": timezone.localtime(va.created_at).strftime("%Y-%m-%d %H:%M"),
+                })
+
         return {
             "dashboard_title": "Alert Center",
             "dashboard_subtitle": f"Plant-scoped alert lifecycle · {period_days}d",
@@ -247,6 +261,7 @@ class DashboardView(WanjalaMixin, View):
             "plant": plant,
             "kpis": kpis,
             "recent_alerts": recent,
+            "recent_voice_alerts": recent_voice_alerts,
             "charts_json": json.dumps(charts_payload, cls=DjangoJSONEncoder, default=str),
             "dashboard_json_payload": charts_payload,
             "pending_voice": pending_voice,

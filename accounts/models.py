@@ -12,7 +12,6 @@ from django.contrib.auth.models import (
     Group,
     Permission,
 )
-from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.validators import EmailValidator
 from django.db import (
@@ -42,30 +41,10 @@ def get_config():
     """
 
     try:
-        config = cache.get("system_configuration")
-
-        if config:
-            return config
-
         from core.models import SystemConfiguration
-
-        config = (
-            SystemConfiguration.objects
-            .only(
-                "email_domain",
-                "password_expire_days",
-            )
-            .filter(pk=1)
-            .first()
-        )
-
-        cache.set(
-            "system_configuration",
-            config,
-            timeout=300,
-        )
-
-        return config
+        # Use the singleton's cache so configuration changes made in admin
+        # take effect immediately instead of remaining stale for five minutes.
+        return SystemConfiguration.current()
 
     except Exception as exc:
         logger.exception(
@@ -316,6 +295,12 @@ class CustomUser(
         default=timezone.now
     )
 
+    must_change_password = models.BooleanField(
+        default=True,
+        db_index=True,
+        help_text="Require the user to choose a new password before accessing the application.",
+    )
+
     deactivated_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -501,6 +486,13 @@ class CustomUser(
     # SAVE
     # ======================================================
     def save(self, *args, **kwargs):
+        update_fields = kwargs.get("update_fields")
+        if self._password is not None and update_fields is not None:
+            kwargs["update_fields"] = set(update_fields) | {
+                "password_last_set",
+                "must_change_password",
+            }
+
         if self.is_superuser:
             self.is_staff = True
 
@@ -532,9 +524,37 @@ class CustomUser(
         self.password_last_set = (
             timezone.now()
         )
+        self.must_change_password = True
+
+    def require_password_change(self):
+        config = get_config()
+        if self.is_superuser and not getattr(
+            config, "password_policy_apply_to_superusers", False
+        ):
+            return False
+
+        if (
+            getattr(config, "require_password_change_on_login", True)
+            and self.must_change_password
+        ):
+            return True
+        if not getattr(config, "password_expiry_enabled", True):
+            return False
+        try:
+            return self.is_password_expired()
+        except Exception:
+            logger.exception("Unable to evaluate password expiry for user=%s", self.username)
+            return True
 
     def is_password_expired(self):
         config = get_config()
+
+        if self.is_superuser and not getattr(
+            config, "password_policy_apply_to_superusers", False
+        ):
+            return False
+        if not getattr(config, "password_expiry_enabled", True):
+            return False
 
         days = (
             getattr(
@@ -542,8 +562,11 @@ class CustomUser(
                 "password_expire_days",
                 None,
             )
-            or 90
+            or 30
         )
+
+        if not self.password_last_set:
+            return False
 
         return (
             timezone.now()

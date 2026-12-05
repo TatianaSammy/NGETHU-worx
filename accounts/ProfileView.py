@@ -168,10 +168,15 @@ class ProfileView(
         now = now or timezone.now()
         if configuration is None:
             configuration = SystemConfiguration.current()
-        expiry_days = configuration.password_expire_days if configuration else 90
+        expiry_applies = bool(
+            configuration
+            and configuration.password_expiry_enabled
+            and (not user.is_superuser or configuration.password_policy_apply_to_superusers)
+        )
+        expiry_days = configuration.password_expire_days if configuration else 30
         password_expiry = (
             user.password_last_set + timezone.timedelta(days=expiry_days)
-            if user.password_last_set
+            if expiry_applies and user.password_last_set
             else None
         )
         return {
@@ -917,7 +922,8 @@ class SystemConfigurationView(
     template_name = "accounts/dashboard.html"
 
     def get(self, request, *args, **kwargs):
-        return redirect(f"{reverse_lazy('accounts:dashboard')}#config-tab")
+        configuration = SystemConfiguration.current()
+        return redirect("admin:core_systemconfiguration_change", configuration.pk)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)

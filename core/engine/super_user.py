@@ -98,7 +98,18 @@ class SuperUserEngine:
 
     @classmethod
     def bypass_password_expiry(cls, user) -> bool:
-        return cls.is_superuser(user)
+        if not cls.is_superuser(user):
+            return False
+        try:
+            from core.models import SystemConfiguration
+
+            config = SystemConfiguration.current()
+            return not (
+                config.password_expiry_enabled
+                and config.password_policy_apply_to_superusers
+            )
+        except Exception:
+            return True
 
     @classmethod
     def bypass_password_history(cls, user) -> bool:
@@ -192,7 +203,7 @@ class SuperUserEngine:
             "bypass_dashboard_mapping": True,
             "bypass_session_limit": True,
             "bypass_idle_timeout": True,
-            "bypass_password_expiry": True,
+            "bypass_password_expiry": cls.bypass_password_expiry(user),
             "bypass_password_history": True,
             "bypass_mfa": True,
             "bypass_risk_engine": True,

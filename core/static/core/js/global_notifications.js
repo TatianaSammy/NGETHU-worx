@@ -17,10 +17,24 @@
         refreshTimer: null,
         initialized: false,
         autoVoicePlayed: new Set(),
+        spokenSignatures: new Map(),
         pendingVoice: [],
         voiceQueue: Promise.resolve(),
         acknowledgementsInFlight: new Set(),
         feedLoaded: false,
+        voiceSettings: {
+            enabled: true,
+            engine_mode: "offline_espeak",
+            language: "en-gb",
+            voice_gender: "female",
+            voice_variant: "f3",
+            browser_voice_name: "",
+            speech_rate: 0.88,
+            speech_pitch: 0.96,
+            volume: 1.0,
+            play_chime: true,
+            speech_prefix: ""
+        },
         userId: String(container.dataset.userId || "anonymous"),
         fetchUrl: container.dataset.feedUrl || "/accounts/notifications/",
         ackUrlTemplate: container.dataset.ackUrl || "/ca/notifications/__ID__/ack/",
@@ -42,6 +56,8 @@
         },
 
         csrfToken() {
+            const formToken = container.querySelector('[name="csrfmiddlewaretoken"]');
+            if (formToken && formToken.value) return formToken.value;
             const part = document.cookie.split(";").map(value => value.trim()).find(value => value.startsWith("csrftoken="));
             return part ? decodeURIComponent(part.slice("csrftoken=".length)) : "";
         },
@@ -72,24 +88,27 @@
                 if (!response.ok) throw new Error("Notification feed returned HTTP " + response.status);
                 const data = await response.json();
                 if (!data || !Array.isArray(data.alerts)) return;
+                if (data.voice_settings && typeof data.voice_settings === "object") {
+                    this.voiceSettings = Object.assign({}, this.voiceSettings, data.voice_settings);
+                }
                 const knownAlerts = new Map(this.alerts.map(alert => [String(alert.id), alert]));
                 this.alerts = data.alerts;
                 this.renderDropdown(data.alerts, Number(data.unread_count || 0));
                 this.updateBadge(Number(data.unread_count || 0));
-                data.alerts.forEach(alert => {
-                    if (
-                        alert.auto_voice
-                        && (alert.voice_url || alert.message)
-                        && !alert.acknowledged
-                        && (
-                            !this.feedLoaded
-                            ||
-                            !knownAlerts.has(String(alert.id))
-                            || !knownAlerts.get(String(alert.id)).voice_url
-                            || !knownAlerts.get(String(alert.id)).auto_voice
-                        )
-                    ) this.requestAutoVoice(alert.id, alert.voice_url, false, alert.message);
-                });
+                if (this.voiceSettings.enabled !== false) {
+                    data.alerts.forEach(alert => {
+                        if (
+                            alert.auto_voice
+                            && (alert.voice_url || alert.message)
+                            && !alert.acknowledged
+                            && (
+                                !this.feedLoaded
+                                || !knownAlerts.has(String(alert.id))
+                                || !knownAlerts.get(String(alert.id)).auto_voice
+                            )
+                        ) this.requestAutoVoice(alert.id, alert.voice_url, false, alert.message);
+                    });
+                }
                 this.feedLoaded = true;
                 const status = dropdown.querySelector(".notification-status");
                 if (status) status.hidden = true;
@@ -152,7 +171,9 @@
                     <div class="notification-item-actions">${voiceBtn}${open}${ack}</div>
                 </li>`;
             }).join("");
-            dropdown.innerHTML = `<li class="notification-header" role="presentation"><span><i class="fa-solid fa-bell" aria-hidden="true"></i> Notifications</span><span class="notification-unread-count">${unreadCount} unread</span><span aria-label="Voice notifications enabled" style="font-size:11px;font-weight:700;color:#075985">Voice on</span></li>${rows || '<li class="notification-empty" role="presentation">You are all caught up.</li>'}<li class="notification-status" role="status" aria-live="polite" hidden></li>`;
+            const voiceStatusLabel = this.voiceSettings && this.voiceSettings.enabled === false ? "Voice muted" : "Voice on";
+            const voiceStatusColor = this.voiceSettings && this.voiceSettings.enabled === false ? "#94a3b8" : "#075985";
+            dropdown.innerHTML = `<li class="notification-header" role="presentation"><span><i class="fa-solid fa-bell" aria-hidden="true"></i> Notifications</span><span class="notification-unread-count">${unreadCount} unread</span><span aria-label="${voiceStatusLabel}" style="font-size:11px;font-weight:700;color:${voiceStatusColor}">${voiceStatusLabel}</span></li>${rows || '<li class="notification-empty" role="presentation">You are all caught up.</li>'}<li class="notification-status" role="status" aria-live="polite" hidden></li>`;
         },
 
         async ack(alertId, button, destination = "") {
@@ -177,11 +198,28 @@
                     headers: {
                         "X-CSRFToken": this.csrfToken(),
                         "X-Requested-With": "XMLHttpRequest",
+                        "Accept": "application/json",
                         "Content-Type": "application/x-www-form-urlencoded"
                     },
                     body: "alert_id=" + encodeURIComponent(alertId)
                 });
-                const data = await response.json();
+                const responseText = await response.text();
+                let data;
+                try {
+                    data = responseText ? JSON.parse(responseText) : {};
+                } catch (_) {
+                    if (response.redirected) {
+                        const redirectedUrl = new URL(response.url, window.location.origin);
+                        if (redirectedUrl.origin === window.location.origin) {
+                            window.location.assign(redirectedUrl.href);
+                            return;
+                        }
+                    }
+                    throw new Error(`The server returned an unexpected response (HTTP ${response.status}). Refresh the page and try again.`);
+                }
+                if (!data || typeof data !== "object") {
+                    throw new Error(`The server returned an unexpected response (HTTP ${response.status}). Refresh the page and try again.`);
+                }
                 if (!response.ok || !data.success) throw new Error(data.error || "Could not acknowledge notification.");
                 const destinationUrl = this.safeUrl(data.redirect_url) || this.safeUrl(destination);
                 if (window.speechSynthesis) window.speechSynthesis.cancel();
@@ -222,12 +260,39 @@
             this.updateBadge(unread);
         },
 
+        _speechSignature(url, text) {
+            const cleanUrl = this.voiceRequestUrl(url) || "";
+            const cleanText = String(text || "").trim().replace(/\s+/g, " ").toLowerCase();
+            return cleanText || cleanUrl;
+        },
+
+        _isRecentDuplicateSpeech(sig, nowMs = Date.now()) {
+            if (!sig) return false;
+            for (const [key, ts] of this.spokenSignatures.entries()) {
+                if (nowMs - ts > 25000) this.spokenSignatures.delete(key);
+            }
+            const lastTs = this.spokenSignatures.get(sig);
+            return typeof lastTs === "number" && (nowMs - lastTs) < 25000;
+        },
+
         requestAutoVoice(alertId, url, repeat, text) {
+            const vs = this.voiceSettings || {};
+            if (vs.engine_mode === "offline_espeak" && !this.voiceRequestUrl(url)) {
+                return;
+            }
             if (!url && !text) return;
             const id = String(alertId);
+            const sig = this._speechSignature(url, text);
             const alreadyPending = this.pendingVoice.some(item => item.id === id);
+            if (!repeat && this._isRecentDuplicateSpeech(sig)) {
+                this.autoVoicePlayed.add(id);
+                return;
+            }
             if (repeat || (!this.autoVoicePlayed.has(id) && !alreadyPending)) {
-                if (!repeat) this.autoVoicePlayed.add(id);
+                if (!repeat) {
+                    this.autoVoicePlayed.add(id);
+                    if (sig) this.spokenSignatures.set(sig, Date.now());
+                }
                 this.queueVoice(url, id, text);
             }
         },
@@ -253,6 +318,9 @@
         },
 
         playChime() {
+            if (this.voiceSettings && (this.voiceSettings.play_chime === false || Number(this.voiceSettings.volume) === 0)) {
+                return;
+            }
             try {
                 const Audio = window.AudioContext || window.webkitAudioContext;
                 if (!Audio) return;
@@ -278,7 +346,7 @@
 
             const self = this;
             function connect() {
-                if (self._wsStopped || document.hidden || !navigator.onLine) return;
+                if (self._wsStopped || document.hidden) return;
                 clearTimeout(self._wsRetryTimer);
                 const scheme = location.protocol === "https:" ? "wss:" : "ws:";
                 let ws;
@@ -373,7 +441,7 @@
                 };
             }
             function scheduleReconnect() {
-                if (self._wsStopped || document.hidden || !navigator.onLine) return;
+                if (self._wsStopped || document.hidden) return;
                 clearTimeout(self._wsRetryTimer);
                 self._wsRetryTimer = window.setTimeout(connect, self._wsRetryDelay);
                 self._wsRetryDelay = Math.min(self._wsRetryDelay * 2, 30000);
@@ -395,20 +463,34 @@
         },
 
         async _playVoice(value, fallbackText = "") {
-            const requestUrl = this.voiceRequestUrl(value);
+            const vs = this.voiceSettings || {};
+            const useBrowserOnly = vs.engine_mode === "browser_only";
+            const useOfflineServerOnly = vs.engine_mode === "offline_espeak";
+            const requestUrl = useBrowserOnly ? "" : this.voiceRequestUrl(value);
+            const rawVolume = Number(vs.volume);
+            const targetVolume = Number.isFinite(rawVolume) ? Math.max(0, Math.min(1, rawVolume)) : 1.0;
             let objectUrl = "";
             if (requestUrl) {
                 try {
+                    if (this._currentVoiceAudio) {
+                        try { this._currentVoiceAudio.pause(); } catch (_) {}
+                    }
                     const response = await fetch(requestUrl, {
                         credentials: "same-origin",
                         cache: "no-store",
                         headers: { "Cache-Control": "no-cache" }
                     });
                     if (!response.ok) throw new Error("Voice audio returned HTTP " + response.status);
-                    objectUrl = URL.createObjectURL(await response.blob());
+                    const rawBlob = await response.blob();
+                    const inferredMime = (!rawBlob.type || rawBlob.type === "application/octet-stream")
+                        ? (requestUrl.toLowerCase().includes(".wav") ? "audio/wav" : "audio/mpeg")
+                        : rawBlob.type;
+                    const audioBlob = rawBlob.type === inferredMime ? rawBlob : new Blob([rawBlob], { type: inferredMime });
+                    objectUrl = URL.createObjectURL(audioBlob);
                     const played = await new Promise((resolve, reject) => {
                         const audio = new Audio();
                         audio.preload = "auto";
+                        audio.volume = targetVolume;
                         audio.src = objectUrl;
                         this._currentVoiceAudio = audio;
                         const timeout = window.setTimeout(() => resolve(false), 90000);
@@ -426,10 +508,18 @@
                     });
                     if (played) return true;
                 } catch (error) {
-                    console.info("[VoiceAlert] Audio playback failed; trying browser speech:", error);
+                    console.info("[VoiceAlert] Offline audio playback deferred or failed:", error);
+                } finally {
+                    if (objectUrl) {
+                        URL.revokeObjectURL(objectUrl);
+                        objectUrl = "";
+                    }
                 }
             }
-            if (objectUrl) URL.revokeObjectURL(objectUrl);
+            if (useOfflineServerOnly) {
+                // Never toggle to Windows/browser speechSynthesis while single-voice offline mode is active.
+                return false;
+            }
             const spoken = await this._speakText(fallbackText);
             const status = dropdown.querySelector(".notification-status");
             if (status && spoken) status.hidden = true;
@@ -440,22 +530,103 @@
             return spoken;
         },
 
-        _speakText(value) {
-            const text = String(value || "").trim();
-            if (!text || !window.speechSynthesis || !window.SpeechSynthesisUtterance) {
-                return Promise.resolve(false);
+        async _getSpeechVoices(synth) {
+            let voices = synth.getVoices ? synth.getVoices() : [];
+            if (voices.length || typeof synth.addEventListener !== "function") return voices;
+            await new Promise(resolve => {
+                let done = false;
+                const finish = () => {
+                    if (done) return;
+                    done = true;
+                    synth.removeEventListener("voiceschanged", onChanged);
+                    resolve();
+                };
+                const onChanged = () => finish();
+                synth.addEventListener("voiceschanged", onChanged);
+                window.setTimeout(finish, 250);
+            });
+            return synth.getVoices ? synth.getVoices() : [];
+        },
+
+        _pickOfflineVoice(voices, preferLocal = false) {
+            if (!Array.isArray(voices) || !voices.length) return null;
+            const vs = this.voiceSettings || {};
+            const exactName = String(vs.browser_voice_name || "").trim();
+            if (exactName) {
+                const exact = voices.find(v => v.name === exactName);
+                if (exact && (!preferLocal || exact.localService)) return exact;
             }
-            return new Promise(resolve => {
+            const langCode = String(vs.language || "en").split("-")[0].toLowerCase();
+            const langRe = new RegExp("^" + langCode.replace(/[^a-z]/g, "") + "\\b", "i");
+            const gender = String(vs.voice_gender || "auto").toLowerCase();
+            const genderHints = gender === "female"
+                ? /female|zira|hazel|susan|aria|jenny|sonia|libby|samantha|victoria|karen|serena|fiona|moira|tessa/i
+                : (gender === "male" ? /male|david|mark|george|ryan|guy|daniel|arthur|alex|oliver|thomas/i : null);
+            const pool = preferLocal || !navigator.onLine ? voices.filter(v => v.localService) : voices;
+            const searchSet = pool.length ? pool : voices;
+            if (genderHints) {
+                const langAndGender = searchSet.find(v => langRe.test(v.lang || "") && genderHints.test(v.name || ""));
+                if (langAndGender) return langAndGender;
+                const anyGender = searchSet.find(v => genderHints.test(v.name || ""));
+                if (anyGender) return anyGender;
+            }
+            const exactLang = searchSet.find(v => (v.lang || "").toLowerCase() === String(vs.language || "").toLowerCase());
+            if (exactLang) return exactLang;
+            const baseLang = searchSet.find(v => langRe.test(v.lang || ""));
+            if (baseLang) return baseLang;
+            return searchSet.find(v => /^en\b/i.test(v.lang || "")) || searchSet[0];
+        },
+
+        async _speakText(value, preferLocal = !navigator.onLine) {
+            const vs = this.voiceSettings || {};
+            const rawText = String(value || "").trim();
+            const prefix = String(vs.speech_prefix || "").trim();
+            const text = (prefix && rawText && !rawText.toLowerCase().startsWith(prefix.toLowerCase()))
+                ? `${prefix} ${rawText}`
+                : rawText;
+            if (!text || !window.speechSynthesis || !window.SpeechSynthesisUtterance) {
+                return false;
+            }
+            const synth = window.speechSynthesis;
+            const voices = await this._getSpeechVoices(synth);
+            const rawRate = Number(vs.speech_rate);
+            const rawPitch = Number(vs.speech_pitch);
+            const rawVol = Number(vs.volume);
+            const speechRate = Number.isFinite(rawRate) ? Math.max(0.5, Math.min(2.0, rawRate)) : 1.0;
+            const speechPitch = Number.isFinite(rawPitch) ? Math.max(0.1, Math.min(2.0, rawPitch)) : 1.0;
+            const speechVolume = Number.isFinite(rawVol) ? Math.max(0.0, Math.min(1.0, rawVol)) : 1.0;
+            const runOnce = useLocalOnly => new Promise(resolve => {
                 try {
+                    if (synth.paused) {
+                        try { synth.resume(); } catch (_) {}
+                    }
                     const utterance = new SpeechSynthesisUtterance(text);
-                    const synth = window.speechSynthesis;
+                    const chosen = this._pickOfflineVoice(voices, useLocalOnly);
+                    if (chosen) {
+                        utterance.voice = chosen;
+                        if (chosen.lang) utterance.lang = chosen.lang;
+                    } else {
+                        utterance.lang = vs.language || "en-GB";
+                    }
+                    utterance.rate = speechRate;
+                    utterance.pitch = speechPitch;
+                    utterance.volume = speechVolume;
                     let finished = false;
+                    let started = false;
                     const timeout = window.setTimeout(() => finish(false), 45000);
+                    const startGuard = window.setTimeout(() => {
+                        if (!started) finish(false);
+                    }, 1200);
                     const finish = result => {
                         if (finished) return;
                         finished = true;
                         window.clearTimeout(timeout);
+                        window.clearTimeout(startGuard);
                         resolve(result);
+                    };
+                    utterance.onstart = () => {
+                        started = true;
+                        window.clearTimeout(startGuard);
                     };
                     utterance.onend = () => finish(true);
                     utterance.onerror = () => finish(false);
@@ -465,6 +636,16 @@
                     resolve(false);
                 }
             });
+
+            const spoken = await runOnce(preferLocal);
+            if (spoken) return true;
+            // If default/online voice failed (e.g. offline OS network), reset and
+            // retry once with a strictly local offline voice.
+            if (!preferLocal) {
+                try { synth.cancel(); } catch (_) {}
+                return runOnce(true);
+            }
+            return false;
         },
 
         scheduleRefresh() {
@@ -492,7 +673,10 @@
             window.setInterval(() => {
                 if (!document.hidden) this.fetchNotifications();
             }, 30000);
-            btn.addEventListener("click", () => this.fetchNotifications());
+            btn.addEventListener("click", () => {
+                this.unlockVoicePlayback();
+                this.fetchNotifications();
+            });
             dropdown.addEventListener("click", event => {
                 const voiceBtn = event.target.closest("[data-notification-voice]");
                 if (voiceBtn) {
@@ -500,18 +684,18 @@
                     const src = voiceBtn.dataset.notificationVoice;
                     const text = voiceBtn.dataset.notificationVoiceText || "";
                     if (!src && !text) return;
+                    if (this._currentVoiceAudio) {
+                        try { this._currentVoiceAudio.pause(); } catch (_) {}
+                    }
+                    if (window.speechSynthesis) {
+                        try { window.speechSynthesis.cancel(); } catch (_) {}
+                    }
                     const icon = voiceBtn.querySelector("i");
                     if (icon) icon.className = "fa-solid fa-spinner fa-spin";
                     const resetIcon = () => {
                         if (icon) icon.className = "fa-solid fa-volume-high";
                     };
-
-                    const playback = this._playVoice(src, text);
-                    if (this._currentVoiceAudio) {
-                        this._currentVoiceAudio.addEventListener("ended", resetIcon, { once: true });
-                        this._currentVoiceAudio.addEventListener("pause", resetIcon, { once: true });
-                    }
-                    playback.finally(resetIcon);
+                    this._playVoice(src, text).finally(resetIcon);
                     return;
                 }
                 const button = event.target.closest("[data-notification-ack]");

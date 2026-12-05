@@ -135,7 +135,6 @@ def specification_qs(model) -> QuerySet:
         .select_related(
             "chemical",
             "method",
-            "treatment_plant",
         )
         .prefetch_related(
             "remarks",
@@ -451,10 +450,9 @@ CHECKLIST_BASE_CONFIG = {
         "chemical_analysis_request__batch__batch_number",
     ],
     "filter_fields": [
-        "grade",
-        "country_of_origin",
         "chemical",
         "chemical_analysis_request",
+        "records_verified",
         "completed",
     ],
     "ordering": [
@@ -1282,7 +1280,6 @@ EXPORT_CONFIG = {
             "method",
             "is_required",
             "version",
-            "treatment_plant",
         ],
     },
     "ChemicalBatch": {
@@ -1436,12 +1433,7 @@ EXPORT_CONFIG = {
         "columns": [
             "chemical",
             "chemical_analysis_request",
-            "grade",
-            "manufacture_date",
-            "expiry_date",
-            "storage_conditions",
-            "net_weight",
-            "country_of_origin",
+            "records_verified",
             "sampled_by",
             "requested_by",
             "completed",
@@ -1525,7 +1517,6 @@ MODEL_CONFIGS = {
         "filter_fields": [
             "chemical",
             "method",
-            "treatment_plant",
             "is_required",
             "version",
         ],
@@ -1537,7 +1528,6 @@ MODEL_CONFIGS = {
         "select_related": [
             "chemical",
             "method",
-            "treatment_plant",
         ],
         "prefetch_related": [
             "remarks",
@@ -1676,14 +1666,7 @@ MODEL_CONFIGS = {
     },
     "ChecklistForWaterTreatmentChemicalAnalysis": {
         **CHECKLIST_BASE_CONFIG,
-        "inline_edit_fields": [
-            "grade",
-            "country_of_origin",
-            "manufacture_date",
-            "expiry_date",
-            "storage_conditions",
-            "net_weight",
-        ],
+        "inline_edit_fields": ["records_verified"],
         "bulk_actions": {
             "complete": True,
             "reopen": True,

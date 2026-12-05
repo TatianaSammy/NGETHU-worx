@@ -37,6 +37,7 @@ AlarmAcknowledgment = get_model("AlarmAcknowledgment")
 AlertLog = get_model("AlertLog")
 UserAlertPreference = get_model("UserAlertPreference")
 VoiceAlert = get_model("VoiceAlert")
+VoiceSetting = get_model("VoiceSetting")
 
 
 # ==========================================================
@@ -52,6 +53,7 @@ ICONS = {
     "AlertLog": "scroll",
     "UserAlertPreference": "sliders-h",
     "VoiceAlert": "volume-high",
+    "VoiceSetting": "sliders",
 }
 
 
@@ -68,6 +70,7 @@ GROUPS = {
     "AlertLog": "audit",
     "UserAlertPreference": "users",
     "VoiceAlert": "voice",
+    "VoiceSetting": "voice",
 }
 
 
@@ -307,6 +310,15 @@ safe_register(
     ordering=["-created_at"],
     select_related=["alert_config", "alert_state", "speaker_user"],
     queryset_factory=voice_alert_qs,
+)
+
+safe_register(
+    VoiceSetting,
+    search_fields=["name", "user__username", "language", "voice_variant"],
+    filter_fields=["is_default", "is_active", "engine_mode", "language", "voice_gender"],
+    ordering=["-is_default", "name"],
+    select_related=["user"],
+    queryset_factory=pref_qs,
 )
 
 

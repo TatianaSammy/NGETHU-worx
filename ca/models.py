@@ -212,20 +212,19 @@ class ChemicalSpecification(models.Model):
     )
     version = models.PositiveSmallIntegerField(default=1)
     created_at = models.DateTimeField(auto_now_add=True)
-    treatment_plant = models.ForeignKey(TreatmentPlant, on_delete=models.CASCADE, related_name="chemical_specifications")
 
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["chemical", "parameter_name", "version", "treatment_plant"],
+                fields=["chemical", "parameter_name", "version"],
                 nulls_distinct=False,
-                name="ca_spec_version_plant_unique",
+                name="ca_spec_version_unique",
             ),
             models.UniqueConstraint(
-                fields=["chemical", "parameter_name", "treatment_plant"],
+                fields=["chemical", "parameter_name"],
                 condition=Q(is_active=True),
                 nulls_distinct=False,
-                name="ca_one_active_spec_per_plant",
+                name="ca_one_active_spec_per_param",
             ),
             models.CheckConstraint(
                 condition=Q(min_limit__isnull=True) | Q(max_limit__isnull=True) | Q(min_limit__lte=F("max_limit")),
@@ -243,7 +242,6 @@ class ChemicalSpecification(models.Model):
         queryset = queryset if queryset is not None else cls.objects.all()
         latest_version = cls.objects.filter(
             chemical_id=OuterRef("chemical_id"),
-            treatment_plant_id=OuterRef("treatment_plant_id"),
             parameter_name=OuterRef("parameter_name"),
         ).order_by("-version").values("version")[:1]
         return queryset.filter(is_active=True).annotate(_current_version=Subquery(latest_version)).filter(
@@ -262,20 +260,19 @@ class ChemicalSpecification(models.Model):
                 versioned_fields = (
                     "chemical_id", "parameter_name", "unit", "method_id",
                     "min_limit", "max_limit", "is_required", "is_active", "requires_instrument",
-                    "treatment_plant_id", "version",
+                    "version",
                 )
                 superseding = any(getattr(previous, field) != getattr(self, field) for field in versioned_fields)
                 if superseding:
                     type(self).objects.filter(pk=previous_pk).update(is_active=False)
         specification_versions = type(self).objects.select_for_update().filter(
             chemical_id=self.chemical_id,
-            treatment_plant_id=self.treatment_plant_id,
             parameter_name=self.parameter_name,
         )
         # A superseding specification must be numbered after the version it
         # replaces. That old row remains in the database for audit history,
         # so excluding its pk here would reuse its version and fail the
-        # (chemical, parameter, version, plant) uniqueness constraint.
+        # (chemical, parameter, version) uniqueness constraint.
         version_candidates = (
             specification_versions
             if superseding
@@ -305,134 +302,6 @@ class ChemicalSpecification(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValidationError("Chemical specification versions cannot be deleted.")
-
-
-class ChemicalMethodQualityPlan(models.Model):
-    """Plant scoped QC and interlaboratory decision settings for a method."""
-
-    class ConsensusRule(models.TextChoices):
-        EQUAL_LAB_MEAN = "EQUAL_LAB_MEAN", "Equal weight per laboratory"
-        POOLED_READINGS = "POOLED_READINGS", "Pool all numerical readings"
-        UNCERTAINTY_WEIGHTED = "UNCERTAINTY_WEIGHTED", "Inverse variance weighted laboratory means"
-
-    method = models.ForeignKey(
-        "analysis_methods.ChemicalAnalysisMethod",
-        on_delete=models.PROTECT,
-        related_name="ca_quality_plans",
-    )
-    treatment_plant = models.ForeignKey(
-        "t.TreatmentPlant",
-        on_delete=models.CASCADE,
-        null=True,
-        blank=True,
-        related_name="chemical_method_quality_plans",
-        help_text="Leave blank to provide a system-wide default for this method.",
-    )
-    version = models.PositiveSmallIntegerField(default=1)
-    is_active = models.BooleanField(default=True, db_index=True)
-    consensus_rule = models.CharField(max_length=24, choices=ConsensusRule.choices, default=ConsensusRule.EQUAL_LAB_MEAN)
-    interlab_tolerance_absolute = models.DecimalField(max_digits=24, decimal_places=10, null=True, blank=True)
-    interlab_tolerance_percent = models.DecimalField(max_digits=9, decimal_places=4, null=True, blank=True)
-    uncertainty_coverage_factor = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal("2"))
-    require_measurement_uncertainty = models.BooleanField(default=False)
-    require_reference_standard_lot = models.BooleanField(default=False)
-    require_reagent_lot_numbers = models.BooleanField(default=False)
-    change_reason = models.TextField(blank=True)
-    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="created_ca_quality_plans")
-    created_at = models.DateTimeField(default=timezone.now, db_index=True)
-
-    class Meta:
-        ordering = ["method__method", "treatment_plant__name", "-version"]
-        constraints = [
-            models.UniqueConstraint(fields=["method", "treatment_plant", "version"], nulls_distinct=False, name="ca_quality_plan_version_unique"),
-            models.CheckConstraint(condition=Q(version__gte=1), name="ca_quality_plan_version_positive"),
-            models.CheckConstraint(condition=Q(uncertainty_coverage_factor__gt=0), name="ca_quality_plan_k_positive"),
-            models.CheckConstraint(condition=Q(interlab_tolerance_absolute__isnull=True) | Q(interlab_tolerance_absolute__gte=0), name="ca_quality_abs_tol_nonnegative"),
-            models.CheckConstraint(condition=Q(interlab_tolerance_percent__isnull=True) | Q(interlab_tolerance_percent__gte=0), name="ca_quality_pct_tol_nonnegative"),
-            models.UniqueConstraint(fields=["method", "treatment_plant"], condition=Q(is_active=True), nulls_distinct=False, name="ca_one_active_quality_plan"),
-        ]
-
-    def clean(self):
-        super().clean()
-        if self.consensus_rule not in self.ConsensusRule.values:
-            raise ValidationError({"consensus_rule": "Select a supported interlaboratory decision rule."})
-        if self.consensus_rule == self.ConsensusRule.UNCERTAINTY_WEIGHTED and not self.require_measurement_uncertainty:
-            raise ValidationError({"require_measurement_uncertainty": "Uncertainty-weighted consensus requires measurement uncertainty on each lab result."})
-
-    @classmethod
-    def current_for(cls, method, treatment_plant=None):
-        if not method:
-            return None
-        if treatment_plant is not None:
-            local = cls.objects.filter(method=method, treatment_plant=treatment_plant, is_active=True).order_by("-version").first()
-            if local:
-                return local
-        return cls.objects.filter(method=method, treatment_plant__isnull=True, is_active=True).order_by("-version").first()
-
-    def __str__(self):
-        scope = self.treatment_plant.name if self.treatment_plant_id else "System default"
-        return f"{self.method} · {scope} · QC v{self.version}"
-
-
-class ChemicalMethodQCControl(models.Model):
-    class CheckType(models.TextChoices):
-        BLANK = "BLANK", "Method blank"
-        REFERENCE = "REFERENCE", "Reference standard"
-        DUPLICATE = "DUPLICATE", "Duplicate / replicate"
-        SPIKE = "SPIKE", "Matrix spike"
-        INSTRUMENT = "INSTRUMENT", "Instrument verification"
-
-    class Evaluation(models.TextChoices):
-        DIRECT_RANGE = "DIRECT_RANGE", "Observed value range"
-        RECOVERY_PERCENT = "RECOVERY_PERCENT", "Percent recovery"
-        RPD_PERCENT = "RPD_PERCENT", "Relative percent difference"
-        BLANK_MAXIMUM = "BLANK_MAXIMUM", "Blank maximum"
-
-    plan = models.ForeignKey(ChemicalMethodQualityPlan, on_delete=models.PROTECT, related_name="controls")
-    code = models.SlugField(max_length=40)
-    label = models.CharField(max_length=120)
-    check_type = models.CharField(max_length=16, choices=CheckType.choices)
-    evaluation = models.CharField(max_length=20, choices=Evaluation.choices, default=Evaluation.DIRECT_RANGE)
-    required = models.BooleanField(default=True)
-    target_value = models.DecimalField(max_digits=24, decimal_places=10, null=True, blank=True)
-    spike_amount = models.DecimalField(max_digits=24, decimal_places=10, null=True, blank=True)
-    acceptance_min = models.DecimalField(max_digits=12, decimal_places=5, null=True, blank=True)
-    acceptance_max = models.DecimalField(max_digits=12, decimal_places=5, null=True, blank=True)
-    warning_sigma = models.DecimalField(max_digits=6, decimal_places=3, default=Decimal("2"))
-    corrective_instruction = models.TextField(blank=True)
-    is_active = models.BooleanField(default=True)
-
-    class Meta:
-        ordering = ["plan", "label", "pk"]
-        constraints = [
-            models.UniqueConstraint(fields=["plan", "code"], name="ca_qc_control_plan_code_unique"),
-            models.CheckConstraint(condition=Q(acceptance_min__isnull=True) | Q(acceptance_max__isnull=True) | Q(acceptance_min__lte=F("acceptance_max")), name="ca_qc_acceptance_min_lte_max"),
-            models.CheckConstraint(condition=Q(warning_sigma__gt=0), name="ca_qc_warning_sigma_positive"),
-        ]
-
-    def clean(self):
-        super().clean()
-        if self.evaluation == self.Evaluation.RECOVERY_PERCENT and self.check_type not in {self.CheckType.REFERENCE, self.CheckType.SPIKE}:
-            raise ValidationError({"evaluation": "Recovery is supported for reference standards and matrix spikes."})
-        if self.evaluation == self.Evaluation.RPD_PERCENT and self.check_type != self.CheckType.DUPLICATE:
-            raise ValidationError({"evaluation": "Relative difference is supported for duplicate controls."})
-        if self.evaluation == self.Evaluation.BLANK_MAXIMUM and self.check_type != self.CheckType.BLANK:
-            raise ValidationError({"evaluation": "Blank maximum is supported only for blank controls."})
-        if self.evaluation == self.Evaluation.RECOVERY_PERCENT and self.check_type == self.CheckType.SPIKE and (self.spike_amount is None or self.spike_amount <= 0):
-            raise ValidationError({"spike_amount": "A matrix spike control requires a positive spike amount."})
-        if self.evaluation == self.Evaluation.RECOVERY_PERCENT and self.check_type == self.CheckType.REFERENCE and (self.target_value is None or self.target_value <= 0):
-            raise ValidationError({"target_value": "A reference standard control requires a positive target value."})
-        if self.evaluation == self.Evaluation.DIRECT_RANGE and self.acceptance_min is None and self.acceptance_max is None:
-            raise ValidationError({"acceptance_max": "Configure at least one direct acceptance bound."})
-        if self.evaluation == self.Evaluation.BLANK_MAXIMUM and self.acceptance_max is None:
-            raise ValidationError({"acceptance_max": "A blank control requires a maximum acceptable response."})
-        if self.evaluation == self.Evaluation.RPD_PERCENT and self.acceptance_max is None:
-            raise ValidationError({"acceptance_max": "A duplicate control requires a maximum acceptable relative percent difference."})
-        if self.evaluation == self.Evaluation.RECOVERY_PERCENT and (self.acceptance_min is None or self.acceptance_max is None):
-            raise ValidationError({"acceptance_min": "A recovery check requires both minimum and maximum acceptable recovery percentages."})
-
-    def __str__(self):
-        return f"{self.plan.method} · {self.label}"
 
 
 class ChemicalSpecificationRemark(models.Model):
@@ -760,7 +629,6 @@ class ChemicalBatch(models.Model):
                 if performed_by is None or not (
                     performed_by.is_superuser
                     or performed_by.has_perm("ca.reject_chemical_batch")
-                    or performed_by.has_perm("ca.resolve_chemical_batch_hold")
                 ):
                     raise PermissionDenied("You do not have permission to reject this chemical batch.")
                 require_ca_actor(performed_by, plant_id=batch.treatment_plant_id)
@@ -771,8 +639,6 @@ class ChemicalBatch(models.Model):
                     plant_id=batch.treatment_plant_id,
                 )
 
-        if batch.has_active_holds and target_status != self.Status.REJECTED:
-            raise ValidationError("The batch is on intake hold. Resolve the discrepancy before advancing it.")
         if not batch.can_transition_to(target_status):
             raise ValidationError(f"Invalid transition: {old_status} → {target_status}")
 
@@ -848,12 +714,6 @@ class ChemicalBatch(models.Model):
         self.supplier_collected_at = batch.supplier_collected_at
         self.supplier_collection_recorded_by = recorded_by
         return batch
-
-    @property
-    def has_active_holds(self):
-        return self.workflow_holds.filter(
-            status=ChemicalBatchHold.Status.OPEN
-        ).exists()
 
     @property
     def available_quantity(self):
@@ -1205,7 +1065,7 @@ class ChemicalAnalysisRequest(models.Model):
             .first()
         )
 
-    def get_current_assigned_analysts(self):
+    def get_current_assigned_analysts(self, *, now=None):
         """Return analysts currently scheduled for this task.
 
         This method only discovers the roster. It never changes the
@@ -1216,7 +1076,7 @@ class ChemicalAnalysisRequest(models.Model):
 
         from weeklytasks.models import DailyTaskAssignment, WeeklyDutyTask
 
-        now = timezone.localtime()
+        now = timezone.localtime(now or timezone.now())
         current_date = now.date()
         current_time = now.time()
 
@@ -1351,6 +1211,17 @@ class ChemicalAnalysisRequest(models.Model):
                 Q(is_superuser=True) | Exists(has_perm)
             )
 
+        if self.batch_id and self.batch.treatment_plant_id:
+            policy = ChemicalInspectionPlantNetwork.objects.filter(
+                treatment_plant_id=self.batch.treatment_plant_id,
+            ).first()
+            if policy is None or policy.exclude_committee_from_analysis:
+                committee_ids = ChemicalInspectionCommitteeMember.objects.filter(
+                    treatment_plant_id=self.batch.treatment_plant_id,
+                    is_active=True,
+                ).values_list("user_id", flat=True)
+                queryset = queryset.exclude(pk__in=committee_ids)
+
         return queryset.distinct()
 
     @staticmethod
@@ -1360,7 +1231,6 @@ class ChemicalAnalysisRequest(models.Model):
             "specification_id": specification.pk,
             "version": specification.version,
             "chemical_id": specification.chemical_id,
-            "treatment_plant_id": specification.treatment_plant_id,
             "parameter_name": specification.parameter_name,
             "unit": specification.unit,
             "min_limit": format(specification.min_limit, "f") if specification.min_limit is not None else None,
@@ -1385,7 +1255,6 @@ class ChemicalAnalysisRequest(models.Model):
         specifications = ChemicalSpecification.current_for(
             ChemicalSpecification.objects.filter(
                 chemical_id=self.batch.chemical_id,
-                treatment_plant_id=self.batch.treatment_plant_id,
                 is_required=True,
             ).select_related("method")
         ).order_by("parameter_name", "pk")
@@ -1407,9 +1276,15 @@ class ChemicalAnalysisRequest(models.Model):
         self.refresh_from_db()
         if (
             self.batch_id
-            and not self.batch.inspections.filter(status=ChemicalBatchInspection.Status.PASS).exists()
+            and not self.batch.inspections.filter(
+                status=ChemicalBatchInspection.Status.PASS,
+                report_approval_status__in=(
+                    ChemicalBatchInspection.ReportApprovalStatus.APPROVED,
+                    ChemicalBatchInspection.ReportApprovalStatus.NOT_REQUIRED,
+                ),
+            ).exists()
         ):
-            raise ValidationError("Analysts cannot be assigned until the Inspection Committee passes the batch.")
+            raise ValidationError("Analysts cannot be assigned until the committee report is approved.")
         if self.status not in {self.Status.PENDING, self.Status.IN_PROGRESS}:
             raise ValidationError("Analysts can only be assigned while the request is active.")
 
@@ -1502,6 +1377,19 @@ class ChemicalAnalysisRequest(models.Model):
 
                 user_ids.append(user_obj.pk)
 
+        if self.batch_id and self.batch.treatment_plant_id:
+            policy = ChemicalInspectionPlantNetwork.objects.filter(
+                treatment_plant_id=self.batch.treatment_plant_id,
+            ).first()
+            if policy is None or policy.exclude_committee_from_analysis:
+                committee_ids = set(ChemicalInspectionCommitteeMember.objects.filter(
+                    treatment_plant_id=self.batch.treatment_plant_id,
+                    is_active=True,
+                    user_id__in=user_ids,
+                ).values_list("user_id", flat=True))
+                if committee_ids:
+                    raise ValidationError("Inspection Committee members cannot be assigned as analysts for this plant.")
+
         now = timezone.now()
         self._ca_assignment_actor = assigned_by if manual else None
         try:
@@ -1545,18 +1433,19 @@ class ChemicalAnalysisRequest(models.Model):
         return self
 
     def auto_assign_analysts_if_due(self, *, now=None):
-        """Immediately assign one available analyst to an unassigned request.
-
-        A current duty-roster analyst is preferred. If the roster has no
-        eligible member, the least-loaded eligible analyst at the batch plant
-        is selected. Existing manual or automatic assignments are preserved.
-        """
+        """Assign only an eligible analyst rostered on shift at the current time."""
         if not self.pk:
             return get_user_model().objects.none()
 
         if (
             self.batch_id
-            and not self.batch.inspections.filter(status=ChemicalBatchInspection.Status.PASS).exists()
+            and not self.batch.inspections.filter(
+                status=ChemicalBatchInspection.Status.PASS,
+                report_approval_status__in=(
+                    ChemicalBatchInspection.ReportApprovalStatus.APPROVED,
+                    ChemicalBatchInspection.ReportApprovalStatus.NOT_REQUIRED,
+                ),
+            ).exists()
         ):
             return get_user_model().objects.none()
 
@@ -1575,23 +1464,7 @@ class ChemicalAnalysisRequest(models.Model):
             if request.assigned_analysts.exists():
                 return request.assigned_analysts.all()
 
-            analysts = request.get_current_assigned_analysts()[:1]
-            if not analysts.exists() and request.batch_id and request.batch.treatment_plant_id:
-                plant_id = request.batch.treatment_plant_id
-                analysts = request.eligible_analysts().filter(
-                    Q(is_superuser=True) | Q(assigned_treatment_plant_id=plant_id)
-                ).annotate(
-                    active_ca_workload=Count(
-                        "performed_chemical_analysis_processes",
-                        filter=Q(
-                            performed_chemical_analysis_processes__status__in=(
-                                ChemicalAnalysisProcess.WorkflowStatus.ANALYSIS,
-                                ChemicalAnalysisProcess.WorkflowStatus.RETEST,
-                            )
-                        ),
-                        distinct=True,
-                    )
-                ).order_by("active_ca_workload", "last_name", "first_name", "username")[:1]
+            analysts = request.get_current_assigned_analysts(now=now)[:1]
 
             analyst_ids = list(analysts.values_list("pk", flat=True))
             if not analyst_ids:
@@ -1634,10 +1507,16 @@ class ChemicalAnalysisRequest(models.Model):
             else:
                 if (
                     self._state.adding
-                    and not batch.inspections.filter(status=ChemicalBatchInspection.Status.PASS).exists()
+                    and not batch.inspections.filter(
+                        status=ChemicalBatchInspection.Status.PASS,
+                        report_approval_status__in=(
+                            ChemicalBatchInspection.ReportApprovalStatus.APPROVED,
+                            ChemicalBatchInspection.ReportApprovalStatus.NOT_REQUIRED,
+                        ),
+                    ).exists()
                 ):
                     errors["batch"] = (
-                        "The Inspection Committee must pass the consignment before an analysis request can be created."
+                        "The committee report must be approved before an analysis request can be created."
                     )
                 if (
                     self.status in (
@@ -1731,9 +1610,15 @@ class ChemicalAnalysisRequest(models.Model):
         if (
             self._state.adding
             and self.batch_id
-            and not self.batch.inspections.filter(status=ChemicalBatchInspection.Status.PASS).exists()
+            and not self.batch.inspections.filter(
+                status=ChemicalBatchInspection.Status.PASS,
+                report_approval_status__in=(
+                    ChemicalBatchInspection.ReportApprovalStatus.APPROVED,
+                    ChemicalBatchInspection.ReportApprovalStatus.NOT_REQUIRED,
+                ),
+            ).exists()
         ):
-            raise ValidationError("The Inspection Committee must pass the consignment before an analysis request can be created.")
+            raise ValidationError("The committee report must be approved before an analysis request can be created.")
         if self.pk and not getattr(self, "_allow_status_transition", False):
             persisted_status = type(self).objects.filter(pk=self.pk).values_list("status", flat=True).first()
             if persisted_status is not None and persisted_status != self.status:
@@ -1893,7 +1778,6 @@ class ChemicalAnalysisRequest(models.Model):
         if target_status == self.Status.CANCELLED and not (
             performed_by.is_superuser
             or performed_by.has_perm("ca.create_analysis_request")
-            or performed_by.has_perm("ca.resolve_chemical_batch_hold")
         ):
             raise PermissionDenied("You do not have permission to cancel this chemical analysis request.")
         if target_status == self.Status.IN_PROGRESS and not self.is_assigned_analyst(performed_by):
@@ -2107,21 +1991,22 @@ class ChemicalAnalysisRequest(models.Model):
         if not self.batch_id:
             return ChemicalSpecification.objects.none()
         snapshot = self.specification_snapshot or {}
-        if snapshot.get("captured"):
+        if snapshot.get("captured") and snapshot.get("items"):
             specification_ids = [
                 item.get("specification_id")
                 for item in snapshot.get("items", [])
                 if item.get("is_required") and item.get("specification_id")
             ]
-            return ChemicalSpecification.objects.filter(
-                pk__in=specification_ids,
-                chemical_id=self.batch.chemical_id,
-                treatment_plant_id=self.batch.treatment_plant_id,
-            ).select_related("chemical", "method").prefetch_related("remarks")
+            if specification_ids:
+                qs = ChemicalSpecification.objects.filter(
+                    pk__in=specification_ids,
+                    chemical_id=self.batch.chemical_id,
+                ).select_related("chemical", "method").prefetch_related("remarks")
+                if qs.exists():
+                    return qs
         return ChemicalSpecification.current_for(
             ChemicalSpecification.objects.filter(
                 chemical_id=self.batch.chemical_id,
-                treatment_plant_id=self.batch.treatment_plant_id,
                 is_required=True,
             ).select_related("chemical", "method").prefetch_related("remarks")
         )
@@ -2336,9 +2221,7 @@ class ChecklistForWaterTreatmentChemicalAnalysis(models.Model):
         blank=True,
     )
 
-    country_of_origin = CountryField(
-        default="KE",
-    )
+    records_verified = models.BooleanField(default=False)
 
     handling_instructions = models.TextField(
         blank=True,
@@ -2640,16 +2523,8 @@ class ChecklistForWaterTreatmentChemicalAnalysis(models.Model):
             )
 
         if self.completed:
-            if not self.manufacture_date:
-                errors["manufacture_date"] = "A manufacture date is required to complete the checklist."
-            if not self.expiry_date:
-                errors["expiry_date"] = "An expiry date is required to complete the checklist."
-            if self.net_weight is None or self.net_weight <= Decimal("0"):
-                errors["net_weight"] = "Net weight must be greater than zero."
-            if not self.storage_conditions.strip():
-                errors["storage_conditions"] = "Storage conditions are required."
-            if not self.chemical_label_photo:
-                errors["chemical_label_photo"] = "Attach a photo of the chemical container label showing its expiry date."
+            if not self.records_verified:
+                errors["records_verified"] = "Confirm the batch records are correct before completing the checklist."
             if not self.completed_at:
                 errors["completed_at"] = (
                     "A completion time is required for "
@@ -2731,44 +2606,8 @@ class ChecklistForWaterTreatmentChemicalAnalysis(models.Model):
                     "the batch chemical."
                 )
 
-        if (
-            self.manufacture_date
-            and self.expiry_date
-            and self.expiry_date < self.manufacture_date
-        ):
-            errors["expiry_date"] = (
-                "The expiry date cannot be earlier than "
-                "the manufacture date."
-            )
-
-        if (
-            self.expiry_date
-            and self.expiry_date < timezone.localdate()
-        ):
-            errors["expiry_date"] = (
-                "The chemical batch has expired."
-            )
-
-        if not self.chemical_label_photo:
-            errors["chemical_label_photo"] = (
-                "Attach a photo of the chemical container label showing its expiry date."
-            )
-
-        if (
-            self.net_weight is None
-            or self.net_weight <= Decimal("0")
-        ):
-            errors["net_weight"] = (
-                "Net weight must be greater than zero."
-            )
-
-        if (
-            not isinstance(self.storage_conditions, str)
-            or not self.storage_conditions.strip()
-        ):
-            errors["storage_conditions"] = (
-                "Storage conditions are required."
-            )
+        if not self.records_verified:
+            errors["records_verified"] = "Confirm the batch records are correct."
 
         if self.sampled_by_id is None:
             errors["sampled_by"] = (
@@ -3054,6 +2893,7 @@ CHEMICAL_INSPECTION_CHECKLIST = (
 )
 
 CHEMICAL_INSPECTION_OPTIONAL_CHECKLIST = {"delivery_seal_matches"}
+CHEMICAL_INSPECTION_AUTOMATIC_CHECKLIST = {"package_count_matches"}
 
 
 def validate_inspection_lan_cidr(value):
@@ -3082,6 +2922,11 @@ class ChemicalInspectionPlantNetwork(models.Model):
         default=True,
         help_text="When enabled, committee attendance acknowledgements count only from this plant's LAN.",
     )
+    exclude_committee_from_analysis = models.BooleanField(
+        "Exclude committee from analyst assignment",
+        default=True,
+        help_text="When enabled, active Inspection Committee members cannot be assigned chemical analysis at this plant.",
+    )
     updated_at = models.DateTimeField(auto_now=True)
 
     def clean(self):
@@ -3091,6 +2936,30 @@ class ChemicalInspectionPlantNetwork(models.Model):
             raise ValidationError({"lan_cidr": "Enter a plant LAN CIDR or turn off IP restriction for this plant."})
         if self.lan_cidr:
             validate_inspection_lan_cidr(self.lan_cidr)
+        previous_exclusion = None
+        if self.pk:
+            previous_exclusion = type(self).objects.filter(pk=self.pk).values_list(
+                "exclude_committee_from_analysis", flat=True
+            ).first()
+        if (
+            self.exclude_committee_from_analysis
+            and previous_exclusion is not True
+            and self.treatment_plant_id
+        ):
+            committee_ids = ChemicalInspectionCommitteeMember.objects.filter(
+                treatment_plant_id=self.treatment_plant_id,
+                is_active=True,
+            ).values_list("user_id", flat=True)
+            conflicting = ChemicalAnalysisRequest.objects.filter(
+                batch__treatment_plant_id=self.treatment_plant_id,
+                status__in=(ChemicalAnalysisRequest.Status.PENDING, ChemicalAnalysisRequest.Status.IN_PROGRESS),
+                assigned_analysts__in=committee_ids,
+            ).distinct()
+            if conflicting.exists():
+                raise ValidationError({
+                    "exclude_committee_from_analysis":
+                        "Reassign active analysis requests from committee members before enabling this rule."
+                })
 
     def __str__(self):
         state = "IP restricted" if self.ip_restriction_enabled else "IP restriction off"
@@ -3157,6 +3026,32 @@ class ChemicalInspectionCommitteeMember(models.Model):
         if self.user_id and self.treatment_plant_id:
             if getattr(self.user, "assigned_treatment_plant_id", None) != self.treatment_plant_id:
                 raise ValidationError({"user": "The committee member must be assigned to this treatment plant."})
+            self._validate_analysis_assignment_exclusion()
+
+    def _validate_analysis_assignment_exclusion(self):
+        if not self.is_active or not self.user_id or not self.treatment_plant_id:
+            return
+        policy = ChemicalInspectionPlantNetwork.objects.filter(
+            treatment_plant_id=self.treatment_plant_id,
+        ).first()
+        if policy is not None and not policy.exclude_committee_from_analysis:
+            return
+        has_active_assignment = ChemicalAnalysisRequest.objects.filter(
+            batch__treatment_plant_id=self.treatment_plant_id,
+            status__in=(
+                ChemicalAnalysisRequest.Status.PENDING,
+                ChemicalAnalysisRequest.Status.IN_PROGRESS,
+            ),
+            assigned_analysts__pk=self.user_id,
+        ).exists()
+        if has_active_assignment:
+            raise ValidationError({
+                "user": "Reassign this user's active chemical analysis request before appointing them to the committee."
+            })
+
+    def save(self, *args, **kwargs):
+        self._validate_analysis_assignment_exclusion()
+        return super().save(*args, **kwargs)
 
     def __str__(self):
         member_name = (
@@ -3214,6 +3109,12 @@ class ChemicalBatchInspection(models.Model):
         REINSPECT = "REINSPECT", "Authorize a new inspection"
         REJECT = "REJECT", "Reject and return to supplier"
 
+    class ReportApprovalStatus(models.TextChoices):
+        NOT_REQUIRED = "NOT_REQUIRED", "Not required"
+        PENDING = "PENDING", "Awaiting committee review"
+        APPROVED = "APPROVED", "Approved"
+        REJECTED = "REJECTED", "Rejected"
+
     batch = models.ForeignKey(
         ChemicalBatch,
         on_delete=models.PROTECT,
@@ -3222,6 +3123,8 @@ class ChemicalBatchInspection(models.Model):
     attempt = models.PositiveSmallIntegerField()
     package_count = models.PositiveIntegerField(editable=False)
     sample_count = models.PositiveIntegerField(editable=False)
+    sampling_stage = models.PositiveSmallIntegerField(default=10, editable=False)
+    sampling_escalations = models.JSONField(default=list, blank=True, editable=False)
     sampling_interval = models.DecimalField(max_digits=18, decimal_places=6, editable=False)
     random_start = models.PositiveIntegerField(editable=False)
     declared_package_weight = models.DecimalField(max_digits=18, decimal_places=6)
@@ -3233,6 +3136,11 @@ class ChemicalBatchInspection(models.Model):
     expiry_date = models.DateField(null=True, blank=True)
     observed_storage_conditions = models.CharField(max_length=255, blank=True)
     observed_package_count = models.PositiveIntegerField(null=True, blank=True)
+    country_of_origin = CountryField(default="KE")
+    bill_of_lading = models.FileField(
+        upload_to="chemical_batch_inspections/bills_of_lading/%Y/%m/",
+        blank=True,
+    )
     expiry_label_attachment = models.FileField(
         upload_to="chemical_batch_inspections/expiry_labels/%Y/%m/",
         blank=True,
@@ -3258,6 +3166,14 @@ class ChemicalBatchInspection(models.Model):
         related_name="completed_chemical_batch_inspections",
     )
     completed_at = models.DateTimeField(null=True, blank=True)
+    accepted_package_count = models.PositiveIntegerField(default=0, editable=False)
+    rejected_package_count = models.PositiveIntegerField(default=0, editable=False)
+    report_approval_status = models.CharField(
+        max_length=12,
+        choices=ReportApprovalStatus.choices,
+        default=ReportApprovalStatus.NOT_REQUIRED,
+        db_index=True,
+    )
     supply_chain_decision = models.CharField(max_length=12, choices=SupplyChainDecision.choices, blank=True)
     supply_chain_remarks = models.TextField(blank=True)
     reviewed_by = models.ForeignKey(
@@ -3292,8 +3208,11 @@ class ChemicalBatchInspection(models.Model):
         if existing is not None:
             if existing.status == cls.Status.PENDING:
                 return existing
-            if existing.status == cls.Status.PASS:
-                raise ValidationError("A batch that passed inspection cannot be inspected again.")
+            if (
+                existing.status == cls.Status.PASS
+                and existing.report_approval_status != cls.ReportApprovalStatus.REJECTED
+            ):
+                raise ValidationError("A committee-approved batch cannot be inspected again.")
             if (
                 not existing.reviewed_at
                 or existing.supply_chain_decision != cls.SupplyChainDecision.REINSPECT
@@ -3317,6 +3236,7 @@ class ChemicalBatchInspection(models.Model):
             attempt=attempt,
             package_count=batch.package_count,
             sample_count=sample_count,
+            sampling_stage=10,
             sampling_interval=interval,
             random_start=random_start,
             declared_package_weight=expected_weight,
@@ -3348,6 +3268,11 @@ class ChemicalBatchInspection(models.Model):
     def is_complete(self):
         return self.status in {self.Status.PASS, self.Status.FAIL}
 
+    @property
+    def approval_threshold(self):
+        present_count = self.committee_members.count()
+        return (present_count * 2) // 3 + 1 if present_count else 0
+
     @transaction.atomic
     def complete(
         self,
@@ -3365,6 +3290,8 @@ class ChemicalBatchInspection(models.Model):
         expiry_date=None,
         observed_storage_conditions="",
         observed_package_count=None,
+        country_of_origin="KE",
+        bill_of_lading=None,
         expiry_label_attachment=None,
         batch_number_label_attachment=None,
     ):
@@ -3382,12 +3309,15 @@ class ChemicalBatchInspection(models.Model):
         attendance = committee_attendance_status(inspection.batch)
         if attendance["total_members"] == 0:
             raise ValidationError("Appoint an Inspection Committee before inspecting this consignment.")
+        if not attendance["quorum_possible"]:
+            raise ValidationError("Appoint at least one active committee member in addition to the secretary.")
         if not attendance["network_configured"]:
             raise ValidationError("Configure this treatment plant's committee attendance policy before inspecting a consignment.")
         if not attendance["quorum_met"]:
             raise ValidationError(
-                f"Inspection requires at least two-thirds of the committee present "
-                f"({attendance['present_count']} of {attendance['total_members']} present; "
+                f"Inspection requires at least two-thirds of active committee members present, "
+                f"excluding the secretary "
+                f"({attendance['quorum_present_count']} of {attendance['quorum_member_count']} present; "
                 f"{attendance['required_count']} required)."
             )
         present_users = {member.user_id: member.user for member in attendance["present_members"]}
@@ -3402,11 +3332,12 @@ class ChemicalBatchInspection(models.Model):
             raise ValidationError("Only the appointed secretary who acknowledged the inspection receipt alert may submit the checklist.")
         members = list(present_users.values())
         checklist_keys = {key for key, _label in CHEMICAL_INSPECTION_CHECKLIST}
-        if set(checklist_results) != checklist_keys or any(
+        manual_checklist_keys = checklist_keys - CHEMICAL_INSPECTION_AUTOMATIC_CHECKLIST
+        if set(checklist_results) != manual_checklist_keys or any(
             value not in ({"PASS", "FAIL", "NOT_APPLICABLE"} if key in CHEMICAL_INSPECTION_OPTIONAL_CHECKLIST else {"PASS", "FAIL"})
             for key, value in checklist_results.items()
         ):
-            raise ValidationError("Complete every inspection checklist item.")
+            raise ValidationError("Complete every inspection checklist item; package count is calculated automatically.")
         vehicle_registration_value = str(vehicle_registration or "").strip()
         if not vehicle_registration_value:
             raise ValidationError("Record the inspection vehicle registration.")
@@ -3415,10 +3346,13 @@ class ChemicalBatchInspection(models.Model):
         vehicle_seal_number_value = str(vehicle_seal_number or "").strip()
         if len(vehicle_seal_number_value) > 100:
             raise ValidationError("Delivery seal number must be 100 characters or fewer.")
+        country_code = str(country_of_origin or "KE").upper()
+        if country_code != "KE" and not bill_of_lading and not inspection.bill_of_lading:
+            raise ValidationError("Attach the bill of lading for a consignment originating outside Kenya.")
         if not expiry_label_attachment and not inspection.expiry_label_attachment:
-            raise ValidationError("Attach evidence showing the package expiry date.")
+            raise ValidationError("Attach the package expiry label.")
         if not batch_number_label_attachment and not inspection.batch_number_label_attachment:
-            raise ValidationError("Attach evidence showing the manufacturer batch number.")
+            raise ValidationError("Attach the package batch number label.")
         seal_result = checklist_results.get("delivery_seal_matches")
         if seal_result == "PASS" and not vehicle_seal_number_value:
             raise ValidationError("Record the delivery seal number before passing the seal check.")
@@ -3442,6 +3376,12 @@ class ChemicalBatchInspection(models.Model):
         observed_package_count_value = int(observed_package_count_decimal)
         if not 1 <= observed_package_count_value <= 2147483647:
             raise ValidationError("The observed package count is outside the supported range.")
+        checklist_results = dict(checklist_results)
+        checklist_results["package_count_matches"] = (
+            "PASS"
+            if observed_package_count_value == inspection.package_count
+            else "FAIL"
+        )
         try:
             declared_weight = Decimal(str(declared_package_weight))
         except (InvalidOperation, TypeError, ValueError) as exc:
@@ -3464,7 +3404,11 @@ class ChemicalBatchInspection(models.Model):
         samples = list(inspection.samples.select_for_update().order_by("package_number"))
         if len(samples) != inspection.sample_count or set(measured_weights) != {sample.pk for sample in samples}:
             raise ValidationError("Record an individual weight for every selected package.")
-        expected_sample_count = max(1, (inspection.package_count + 9) // 10)
+        target_percent = inspection.sampling_stage
+        expected_sample_count = min(
+            inspection.package_count,
+            max(1, (inspection.package_count * target_percent + 99) // 100),
+        )
         expected_interval = (
             Decimal(inspection.package_count) / Decimal(inspection.sample_count)
         ).quantize(Decimal("0.000001"))
@@ -3497,7 +3441,12 @@ class ChemicalBatchInspection(models.Model):
             sample.measured_weight = measured
             sample.weight_difference = measured - declared_weight
             sample.within_tolerance = abs(sample.weight_difference) <= tolerance
-            sample.save(update_fields=("declared_weight", "measured_weight", "weight_difference", "within_tolerance"))
+            sample.disposition = (
+                ChemicalBatchInspectionSample.Disposition.ACCEPTED
+                if sample.within_tolerance
+                else ChemicalBatchInspectionSample.Disposition.REJECTED
+            )
+            sample.save(update_fields=("declared_weight", "measured_weight", "weight_difference", "within_tolerance", "disposition"))
             all_weights_pass = all_weights_pass and sample.within_tolerance
 
         failed_criteria = [key for key, result in checklist_results.items() if result == "FAIL"]
@@ -3520,6 +3469,87 @@ class ChemicalBatchInspection(models.Model):
         all_checklist_pass = not failed_criteria
         if (not all_checklist_pass or not all_weights_pass) and not inspection_notes:
             raise ValidationError("Record a brief reason for the failed checklist or package-weight verification.")
+
+        failed_sample_count = sum(not sample.within_tolerance for sample in samples)
+        escalation_target = None
+        if failed_sample_count and target_percent == 10:
+            escalation_target = 20
+        elif target_percent == 20 and failed_sample_count * 2 > len(samples):
+            escalation_target = 100
+
+        if escalation_target:
+            inspection.sampling_escalations.append({
+                "stage": target_percent,
+                "completed_at": timezone.now().isoformat(),
+                "sampled": [
+                    {
+                        "package_number": sample.package_number,
+                        "measured_weight": str(sample.measured_weight),
+                        "difference": str(sample.weight_difference),
+                        "within_tolerance": sample.within_tolerance,
+                        "disposition": (
+                            ChemicalBatchInspectionSample.Disposition.ACCEPTED
+                            if sample.within_tolerance
+                            else ChemicalBatchInspectionSample.Disposition.REJECTED
+                        ),
+                    }
+                    for sample in samples
+                ],
+            })
+            inspection.samples.all().delete()
+            next_count = min(
+                inspection.package_count,
+                max(1, (inspection.package_count * escalation_target + 99) // 100),
+            )
+            next_interval = (Decimal(inspection.package_count) / Decimal(next_count)).quantize(Decimal("0.000001"))
+            next_positions = sorted({
+                ((inspection.random_start - 1 + (index * inspection.package_count) // next_count) % inspection.package_count) + 1
+                for index in range(next_count)
+            })
+            if len(next_positions) != next_count:
+                raise ValidationError("Unable to generate the escalated systematic sample.")
+            ChemicalBatchInspectionSample.objects.bulk_create([
+                ChemicalBatchInspectionSample(
+                    inspection=inspection,
+                    package_number=package_number,
+                    declared_weight=declared_weight,
+                )
+                for package_number in next_positions
+            ])
+            inspection.sampling_stage = escalation_target
+            inspection.sample_count = next_count
+            inspection.sampling_interval = next_interval
+            inspection.declared_package_weight = declared_weight
+            inspection.vehicle_registration = vehicle_registration_value
+            inspection.vehicle_seal_number = vehicle_seal_number_value
+            inspection.manufacturer_batch_number = manufacturer_batch_number_value
+            inspection.manufacture_date = manufacture_date
+            inspection.expiry_date = expiry_date
+            inspection.observed_storage_conditions = observed_storage_conditions_value
+            inspection.observed_package_count = observed_package_count_value
+            inspection.country_of_origin = country_code
+            if bill_of_lading:
+                inspection.bill_of_lading = bill_of_lading
+            if expiry_label_attachment:
+                inspection.expiry_label_attachment = expiry_label_attachment
+            if batch_number_label_attachment:
+                inspection.batch_number_label_attachment = batch_number_label_attachment
+            inspection.checklist_results = dict(checklist_results)
+            inspection.inspection_notes = inspection_notes
+            inspection._allow_inspection_plan_update = True
+            try:
+                inspection.save(update_fields=(
+                    "sampling_stage", "sampling_escalations", "sample_count", "sampling_interval",
+                    "declared_package_weight", "vehicle_registration", "vehicle_seal_number",
+                    "manufacturer_batch_number", "manufacture_date", "expiry_date",
+                    "observed_storage_conditions", "observed_package_count", "country_of_origin",
+                    "bill_of_lading", "expiry_label_attachment", "batch_number_label_attachment",
+                    "checklist_results", "inspection_notes", "updated_at",
+                ))
+            finally:
+                inspection.__dict__.pop("_allow_inspection_plan_update", None)
+            inspection._sampling_escalated_to = escalation_target
+            return inspection
         inspection.declared_package_weight = declared_weight
         inspection.vehicle_registration = vehicle_registration_value
         inspection.vehicle_seal_number = vehicle_seal_number_value
@@ -3528,6 +3558,9 @@ class ChemicalBatchInspection(models.Model):
         inspection.expiry_date = expiry_date
         inspection.observed_storage_conditions = observed_storage_conditions_value
         inspection.observed_package_count = observed_package_count_value
+        inspection.country_of_origin = country_code
+        if bill_of_lading:
+            inspection.bill_of_lading = bill_of_lading
         if expiry_label_attachment:
             inspection.expiry_label_attachment = expiry_label_attachment
         if batch_number_label_attachment:
@@ -3535,7 +3568,29 @@ class ChemicalBatchInspection(models.Model):
         inspection.checklist_results = dict(checklist_results)
         inspection.failed_criteria = failed_criteria
         inspection.inspection_notes = inspection_notes
-        inspection.status = self.Status.PASS if all_checklist_pass and all_weights_pass else self.Status.FAIL
+        if target_percent == 100:
+            accepted_count = sum(bool(sample.within_tolerance) for sample in samples)
+        elif target_percent == 20:
+            previously_rejected = {
+                sample_record["package_number"]
+                for stage_record in inspection.sampling_escalations
+                for sample_record in stage_record.get("sampled", [])
+                if not sample_record.get("within_tolerance", False)
+            }
+            currently_rejected = {
+                sample.package_number for sample in samples if not sample.within_tolerance
+            }
+            accepted_count = inspection.package_count - len(previously_rejected | currently_rejected)
+        else:
+            accepted_count = inspection.package_count if all_weights_pass else 0
+        inspection.accepted_package_count = accepted_count if all_checklist_pass else 0
+        inspection.rejected_package_count = inspection.package_count - inspection.accepted_package_count
+        inspection.status = self.Status.PASS if all_checklist_pass and inspection.accepted_package_count > 0 else self.Status.FAIL
+        inspection.report_approval_status = (
+            self.ReportApprovalStatus.PENDING
+            if inspection.status == self.Status.PASS
+            else self.ReportApprovalStatus.NOT_REQUIRED
+        )
         inspection.completed_by = performed_by
         inspection.completed_at = timezone.now()
         inspection._allow_inspection_completion = True
@@ -3545,39 +3600,24 @@ class ChemicalBatchInspection(models.Model):
                 "manufacturer_batch_number", "manufacture_date", "expiry_date",
                 "observed_storage_conditions",
                 "observed_package_count", "expiry_label_attachment", "batch_number_label_attachment",
+                "country_of_origin", "bill_of_lading", "accepted_package_count", "rejected_package_count",
+                "report_approval_status",
                 "checklist_results", "failed_criteria", "inspection_notes",
                 "status", "completed_by", "completed_at", "updated_at",
             ))
         finally:
             inspection.__dict__.pop("_allow_inspection_completion", None)
         inspection.committee_members.set(members)
-        has_receipt_movement = batch.inventory_movements.filter(
-            movement_type=ChemicalInventoryMovement.MovementType.RECEIPT
-        ).exists()
-        if not has_receipt_movement:
-            batch.quantity_received = total_verified_quantity
-            batch._allow_verified_quantity_update = True
-            try:
-                batch.save(update_fields=("quantity_received", "updated_at"))
-            finally:
-                batch.__dict__.pop("_allow_verified_quantity_update", None)
-        if inspection.status == self.Status.PASS and not has_receipt_movement:
-            ChemicalInventoryMovement.record(
-                batch=batch,
-                movement_type=ChemicalInventoryMovement.MovementType.RECEIPT,
-                quantity=batch.quantity_received,
-                actor=performed_by,
-                idempotency_key=f"batch:{batch.pk}:receipt",
-                notes=f"Committee inspection verified {inspection.package_count} packages against delivery note {batch.delivery_note_number}.",
-                inspection=inspection,
-            )
         return inspection
 
     @transaction.atomic
     def record_supply_chain_decision(self, *, decision, remarks, reviewed_by):
         inspection = type(self).objects.select_for_update().get(pk=self.pk)
-        if inspection.status != self.Status.FAIL:
-            raise ValidationError("Supply Chain review is only available for a failed inspection.")
+        if not (
+            inspection.status == self.Status.FAIL
+            or inspection.report_approval_status == self.ReportApprovalStatus.REJECTED
+        ):
+            raise ValidationError("Supply Chain review requires a failed inspection or rejected committee report.")
         if inspection.reviewed_at:
             raise ValidationError("Supply Chain has already reviewed this inspection.")
         if reviewed_by is None or not getattr(reviewed_by, "is_active", False) or not (
@@ -3609,28 +3649,33 @@ class ChemicalBatchInspection(models.Model):
     def save(self, *args, **kwargs):
         if self.pk:
             previous = type(self).objects.filter(pk=self.pk).values(
-                "batch_id", "attempt", "package_count", "sample_count", "sampling_interval",
+                "batch_id", "attempt", "package_count", "sample_count", "sampling_stage",
+                "sampling_escalations", "sampling_interval",
                 "random_start", "declared_package_weight", "weight_tolerance", "vehicle_registration",
                 "vehicle_seal_number", "manufacturer_batch_number", "manufacture_date", "expiry_date",
-                "observed_storage_conditions",
+                "observed_storage_conditions", "country_of_origin", "bill_of_lading",
                 "observed_package_count", "expiry_label_attachment", "batch_number_label_attachment",
-                "checklist_results",
+                "accepted_package_count", "rejected_package_count", "checklist_results",
                 "failed_criteria", "status", "inspection_notes", "completed_by_id", "completed_at",
             ).first()
             if previous is None:
                 raise ValidationError("This inspection attempt no longer exists.")
             if previous["completed_at"]:
                 immutable = (
-                    "batch_id", "attempt", "package_count", "sample_count", "sampling_interval",
+                    "batch_id", "attempt", "package_count", "sample_count", "sampling_stage",
+                    "sampling_escalations", "sampling_interval",
                     "random_start", "declared_package_weight", "weight_tolerance", "vehicle_registration",
                     "vehicle_seal_number", "manufacturer_batch_number", "manufacture_date", "expiry_date",
-                    "observed_storage_conditions",
+                    "observed_storage_conditions", "country_of_origin",
                     "observed_package_count", "expiry_label_attachment", "batch_number_label_attachment",
+                    "accepted_package_count", "rejected_package_count",
                     "checklist_results",
                     "failed_criteria", "status", "inspection_notes", "completed_by_id", "completed_at",
                 )
                 if any(getattr(self, field) != previous[field] for field in immutable):
                     raise ValidationError("Completed inspection results are immutable.")
+                if getattr(self.bill_of_lading, "name", "") != (previous["bill_of_lading"] or ""):
+                    raise ValidationError("Completed inspection documents are immutable.")
             if previous["status"] != self.status and not getattr(self, "_allow_inspection_completion", False):
                 raise ValidationError("Inspection status can change only when the committee completes the attempt.")
         return super().save(*args, **kwargs)
@@ -3642,12 +3687,18 @@ class ChemicalBatchInspection(models.Model):
 
 
 class ChemicalBatchInspectionSample(models.Model):
+    class Disposition(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        ACCEPTED = "ACCEPTED", "Accepted"
+        REJECTED = "REJECTED", "Rejected"
+
     inspection = models.ForeignKey(ChemicalBatchInspection, on_delete=models.PROTECT, related_name="samples")
     package_number = models.PositiveIntegerField()
     declared_weight = models.DecimalField(max_digits=18, decimal_places=6)
     measured_weight = models.DecimalField(max_digits=18, decimal_places=6, null=True, blank=True)
     weight_difference = models.DecimalField(max_digits=18, decimal_places=6, null=True, blank=True, editable=False)
     within_tolerance = models.BooleanField(null=True, blank=True, editable=False)
+    disposition = models.CharField(max_length=10, choices=Disposition.choices, default=Disposition.PENDING, editable=False)
 
     class Meta:
         ordering = ("package_number",)
@@ -3679,6 +3730,37 @@ class ChemicalBatchInspectionSample(models.Model):
             self.weight_difference = self.measured_weight - self.declared_weight
             tolerance = self.inspection.weight_tolerance
             self.within_tolerance = abs(self.weight_difference) <= tolerance
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+
+class ChemicalInspectionReportVote(models.Model):
+    class Decision(models.TextChoices):
+        APPROVE = "APPROVE", "Approve"
+        REJECT = "REJECT", "Reject"
+
+    inspection = models.ForeignKey(ChemicalBatchInspection, on_delete=models.PROTECT, related_name="report_votes")
+    member = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="chemical_inspection_report_votes")
+    decision = models.CharField(max_length=8, choices=Decision.choices)
+    remarks = models.CharField(max_length=500, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("created_at", "pk")
+        constraints = [
+            models.UniqueConstraint(fields=("inspection", "member"), name="ca_inspection_vote_member_uniq"),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.inspection_id and self.member_id:
+            if self.inspection.status != ChemicalBatchInspection.Status.PASS:
+                raise ValidationError("Only a technically passed inspection can be reviewed.")
+            if not self.inspection.committee_members.filter(pk=self.member_id).exists():
+                raise ValidationError({"member": "Only a committee member recorded present may vote."})
+
+    def save(self, *args, **kwargs):
         self.full_clean()
         return super().save(*args, **kwargs)
 
@@ -3853,9 +3935,7 @@ class ChemicalAnalysisProcess(Process):
             ("utilize_chemical_batch", "Can utilize chemical batches"),
             ("return_chemical_batch", "Can return chemical batches"),
             ("reopen_chemical_checklist", "Can reopen chemical checklists"),
-            ("resolve_chemical_batch_hold", "Can resolve chemical batch intake holds"),
             ("view_chemical_workflow_event", "Can view chemical workflow audit events"),
-            ("record_chemical_custody", "Can record chemical batch custody transfers"),
         ]
         indexes = [
 
@@ -3917,7 +3997,6 @@ class ChemicalAnalysisProcess(Process):
             ChemicalSpecification.objects
             .filter(
                 chemical_id=self.batch.chemical_id,
-                treatment_plant_id=self.batch.treatment_plant_id,
                 is_required=True,
             )
             .select_related(
@@ -4103,9 +4182,13 @@ class ChemicalAnalysisProcess(Process):
     def analysis_ready(self):
         if not self.analysis_request_id:
             return False
-        if self.batch_id and self.batch.has_active_holds:
-            return False
-        if self.batch_id and not self.batch.inspections.filter(status=ChemicalBatchInspection.Status.PASS).exists():
+        if self.batch_id and not self.batch.inspections.filter(
+            status=ChemicalBatchInspection.Status.PASS,
+            report_approval_status__in=(
+                ChemicalBatchInspection.ReportApprovalStatus.APPROVED,
+                ChemicalBatchInspection.ReportApprovalStatus.NOT_REQUIRED,
+            ),
+        ).exists():
             return False
 
         checklist = (
@@ -4258,7 +4341,13 @@ class ChemicalAnalysisProcess(Process):
                 and old_status == self.WorkflowStatus.RECEIVED
                 and self.analysis_request_id
                 and self.batch_id
-                and self.batch.inspections.filter(status=ChemicalBatchInspection.Status.PASS).exists()
+                and self.batch.inspections.filter(
+                    status=ChemicalBatchInspection.Status.PASS,
+                    report_approval_status__in=(
+                        ChemicalBatchInspection.ReportApprovalStatus.APPROVED,
+                        ChemicalBatchInspection.ReportApprovalStatus.NOT_REQUIRED,
+                    ),
+                ).exists()
             )
             auto_checklist_sync = (
                 target_status == self.WorkflowStatus.CHECKLIST
@@ -4302,16 +4391,15 @@ class ChemicalAnalysisProcess(Process):
         if (
             target_status in inspection_required_statuses
             and self.batch_id
-            and not self.batch.inspections.filter(status=ChemicalBatchInspection.Status.PASS).exists()
+            and not self.batch.inspections.filter(
+                status=ChemicalBatchInspection.Status.PASS,
+                report_approval_status__in=(
+                    ChemicalBatchInspection.ReportApprovalStatus.APPROVED,
+                    ChemicalBatchInspection.ReportApprovalStatus.NOT_REQUIRED,
+                ),
+            ).exists()
         ):
-            raise ValidationError("A passing Inspection Committee inspection is required before analysis workflow tasks can proceed.")
-        if self.batch_id and self.batch.has_active_holds and target_status not in {
-            self.WorkflowStatus.RECEIVED,
-            self.WorkflowStatus.ASSIGNED,
-            self.WorkflowStatus.REJECTED,
-        }:
-            raise ValidationError("Resolve all intake holds before advancing the chemical workflow.")
-
+            raise ValidationError("Committee report approval is required before analysis workflow tasks can proceed.")
         if target_status == self.WorkflowStatus.REQUESTED and not self.analysis_request_id:
             raise ValidationError("Create the analysis request before advancing to analyst assignment.")
         if target_status == self.WorkflowStatus.ASSIGNED and not self.has_assigned_analysts:
@@ -4321,7 +4409,7 @@ class ChemicalAnalysisProcess(Process):
                 raise ValidationError("Complete a receiving checklist before advancing to the checklist stage.")
         if target_status == self.WorkflowStatus.ANALYSIS:
             if not self.analysis_ready or not self.is_authorized_analyst(performed_by):
-                raise ValidationError("Only an assigned analyst may start a batch with a completed checklist and no active holds.")
+                raise ValidationError("Only an assigned analyst may start a batch with a completed checklist.")
         fields = dict(extra_fields or {})
         if target_status == self.WorkflowStatus.RETEST:
             parameter = fields.get("retest_parameter", self.retest_parameter)
@@ -4473,9 +4561,6 @@ class ChemicalAnalysisProcess(Process):
             raise ValidationError(
                 "At least one analyst must be assigned before analysis."
             )
-
-        if self.batch.has_active_holds:
-            raise ValidationError("Resolve all intake holds before analysis can start.")
 
         checklist = (
             self.analysis_request.checklists
@@ -4636,9 +4721,6 @@ class ChemicalAnalysisProcess(Process):
                 "Chemical analysis must be completed before approval."
             )
 
-        if self.batch.has_active_holds:
-            raise ValidationError("An intake hold prevents batch approval.")
-
         if not self.qa_officer_id or not self.qa_reviewed_at:
             raise ValidationError("A chemist review is required before the batch can be approved.")
         qa_officer = self.qa_officer
@@ -4722,21 +4804,11 @@ class ChemicalAnalysisProcess(Process):
             raise ValidationError("A rejection reason is required.")
         if performed_by is None or not getattr(performed_by, "is_active", False):
             raise ValidationError("An active user is required to reject this batch.")
-        if permission not in {
-            "ca.reject_chemical_batch",
-            "ca.resolve_chemical_batch_hold",
-        }:
+        if permission != "ca.reject_chemical_batch":
             raise ValidationError("Unsupported permission for chemical batch rejection.")
         if not (performed_by.is_superuser or performed_by.has_perm(permission)):
             raise ValidationError("You do not have permission to reject this batch.")
         self._assert_actor_plant_scope(performed_by)
-
-        if permission == "ca.resolve_chemical_batch_hold" and not self.batch.workflow_holds.filter(
-            status=ChemicalBatchHold.Status.REJECTED,
-            resolved_by=performed_by,
-            resolution=reason,
-        ).exists():
-            raise ValidationError("A hold must be resolved with rejection before the batch can be rejected under hold authority.")
 
         self.status = self.WorkflowStatus.REJECTED
         self.rejected_at = timezone.now()
@@ -5031,6 +5103,14 @@ class BatchTestResult(models.Model):
     reference_standard_name = models.CharField(max_length=180, blank=True)
     reference_standard_lot = models.CharField(max_length=120, blank=True)
     reagent_lot_numbers = models.CharField(max_length=500, blank=True)
+    standardization = models.ForeignKey(
+        "standardization.Standardization",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="batch_test_results",
+        help_text="Optional reagent standardization record supplying titrant normality.",
+    )
     expanded_uncertainty = models.DecimalField(max_digits=24, decimal_places=12, null=True, blank=True)
     uncertainty_coverage_factor = models.DecimalField(max_digits=8, decimal_places=4, null=True, blank=True)
     instrument_snapshot = models.JSONField(default=dict, blank=True, editable=False)
@@ -5077,6 +5157,10 @@ class BatchTestResult(models.Model):
             errors["parameter"] = "An analytical parameter is required."
         if self.parameter_id and self.batch_id:
             parameter = self.parameter
+            from .assay_procedures import is_alumina_parameter, is_ph_parameter
+
+            is_ph_measurement = is_ph_parameter(parameter)
+            is_alumina_measurement = is_alumina_parameter(parameter)
             if parameter.chemical_id != self.batch.chemical_id:
                 errors["parameter"] = "The parameter must belong to the batch chemical."
             method = parameter.method if parameter.method_id else None
@@ -5106,16 +5190,8 @@ class BatchTestResult(models.Model):
                     errors["value"] = "The analytical value must be a finite decimal number."
             if parameter.requires_instrument and not (self.inventory_equipment_id or self.instrument_id):
                 errors["inventory_equipment"] = "Select laboratory equipment from the Inventory register for this specification."
-            quality_plan = (
-                ChemicalMethodQualityPlan.current_for(parameter.method, self.batch.treatment_plant)
-                if parameter.method_id else None
-            )
-            if quality_plan and quality_plan.require_measurement_uncertainty and self.expanded_uncertainty is None:
-                errors["expanded_uncertainty"] = "This method requires a documented expanded measurement uncertainty."
-            if quality_plan and quality_plan.require_reference_standard_lot and not self.reference_standard_lot.strip():
-                errors["reference_standard_lot"] = "Record the reference-standard lot required by this method's quality plan."
-            if quality_plan and quality_plan.require_reagent_lot_numbers and not self.reagent_lot_numbers.strip():
-                errors["reagent_lot_numbers"] = "Record the reagent lot numbers required by this method's quality plan."
+            if is_ph_measurement and not self.inventory_equipment_id:
+                errors["inventory_equipment"] = "Select the Inventory laboratory equipment used for the pH measurement."
             if self.expanded_uncertainty is not None and self.expanded_uncertainty < 0:
                 errors["expanded_uncertainty"] = "Expanded measurement uncertainty cannot be negative."
             if self.uncertainty_coverage_factor is not None and self.uncertainty_coverage_factor <= 0:
@@ -5212,7 +5288,7 @@ class BatchTestResult(models.Model):
             self.specification_snapshot = {
                 "id": parameter.pk,
                 "chemical_id": parameter.chemical_id,
-                "treatment_plant_id": parameter.treatment_plant_id,
+                "treatment_plant_id": self.batch.treatment_plant_id,
                 "parameter_name": parameter.parameter_name,
                 "unit": parameter.unit,
                 "min_limit": format(parameter.min_limit, "f") if parameter.min_limit is not None else None,
@@ -5408,6 +5484,20 @@ class ChemicalAnalysisInput(models.Model):
     min_value = models.DecimalField(max_digits=24, decimal_places=12, null=True, blank=True)
     max_value = models.DecimalField(max_digits=24, decimal_places=12, null=True, blank=True)
     choices = models.JSONField(default=list, blank=True)
+    uses_standardization = models.BooleanField(
+        default=False,
+        help_text="Allow selecting a Standardization record from the standardization app to supply this input.",
+    )
+    standardization_value = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        choices=(
+            ("actual_normality", "Calculated titrant normality"),
+            ("standard_normality", "Known reference normality"),
+        ),
+        help_text="Choose whether this input uses the calculated titrant normality or the known reference normality.",
+    )
     position = models.PositiveIntegerField(default=0)
 
     class Meta:
@@ -5444,6 +5534,8 @@ class ChemicalAnalysisInput(models.Model):
             "min_value": str(self.min_value) if self.min_value is not None else None,
             "max_value": str(self.max_value) if self.max_value is not None else None,
             "choices": self.choices or [],
+            "uses_standardization": self.uses_standardization,
+            "standardization_value": self.standardization_value,
         }
 
     @staticmethod
@@ -5973,9 +6065,6 @@ class ChemicalCoA(models.Model):
 
         for result in self._get_results_queryset():
             parameter = result.parameter
-            consensus_value = (result.textual_result or "").startswith(
-                ("Interlaboratory ", "Qualitative interlaboratory comparison")
-            )
 
             chemical_name = ""
             parameter_name = "Unspecified Parameter"
@@ -6032,16 +6121,14 @@ class ChemicalCoA(models.Model):
                         "revision_number": result.revision_number,
                         "specification_snapshot": result.specification_snapshot or {},
                         "method_snapshot": result.method_snapshot or {},
-                        "method_inputs": {} if consensus_value else (result.method_inputs or {}),
+                        "method_inputs": result.method_inputs or {},
                         "calculated_value": (
                             format(result.value, "f")
                             if self.hash_version >= 5
-                            and not consensus_value
                             and result.value is not None
                             else (
                                 float(result.value)
-                                if not consensus_value
-                                and result.value is not None
+                                if result.value is not None
                                 else None
                             )
                         ),
@@ -6196,72 +6283,12 @@ class ChemicalCoA(models.Model):
         failed = queryset.filter(
             status=BatchTestResult.Status.FAIL
         ).exists()
-        consensus_event = None
-        if self.batch_id:
-            consensus_event = self.batch.workflow_events.filter(
-                event_type="interlaboratory_consensus_recorded"
-            ).order_by("-occurred_at", "-pk").first()
-        consensus_note = ""
-        if consensus_event:
-            details = consensus_event.details or {}
-            laboratory_count = details.get("laboratory_count") or 0
-            origin_name = self.batch.treatment_plant.name if self.batch.treatment_plant_id else "originating treatment plant"
-            consensus_note = (
-                f" Interlaboratory comparison included {laboratory_count} treatment-plant laboratories; "
-                f"quantitative results are reported as the mean of laboratory means. "
-                f"This final certificate is issued from {origin_name}, where the chemical batch was first received."
-            )
-            chemist_remarks = str(details.get("remarks") or "").strip()
-            if chemist_remarks:
-                consensus_note += f" Chemist comparison remarks: {chemist_remarks}"
-            laboratory_remarks = [
-                f"{item.get('treatment_plant')}: {item.get('remarks')}"
-                for item in details.get("laboratory_remarks", [])
-                if isinstance(item, dict) and str(item.get("remarks") or "").strip()
-            ]
-            if laboratory_remarks:
-                consensus_note += " Peer laboratory notes: " + "; ".join(laboratory_remarks)
-            discordant_parameters = [
-                str(item.get("parameter") or "")
-                for item in (details.get("comparison") or [])
-                if isinstance(item, dict)
-                and len({
-                    str(lab.get("status") or "")
-                    for lab in (item.get("laboratories") or [])
-                    if isinstance(lab, dict)
-                }) > 1
-                and str(item.get("parameter") or "").strip()
-            ]
-            if discordant_parameters:
-                consensus_note += (
-                    " Participating laboratories reported differing outcomes for "
-                    + ", ".join(discordant_parameters[:12])
-                    + "; the reported certificate values reflect the consolidated comparison."
-                )
-            spread_flags = [
-                str(item.get("parameter") or "")
-                for item in (details.get("comparison") or [])
-                if isinstance(item, dict) and item.get("tolerance_breached")
-            ]
-            if spread_flags:
-                consensus_note += " Configured interlaboratory spread tolerance was exceeded for " + ", ".join(spread_flags[:12]) + "; chemist acknowledgment is recorded in the audit trail."
-            uncertain = [
-                str(item.get("parameter") or "")
-                for item in (details.get("comparison") or [])
-                if isinstance(item, dict) and not item.get("uncertainty_complete", True)
-            ]
-            if uncertain:
-                consensus_note += " Measurement uncertainty was incomplete for " + ", ".join(uncertain[:12]) + "; use the reported values with this limitation."
-            rules = sorted({str(item.get("consensus_rule") or "") for item in (details.get("comparison") or []) if isinstance(item, dict) and item.get("consensus_rule")})
-            if rules:
-                consensus_note += " Configured consensus rule(s): " + ", ".join(rule.replace("_", " ").lower() for rule in rules) + "."
 
         if failed:
             return (
                 "NON-CONFORMING: one or more final analytical results remain outside the approved specifications. "
                 "This certificate records the final outcome and does not authorize chemical use. "
                 "Not suitable for use."
-                + consensus_note
             )
 
         applicable_count = queryset.exclude(
@@ -6273,22 +6300,17 @@ class ChemicalCoA(models.Model):
         ).count()
 
         if applicable_count == 0:
-            return (
-                "No applicable quality parameters were identified."
-                + consensus_note
-            )
+            return "No applicable quality parameters were identified."
 
         if na_count:
             return (
                 "Batch passed all applicable quality specifications. "
                 "Some parameters were not applicable."
-                + consensus_note
             )
 
         return (
             "Batch passed all quality specifications. "
             "Approved for use."
-            + consensus_note
         )
 
     def generate_results_summary(self):
@@ -6346,19 +6368,6 @@ class ChemicalCoA(models.Model):
             )
 
         summary = "\n".join(lines)
-        if self.batch_id:
-            consensus_event = self.batch.workflow_events.filter(
-                event_type="interlaboratory_consensus_recorded"
-            ).order_by("-occurred_at", "-pk").first()
-            if consensus_event:
-                details = consensus_event.details or {}
-                laboratory_count = details.get("laboratory_count") or 0
-                origin_name = self.batch.treatment_plant.name if self.batch.treatment_plant_id else "originating treatment plant"
-                summary += (
-                    f"\nInterlaboratory consensus: quantitative values use the configured method decision rule. "
-                    f"Comparison included {laboratory_count} treatment-plant laboratories. "
-                    f"Certificate issued by {origin_name}, the plant of initial receipt."
-                )
         return summary
 
     def auto_populate(self, force=False):
@@ -6629,7 +6638,6 @@ class ChemicalCoA(models.Model):
             else ChemicalSpecification.current_for(
                 ChemicalSpecification.objects.filter(
                     chemical_id=batch.chemical_id,
-                    treatment_plant_id=batch.treatment_plant_id,
                     is_required=True,
                 )
             )
@@ -7105,91 +7113,6 @@ class ChemicalCoA(models.Model):
         )
 
 
-class ChemicalBatchHold(models.Model):
-    class Status(models.TextChoices):
-        OPEN = "OPEN", "Open"
-        RESOLVED = "RESOLVED", "Resolved"
-        REJECTED = "REJECTED", "Rejected"
-
-    class Issue(models.TextChoices):
-        DAMAGED_PACKAGING = "DAMAGED_PACKAGING", "Damaged packaging"
-        QUANTITY_MISMATCH = "QUANTITY_MISMATCH", "Quantity mismatch"
-        MISSING_DOCUMENTS = "MISSING_DOCUMENTS", "Missing documents"
-        LABEL_MISMATCH = "LABEL_MISMATCH", "Label mismatch"
-        EXPIRED = "EXPIRED", "Expired chemical"
-        OTHER = "OTHER", "Other discrepancy"
-
-    batch = models.ForeignKey(
-        ChemicalBatch, on_delete=models.PROTECT, related_name="workflow_holds"
-    )
-    issue = models.CharField(max_length=32, choices=Issue.choices)
-    details = models.TextField()
-    status = models.CharField(max_length=16, choices=Status.choices, default=Status.OPEN, db_index=True)
-    opened_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
-        related_name="opened_chemical_batch_holds",
-    )
-    opened_at = models.DateTimeField(default=timezone.now, db_index=True)
-    resolved_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
-        related_name="resolved_chemical_batch_holds",
-    )
-    resolved_at = models.DateTimeField(null=True, blank=True)
-    resolution = models.TextField(blank=True)
-
-    class Meta:
-        ordering = ["-opened_at", "-pk"]
-        constraints = [
-            models.CheckConstraint(
-                condition=Q(status__in=["OPEN", "RESOLVED", "REJECTED"]),
-                name="ca_batch_hold_status_valid",
-            ),
-        ]
-        indexes = [models.Index(fields=["status", "opened_at"], name="ca_hold_status_open_idx")]
-
-    @transaction.atomic
-    def resolve(self, *, actor, resolution, reject=False):
-        if not self.pk:
-            raise ValidationError("Save the intake hold before resolving it.")
-        type(self).objects.select_for_update().get(pk=self.pk)
-        self.refresh_from_db()
-        if self.status != self.Status.OPEN:
-            raise ValidationError("This intake hold is already closed.")
-        require_ca_actor(
-            actor,
-            "ca.resolve_chemical_batch_hold",
-            plant_id=self.batch.treatment_plant_id,
-        )
-        resolution = str(resolution or "").strip()
-        if not resolution:
-            raise ValidationError("Enter the action taken to resolve this hold.")
-        self.status = self.Status.REJECTED if reject else self.Status.RESOLVED
-        self.resolved_by = actor
-        self.resolved_at = timezone.now()
-        self.resolution = resolution
-        self._allow_hold_resolution = True
-        try:
-            self.save(update_fields=["status", "resolved_by", "resolved_at", "resolution"])
-        finally:
-            self.__dict__.pop("_allow_hold_resolution", None)
-        return self
-
-    def save(self, *args, **kwargs):
-        if self.pk:
-            previous = type(self).objects.filter(pk=self.pk).values(
-                "batch_id", "issue", "details", "opened_by_id", "status"
-            ).first()
-            if previous is None:
-                raise ValidationError("This intake hold no longer exists.")
-            if any(getattr(self, field) != previous[field] for field in (
-                "batch_id", "issue", "details", "opened_by_id"
-            )):
-                raise ValidationError("Intake hold details are immutable after creation.")
-            if previous["status"] != self.status and not getattr(self, "_allow_hold_resolution", False):
-                raise ValidationError("Intake hold status can only change through its resolution workflow.")
-        super().save(*args, **kwargs)
-
-
 class ChemicalWorkflowEvent(models.Model):
     """Append-only workflow journal used for audit and stage-time reporting."""
 
@@ -7228,494 +7151,6 @@ class ChemicalWorkflowEvent(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValidationError("Workflow journal events cannot be deleted.")
-
-
-class ChemicalLabReferral(models.Model):
-    """A controlled request for an independent laboratory to verify a batch."""
-
-    class Status(models.TextChoices):
-        PENDING = "PENDING", "Awaiting laboratory results"
-        COMPLETED = "COMPLETED", "Results submitted"
-        CANCELLED = "CANCELLED", "Cancelled"
-
-    process = models.ForeignKey(
-        ChemicalAnalysisProcess,
-        on_delete=models.PROTECT,
-        related_name="interlaboratory_referrals",
-    )
-    batch = models.ForeignKey(
-        ChemicalBatch,
-        on_delete=models.PROTECT,
-        related_name="interlaboratory_referrals",
-    )
-    treatment_plant = models.ForeignKey(
-        "t.TreatmentPlant",
-        on_delete=models.PROTECT,
-        related_name="received_chemical_lab_referrals",
-        help_text="The independent treatment-plant laboratory receiving this referral.",
-    )
-    parameter_ids = models.JSONField(default=list, blank=True)
-    comparison_rules_snapshot = models.JSONField(default=dict, blank=True)
-    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING, db_index=True)
-    remarks = models.TextField(blank=True)
-    requested_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        null=True,
-        related_name="created_chemical_lab_referrals",
-    )
-    requested_at = models.DateTimeField(default=timezone.now, db_index=True)
-    submitted_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="submitted_chemical_lab_referrals",
-    )
-    submitted_at = models.DateTimeField(null=True, blank=True)
-    submission_remarks = models.TextField(blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        ordering = ["status", "requested_at", "pk"]
-        constraints = [
-            models.UniqueConstraint(
-                fields=["process", "treatment_plant"],
-                name="ca_interlab_process_plant_unique",
-            ),
-            models.CheckConstraint(
-                condition=Q(status__in=["PENDING", "COMPLETED", "CANCELLED"]),
-                name="ca_interlab_referral_status_valid",
-            ),
-        ]
-        indexes = [
-            models.Index(fields=["treatment_plant", "status", "requested_at"], name="ca_interlab_plant_status_idx"),
-            models.Index(fields=["batch", "status"], name="ca_interlab_batch_status_idx"),
-        ]
-
-    def clean(self):
-        super().clean()
-        errors = {}
-        if not self.batch_id or not self.process_id:
-            errors["batch"] = "A batch and its analysis process are required for a laboratory referral."
-        elif self.process.batch_id != self.batch_id:
-            errors["process"] = "The referral process must belong to the selected batch."
-        if self.batch_id and self.treatment_plant_id:
-            if self.batch.treatment_plant_id == self.treatment_plant_id:
-                errors["treatment_plant"] = "Choose a laboratory at another treatment plant."
-            if not type(self.treatment_plant).objects.filter(
-                pk=self.treatment_plant_id,
-                laboratory__isnull=False,
-            ).exists():
-                errors["treatment_plant"] = "The selected treatment plant has no registered laboratory."
-        if not isinstance(self.parameter_ids, list) or not self.parameter_ids:
-            errors["parameter_ids"] = "At least one failed parameter must be included in the referral."
-        else:
-            try:
-                requested_ids = {int(value) for value in self.parameter_ids}
-            except (TypeError, ValueError):
-                requested_ids = set()
-            if not requested_ids:
-                errors["parameter_ids"] = "The referral parameter list is invalid."
-            elif self.batch_id and not ChemicalSpecification.objects.filter(
-                pk__in=requested_ids,
-                chemical_id=self.batch.chemical_id,
-            ).count() == len(requested_ids):
-                errors["parameter_ids"] = "Every referred parameter must belong to this batch chemical."
-        if self.status == self.Status.COMPLETED and (not self.submitted_by_id or not self.submitted_at):
-            errors["status"] = "A completed referral must record who submitted results and when."
-        if errors:
-            raise ValidationError(errors)
-
-    @transaction.atomic
-    def mark_completed(self, *, actor, remarks=""):
-        referral = type(self).objects.select_for_update().get(pk=self.pk)
-        if referral.status != self.Status.PENDING:
-            raise ValidationError("This laboratory referral is no longer awaiting results.")
-        required_ids = {int(value) for value in referral.parameter_ids}
-        recorded_ids = set(
-            referral.results.values_list("parameter_id", flat=True)
-        )
-        if required_ids != recorded_ids:
-            raise ValidationError("Record a result for every referred failed parameter before submitting.")
-        if actor is None or not getattr(actor, "is_active", False):
-            raise ValidationError("An active laboratory analyst is required to submit results.")
-        if not (actor.is_superuser or actor.has_perm("ca.record_chemical_result")):
-            raise ValidationError("You do not have permission to submit laboratory results.")
-        if not actor.is_superuser and actor.assigned_treatment_plant_id != referral.treatment_plant_id:
-            raise ValidationError("Only staff at the receiving laboratory can submit these results.")
-        referral.status = self.Status.COMPLETED
-        referral.submitted_by = actor
-        referral.submitted_at = timezone.now()
-        referral.submission_remarks = str(remarks or "").strip()
-        referral._allow_status_transition = True
-        try:
-            referral.full_clean()
-            referral.save(update_fields=["status", "submitted_by", "submitted_at", "submission_remarks", "updated_at"])
-        finally:
-            referral.__dict__.pop("_allow_status_transition", None)
-        return referral
-
-    def save(self, *args, **kwargs):
-        if self.pk and not getattr(self, "_allow_status_transition", False):
-            old_status = type(self).objects.filter(pk=self.pk).values_list("status", flat=True).first()
-            if old_status is not None and old_status != self.status:
-                raise ValidationError("Laboratory referral status can only change through result submission.")
-        self.full_clean()
-        super().save(*args, **kwargs)
-
-    def delete(self, *args, **kwargs):
-        raise ValidationError("Chemical laboratory referrals cannot be deleted.")
-
-    def __str__(self):
-        return f"{self.batch.sample_id} → {self.treatment_plant.code} [{self.status}]"
-
-
-class ChemicalLabComparisonResult(models.Model):
-    """Immutable source, reassignment, and peer-laboratory readings for consensus."""
-
-    class Source(models.TextChoices):
-        ORIGINAL = "ORIGINAL", "Originating analysis"
-        REASSIGNMENT = "REASSIGNMENT", "Independent local repeat"
-        INTERLAB = "INTERLAB", "Independent laboratory"
-
-    batch = models.ForeignKey(
-        ChemicalBatch,
-        on_delete=models.PROTECT,
-        related_name="lab_comparison_results",
-    )
-    process = models.ForeignKey(
-        ChemicalAnalysisProcess,
-        on_delete=models.PROTECT,
-        related_name="lab_comparison_results",
-    )
-    treatment_plant = models.ForeignKey(
-        "t.TreatmentPlant",
-        on_delete=models.PROTECT,
-        related_name="chemical_lab_comparison_results",
-    )
-    referral = models.ForeignKey(
-        ChemicalLabReferral,
-        on_delete=models.PROTECT,
-        null=True,
-        blank=True,
-        related_name="results",
-    )
-    parameter = models.ForeignKey(
-        ChemicalSpecification,
-        on_delete=models.PROTECT,
-        related_name="laboratory_comparison_results",
-    )
-    source = models.CharField(max_length=16, choices=Source.choices, db_index=True)
-    run_number = models.PositiveIntegerField(default=1)
-    value = models.DecimalField(max_digits=26, decimal_places=12, null=True, blank=True)
-    textual_result = models.CharField(max_length=255, blank=True)
-    status = models.CharField(
-        max_length=10,
-        choices=(("PASS", "Pass"), ("FAIL", "Fail"), ("NA", "Not applicable")),
-    )
-    analyst = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="chemical_lab_comparison_results",
-    )
-    instrument = models.ForeignKey(
-        "instruments.Instrument",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="chemical_lab_comparison_results",
-    )
-    inventory_equipment = models.ForeignKey(
-        "inventory.Equipment",
-        on_delete=models.PROTECT,
-        null=True,
-        blank=True,
-        related_name="chemical_lab_comparison_results",
-    )
-    instrument_snapshot = models.JSONField(default=dict, blank=True)
-    instrument_calibration = models.ForeignKey(
-        "instruments.InstrumentCalibration",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="chemical_lab_comparison_results",
-        editable=False,
-    )
-    reference_standard_name = models.CharField(max_length=180, blank=True)
-    reference_standard_lot = models.CharField(max_length=120, blank=True)
-    reagent_lot_numbers = models.CharField(max_length=500, blank=True)
-    expanded_uncertainty = models.DecimalField(max_digits=24, decimal_places=12, null=True, blank=True)
-    uncertainty_coverage_factor = models.DecimalField(max_digits=8, decimal_places=4, null=True, blank=True)
-    specification_snapshot = models.JSONField(default=dict, blank=True)
-    method_snapshot = models.JSONField(default=dict, blank=True)
-    remarks = models.TextField(blank=True)
-    recorded_at = models.DateTimeField(default=timezone.now, db_index=True)
-
-    class Meta:
-        ordering = ["parameter__parameter_name", "treatment_plant__name", "run_number", "pk"]
-        constraints = [
-            models.UniqueConstraint(
-                fields=["batch", "treatment_plant", "parameter", "source", "run_number"],
-                name="ca_lab_result_reading_unique",
-            ),
-            models.CheckConstraint(
-                condition=Q(status__in=["PASS", "FAIL", "NA"]),
-                name="ca_lab_result_status_valid",
-            ),
-        ]
-        indexes = [
-            models.Index(fields=["batch", "parameter", "source"], name="ca_lab_result_compare_idx"),
-            models.Index(fields=["treatment_plant", "recorded_at"], name="ca_lab_result_plant_time_idx"),
-        ]
-
-    def clean(self):
-        super().clean()
-        errors = {}
-        if self.inventory_equipment_id:
-            self.instrument = None
-            self.instrument_calibration = None
-        if not self.batch_id or not self.process_id or self.process.batch_id != self.batch_id:
-            errors["process"] = "A comparison result must belong to the batch analysis process."
-        if self.parameter_id and self.batch_id and self.parameter.chemical_id != self.batch.chemical_id:
-            errors["parameter"] = "The comparison parameter must belong to the batch chemical."
-        if self.source == self.Source.INTERLAB:
-            if not self.referral_id:
-                errors["referral"] = "An independent laboratory result must be attached to a referral."
-            elif (
-                self.referral.batch_id != self.batch_id
-                or self.referral.process_id != self.process_id
-                or self.referral.treatment_plant_id != self.treatment_plant_id
-                or int(self.parameter_id or 0) not in {int(value) for value in self.referral.parameter_ids}
-            ):
-                errors["referral"] = "The result does not match its laboratory referral."
-        elif self.referral_id:
-            errors["referral"] = "Only independent laboratory results can be attached to a referral."
-        if self.source == self.Source.ORIGINAL and self.batch_id and self.treatment_plant_id != self.batch.treatment_plant_id:
-            errors["treatment_plant"] = "The original analysis must belong to the originating treatment plant."
-        if self.source == self.Source.REASSIGNMENT and self.batch_id and self.treatment_plant_id != self.batch.treatment_plant_id:
-            errors["treatment_plant"] = "A local reassignment must remain at the originating treatment plant."
-        equipment_failed = False
-        if self.parameter_id and self.parameter.requires_instrument and not (self.inventory_equipment_id or self.instrument_id):
-            errors["inventory_equipment"] = "Select laboratory equipment from the Inventory register for this parameter."
-        if self.parameter_id and self.parameter.method_id:
-            quality_plan = ChemicalMethodQualityPlan.current_for(self.parameter.method, self.treatment_plant)
-            rule_snapshot = (
-                (self.referral.comparison_rules_snapshot or {}).get(str(self.parameter_id), {})
-                if self.source == self.Source.INTERLAB and self.referral_id
-                else {}
-            )
-            require_uncertainty = rule_snapshot.get("require_measurement_uncertainty", quality_plan and quality_plan.require_measurement_uncertainty)
-            require_standard_lot = rule_snapshot.get("require_reference_standard_lot", quality_plan and quality_plan.require_reference_standard_lot)
-            require_reagent_lots = rule_snapshot.get("require_reagent_lot_numbers", quality_plan and quality_plan.require_reagent_lot_numbers)
-            if require_uncertainty and self.expanded_uncertainty is None:
-                errors["expanded_uncertainty"] = "This method requires a documented expanded measurement uncertainty."
-            if require_standard_lot and not self.reference_standard_lot.strip():
-                errors["reference_standard_lot"] = "Record the reference-standard lot required by this method's quality plan."
-            if require_reagent_lots and not self.reagent_lot_numbers.strip():
-                errors["reagent_lot_numbers"] = "Record the reagent lot numbers required by this method's quality plan."
-        if self.expanded_uncertainty is not None and self.expanded_uncertainty < 0:
-            errors["expanded_uncertainty"] = "Expanded measurement uncertainty cannot be negative."
-        if self.uncertainty_coverage_factor is not None and self.uncertainty_coverage_factor <= 0:
-            errors["uncertainty_coverage_factor"] = "The uncertainty coverage factor must be positive."
-        if self.instrument_id:
-            instrument = self.instrument
-            if instrument.treatment_plant_id != self.treatment_plant_id:
-                errors["instrument"] = "The instrument must belong to the laboratory recording the result."
-            elif not instrument.is_active:
-                errors["instrument"] = "Only active instruments can be used for laboratory comparison results."
-            else:
-                latest_calibration = instrument.calibrations.filter(
-                    performed_at__lte=timezone.now()
-                ).order_by("-performed_at", "-pk").first()
-                if (
-                    latest_calibration is None
-                    or not latest_calibration.valid_until
-                    or latest_calibration.valid_until < timezone.localdate()
-                    or latest_calibration.performed_at > timezone.now()
-                ):
-                    errors["instrument"] = "The laboratory instrument must have a valid current calibration."
-        if self.inventory_equipment_id:
-            from .inventory_instruments import equipment_calibration_info, equipment_is_unavailable, equipment_snapshot
-
-            equipment = self.inventory_equipment
-            equipment_plant_id = equipment.section.treatment_plant_id if equipment.section_id else None
-            if equipment_plant_id != self.treatment_plant_id:
-                errors["inventory_equipment"] = "Select equipment assigned to the laboratory recording this result."
-            calibration = equipment_calibration_info(equipment)
-            equipment_failed = equipment_is_unavailable(equipment) or not calibration["is_current"]
-            self.instrument_snapshot = equipment_snapshot(equipment)
-            if equipment_is_unavailable(equipment):
-                self.remarks = (self.remarks + " Equipment is marked unavailable in Inventory.").strip()
-            if not calibration["is_current"]:
-                self.remarks = (
-                    self.remarks + f" Inventory calibration status: {calibration['status']} (due {calibration['due_date'] or 'date not recorded'})."
-                ).strip()
-        if self.value is not None:
-            try:
-                number = Decimal(str(self.value))
-                if not number.is_finite():
-                    raise InvalidOperation
-                self.value = number
-            except (InvalidOperation, TypeError, ValueError):
-                errors["value"] = "The laboratory reading must be a finite number."
-            else:
-                minimum = self.parameter.min_limit if self.parameter_id else None
-                maximum = self.parameter.max_limit if self.parameter_id else None
-                if minimum is not None or maximum is not None:
-                    self.status = (
-                        BatchTestResult.Status.PASS
-                        if (minimum is None or number >= minimum) and (maximum is None or number <= maximum)
-                        else BatchTestResult.Status.FAIL
-                    )
-        if equipment_failed:
-            self.status = BatchTestResult.Status.FAIL
-        if self.value is None and not (self.textual_result or "").strip():
-            errors["value"] = "Enter a numeric or textual result."
-        if self.status not in BatchTestResult.Status.values:
-            errors["status"] = "Select a valid laboratory result outcome."
-        if errors:
-            raise ValidationError(errors)
-
-        if self.instrument_id and not self.instrument_calibration_id:
-            self.instrument_calibration = self.instrument.calibrations.filter(
-                performed_at__lte=timezone.now()
-            ).order_by("-performed_at", "-pk").first()
-
-    def save(self, *args, **kwargs):
-        if self.pk:
-            raise ValidationError("Laboratory comparison results are immutable; submit a new documented run.")
-        if self.parameter_id and not self.specification_snapshot:
-            parameter = self.parameter
-            self.specification_snapshot = {
-                "id": parameter.pk,
-                "chemical_id": parameter.chemical_id,
-                "treatment_plant_id": parameter.treatment_plant_id,
-                "parameter_name": parameter.parameter_name,
-                "unit": parameter.unit,
-                "minimum": str(parameter.min_limit) if parameter.min_limit is not None else None,
-                "maximum": str(parameter.max_limit) if parameter.max_limit is not None else None,
-                "version": parameter.version,
-            }
-            if parameter.method_id:
-                method = parameter.method
-                self.method_snapshot = {
-                    "id": str(method.pk),
-                    "name": method.method,
-                    "version": method.version,
-                    "reference": method.kebs_reference,
-                    "formula_hash": method.formula_hash,
-                }
-        if self.inventory_equipment_id and not self.instrument_snapshot:
-            from .inventory_instruments import equipment_snapshot
-
-            self.instrument_snapshot = equipment_snapshot(self.inventory_equipment)
-        self.full_clean()
-        super().save(*args, **kwargs)
-
-    def delete(self, *args, **kwargs):
-        raise ValidationError("Laboratory comparison results cannot be deleted.")
-
-
-class ChemicalQCCheckResult(models.Model):
-    """Immutable QC observation and evaluated control result for one run."""
-
-    class Status(models.TextChoices):
-        PASS = "PASS", "Within control limits"
-        FAIL = "FAIL", "Outside control limits"
-
-    batch = models.ForeignKey(ChemicalBatch, on_delete=models.PROTECT, related_name="qc_checks")
-    process = models.ForeignKey(ChemicalAnalysisProcess, on_delete=models.PROTECT, related_name="qc_checks")
-    control = models.ForeignKey(ChemicalMethodQCControl, on_delete=models.PROTECT, related_name="results")
-    parameter = models.ForeignKey(ChemicalSpecification, on_delete=models.PROTECT, related_name="qc_check_results")
-    run_number = models.PositiveIntegerField(default=1)
-    observed_value = models.DecimalField(max_digits=24, decimal_places=12)
-    evaluated_value = models.DecimalField(max_digits=24, decimal_places=12)
-    comparison_value = models.DecimalField(max_digits=24, decimal_places=12, null=True, blank=True)
-    status = models.CharField(max_length=8, choices=Status.choices, db_index=True)
-    limits_snapshot = models.JSONField(default=dict, blank=True)
-    instrument = models.ForeignKey("instruments.Instrument", on_delete=models.SET_NULL, null=True, blank=True, related_name="chemical_qc_checks")
-    inventory_equipment = models.ForeignKey("inventory.Equipment", on_delete=models.PROTECT, null=True, blank=True, related_name="chemical_qc_checks")
-    instrument_calibration = models.ForeignKey("instruments.InstrumentCalibration", on_delete=models.SET_NULL, null=True, blank=True, related_name="chemical_qc_checks")
-    instrument_snapshot = models.JSONField(default=dict, blank=True)
-    remarks = models.TextField(blank=True)
-    analyst = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="chemical_qc_checks")
-    recorded_at = models.DateTimeField(default=timezone.now, db_index=True)
-
-    class Meta:
-        ordering = ["-recorded_at", "-pk"]
-        constraints = [
-            models.UniqueConstraint(fields=["batch", "control", "parameter", "run_number"], name="ca_qc_batch_control_param_run_unique"),
-            models.CheckConstraint(condition=Q(run_number__gte=1), name="ca_qc_run_positive"),
-        ]
-        indexes = [
-            models.Index(fields=["control", "status", "recorded_at"], name="ca_qc_control_status_time_idx"),
-            models.Index(fields=["batch", "parameter", "recorded_at"], name="ca_qc_batch_param_time_idx"),
-        ]
-
-    def clean(self):
-        super().clean()
-        errors = {}
-        if self.process_id and self.batch_id and self.process.batch_id != self.batch_id:
-            errors["process"] = "The QC run must belong to the selected chemical batch process."
-        if self.parameter_id and self.control_id and self.parameter.method_id != self.control.plan.method_id:
-            errors["parameter"] = "The QC control method must match the affected analytical parameter method."
-        if self.batch_id and self.control_id and self.control.plan.treatment_plant_id not in (None, self.batch.treatment_plant_id):
-            errors["control"] = "The QC plan is not configured for the batch's originating treatment plant."
-        if self.control_id and self.control.check_type == ChemicalMethodQCControl.CheckType.INSTRUMENT and not (self.inventory_equipment_id or self.instrument_id):
-            errors["inventory_equipment"] = "Select the Inventory equipment used for this instrument verification control."
-        if self.instrument_id:
-            if self.instrument.treatment_plant_id != self.batch.treatment_plant_id:
-                errors["instrument"] = "The QC instrument must belong to the batch treatment plant."
-            latest_calibration = self.instrument.calibrations.filter(performed_at__lte=timezone.now()).order_by("-performed_at", "-pk").first()
-            if latest_calibration is None or not latest_calibration.valid_until or latest_calibration.valid_until < timezone.localdate():
-                errors["instrument"] = "The instrument must have a current calibration for QC verification."
-            elif self.instrument_calibration_id and self.instrument_calibration.instrument_id != self.instrument_id:
-                errors["instrument_calibration"] = "The calibration record must belong to the selected QC instrument."
-            elif not self.instrument_calibration_id:
-                self.instrument_calibration = latest_calibration
-            self.instrument_snapshot = {
-                "instrument_id": str(self.instrument.pk),
-                "name": self.instrument.name,
-                "serial_number": self.instrument.serial_number,
-                "treatment_plant_id": self.instrument.treatment_plant_id,
-                "calibration_id": self.instrument_calibration_id,
-                "calibration_valid_until": self.instrument_calibration.valid_until.isoformat() if self.instrument_calibration and self.instrument_calibration.valid_until else None,
-            }
-        if self.inventory_equipment_id:
-            from .inventory_instruments import equipment_calibration_info, equipment_is_unavailable, equipment_snapshot
-
-            equipment = self.inventory_equipment
-            equipment_plant_id = equipment.section.treatment_plant_id if equipment.section_id else None
-            if equipment_plant_id != self.batch.treatment_plant_id:
-                errors["inventory_equipment"] = "Select equipment assigned to a section at the batch's treatment plant."
-            self.instrument_snapshot = equipment_snapshot(equipment)
-            calibration = equipment_calibration_info(equipment)
-            if equipment_is_unavailable(equipment) or not calibration["is_current"]:
-                self.status = self.Status.FAIL
-                details = []
-                if equipment_is_unavailable(equipment):
-                    details.append("equipment marked unavailable in Inventory")
-                if not calibration["is_current"]:
-                    details.append(f"calibration {calibration['status'].lower()}")
-                note = "Instrument QC failed: " + " and ".join(details) + "."
-                self.remarks = f"{self.remarks} {note}".strip()
-        if not Decimal(str(self.observed_value)).is_finite() or not Decimal(str(self.evaluated_value)).is_finite():
-            errors["observed_value"] = "QC values must be finite decimals."
-        if errors:
-            raise ValidationError(errors)
-
-    def save(self, *args, **kwargs):
-        if self.pk:
-            raise ValidationError("QC check results are immutable; repeat the control as a new run.")
-        self.full_clean()
-        super().save(*args, **kwargs)
-
-    def delete(self, *args, **kwargs):
-        raise ValidationError("QC check results cannot be deleted.")
 
 
 class ChemicalOOSInvestigation(models.Model):
@@ -7830,95 +7265,6 @@ class ChemicalOOSInvestigation(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValidationError("OOS investigation records cannot be deleted.")
-
-
-class ChemicalKEBSReferral(models.Model):
-    """Documented failed-chemical referral and physical transfer to KEBS."""
-
-    class Status(models.TextChoices):
-        DISPATCHED = "DISPATCHED", "Dispatched to KEBS"
-
-    batch = models.OneToOneField(ChemicalBatch, on_delete=models.PROTECT, related_name="kebs_referral")
-    process = models.OneToOneField(ChemicalAnalysisProcess, on_delete=models.PROTECT, related_name="kebs_referral")
-    coa = models.ForeignKey("ChemicalCoA", on_delete=models.PROTECT, related_name="kebs_referrals")
-    status = models.CharField(max_length=12, choices=Status.choices, default=Status.DISPATCHED)
-    destination = models.CharField(max_length=255, default="Kenya Bureau of Standards (KEBS)")
-    kebs_reference = models.CharField(max_length=120, blank=True)
-    dispatch_method = models.CharField(max_length=80)
-    shipment_reference = models.CharField(max_length=120, blank=True)
-    assignable_cause = models.TextField()
-    comparison_summary = models.JSONField(default=dict, blank=True)
-    remarks = models.TextField(blank=True)
-    evidence = models.FileField(upload_to="ca/kebs-referrals/%Y/%m/", null=True, blank=True)
-    dispatched_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="dispatched_ca_kebs_referrals")
-    dispatched_at = models.DateTimeField(default=timezone.now, db_index=True)
-
-    class Meta:
-        ordering = ["-dispatched_at", "-pk"]
-        indexes = [models.Index(fields=["status", "dispatched_at"], name="ca_kebs_status_time_idx")]
-
-    def clean(self):
-        super().clean()
-        errors = {}
-        if self.process_id and self.batch_id and self.process.batch_id != self.batch_id:
-            errors["process"] = "The KEBS referral must use the batch's analysis process."
-        if self.coa_id and self.coa.batch_id != self.batch_id:
-            errors["coa"] = "The attached certificate must belong to the referred chemical batch."
-        if self.coa_id and not self.coa.pdf_file:
-            errors["coa"] = "Generate the failed-result Certificate of Analysis before referring the chemical to KEBS."
-        process = ChemicalAnalysisProcess.objects.filter(pk=self.process_id).first()
-        if process is None or not process.failed_tests.exists():
-            errors["process"] = "A failed final analysis is required for KEBS referral."
-        if errors:
-            raise ValidationError(errors)
-
-    def save(self, *args, **kwargs):
-        if self.pk:
-            raise ValidationError("KEBS dispatch records are immutable.")
-        self.full_clean()
-        super().save(*args, **kwargs)
-
-    def delete(self, *args, **kwargs):
-        raise ValidationError("KEBS dispatch records cannot be deleted.")
-
-
-class ChemicalCustodyEvent(models.Model):
-    class EventType(models.TextChoices):
-        RECEIVED = "RECEIVED", "Received"
-        SAMPLED = "SAMPLED", "Sample collected"
-        TRANSFERRED = "TRANSFERRED", "Transferred"
-        ANALYSIS_STARTED = "ANALYSIS_STARTED", "Analysis started"
-        ANALYSIS_COMPLETED = "ANALYSIS_COMPLETED", "Analysis completed"
-        UTILIZED = "UTILIZED", "Utilized"
-        RETURNED = "RETURNED", "Returned to supplier"
-        MANUAL = "MANUAL", "Manual custody record"
-
-    batch = models.ForeignKey(
-        ChemicalBatch, on_delete=models.PROTECT, related_name="custody_events"
-    )
-    event_type = models.CharField(max_length=24, choices=EventType.choices, db_index=True)
-    actor = models.ForeignKey(
-        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
-        related_name="chemical_custody_events",
-    )
-    from_location = models.CharField(max_length=255, blank=True)
-    to_location = models.CharField(max_length=255, blank=True)
-    seal_number = models.CharField(max_length=100, blank=True)
-    evidence = models.FileField(upload_to="ca/custody/%Y/%m/", null=True, blank=True)
-    remarks = models.TextField(blank=True)
-    occurred_at = models.DateTimeField(default=timezone.now, db_index=True)
-
-    class Meta:
-        ordering = ["-occurred_at", "-pk"]
-        indexes = [models.Index(fields=["batch", "occurred_at"], name="ca_custody_batch_time_idx")]
-
-    def save(self, *args, **kwargs):
-        if self.pk:
-            raise ValidationError("Custody records are append-only.")
-        super().save(*args, **kwargs)
-
-    def delete(self, *args, **kwargs):
-        raise ValidationError("Custody records cannot be deleted.")
 
 
 class ChemicalInventoryMovement(models.Model):
@@ -8159,21 +7505,11 @@ class ChemicalWorkflowAlert(models.Model):
         alert = type(self).objects.select_for_update(of=("self",)).select_related(
             "batch", "analysis_request"
         ).get(pk=self.pk)
-        if alert.alert_type == "ca_interlab_referral":
-            try:
-                referral_id = int(str(alert.dedupe_key).rsplit(":", 1)[-1])
-                referral = ChemicalLabReferral.objects.get(pk=referral_id)
-            except (TypeError, ValueError, ChemicalLabReferral.DoesNotExist):
-                raise ValidationError("The laboratory referral for this alert could not be found.")
-            if referral.status != ChemicalLabReferral.Status.PENDING:
-                raise ValidationError("This laboratory referral has already been submitted.")
-            plant_id = referral.treatment_plant_id
-        else:
-            plant_id = alert.batch.treatment_plant_id if alert.batch_id else (
-                alert.analysis_request.batch.treatment_plant_id
-                if alert.analysis_request_id and alert.analysis_request.batch_id
-                else None
-            )
+        plant_id = alert.batch.treatment_plant_id if alert.batch_id else (
+            alert.analysis_request.batch.treatment_plant_id
+            if alert.analysis_request_id and alert.analysis_request.batch_id
+            else None
+        )
         require_ca_actor(actor, plant_id=plant_id)
         if alert.alert_type == "ca_inspection_committee_receipt":
             if actor.pk != alert.recipient_id:

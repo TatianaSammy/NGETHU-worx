@@ -46,6 +46,43 @@ html.theme-dark .ca-my-work {
 
 .ca-my-work * { box-sizing: border-box; }
 
+.my-work-page-heading {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 2px 2px 4px;
+}
+
+.my-work-page-heading h1 {
+    margin: 4px 0 2px;
+    color: var(--mw-text);
+    font-size: clamp(1.2rem, 1.8vw, 1.65rem);
+    font-weight: 820;
+    letter-spacing: -.035em;
+}
+
+.my-work-page-heading p {
+    margin: 0;
+    color: var(--mw-muted);
+    font-size: .73rem;
+}
+
+.my-work-page-heading__updated {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 9px;
+    border: 1px solid var(--mw-line);
+    border-radius: 8px;
+    color: var(--mw-muted);
+    background: var(--mw-panel);
+    font-size: .64rem;
+    white-space: nowrap;
+}
+
+.my-work-page-heading__updated i { color: var(--mw-blue); }
+
 .my-work-section-label {
     display: flex;
     align-items: center;
@@ -91,7 +128,7 @@ html.theme-dark .ca-my-work {
    ========================================================================== */
 .my-work-metrics {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 8px;
     margin: 8px 0 12px;
 }
@@ -194,6 +231,7 @@ html.theme-dark .ca-my-work {
 
 .my-work-metric--total { color: var(--mw-blue); }
 .my-work-metric--analysis { color: var(--mw-cyan); }
+.my-work-metric--intake { color: var(--mw-warning); }
 .my-work-metric--quality { color: var(--mw-violet); }
 .my-work-metric--release { color: var(--mw-success); }
 .my-work-metric--risk { color: var(--mw-warning); }
@@ -440,6 +478,25 @@ html.theme-dark .ca-my-work {
 .my-work-task-status { color: var(--mw-muted); background: var(--mw-bg); }
 .my-work-task-status span { width: 5px; height: 5px; border-radius: 50%; background: var(--mw-success); box-shadow: 0 0 6px color-mix(in srgb, var(--mw-success) 60%, transparent); }
 
+.my-work-ownership {
+    display: inline-flex;
+    min-height: 20px;
+    align-items: center;
+    padding: 2px 7px;
+    border: 1px solid var(--mw-line);
+    border-radius: 99px;
+    color: var(--mw-muted);
+    background: var(--mw-panel-solid);
+    font-size: .58rem;
+    font-weight: 750;
+}
+
+.my-work-ownership.is-claimable {
+    color: var(--mw-blue);
+    border-color: color-mix(in srgb, var(--mw-blue) 35%, var(--mw-line));
+    background: color-mix(in srgb, var(--mw-blue) 9%, var(--mw-panel-solid));
+}
+
 .my-work-sla--overdue { color: var(--mw-danger); background: color-mix(in srgb, var(--mw-danger) 14%, transparent); }
 .my-work-sla--soon { color: var(--mw-warning); background: color-mix(in srgb, var(--mw-warning) 14%, transparent); }
 
@@ -555,12 +612,26 @@ html.theme-dark .ca-my-work {
     text-decoration: none;
     box-shadow: 0 4px 12px color-mix(in srgb, var(--mw-blue) 20%, transparent);
     transition: transform .15s ease, box-shadow .15s ease;
+    width: 100%;
+    font: inherit;
+    cursor: pointer;
 }
+
+.my-work-execute-form { margin: 0; }
 
 .my-work-execute:hover {
     color: var(--theme-on-accent, #fff);
     transform: translateY(-1px);
     box-shadow: 0 6px 16px color-mix(in srgb, var(--mw-blue) 30%, transparent);
+}
+
+.my-work-execute--claim {
+    border-color: color-mix(in srgb, var(--mw-warning) 38%, var(--mw-line));
+}
+
+.my-work-execute--claim .my-work-execute__icon {
+    color: var(--theme-on-accent, #fff);
+    background: color-mix(in srgb, var(--mw-warning) 68%, transparent);
 }
 
 .my-work-execute__icon {

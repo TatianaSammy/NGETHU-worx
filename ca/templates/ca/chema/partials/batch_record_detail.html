@@ -271,28 +271,7 @@
         </div>
     </section>
 
-    {% if holds %}
-        <section class="card ca-audit-card" aria-labelledby="batch-holds-title">
-            <div class="card-header">
-                <h2 id="batch-holds-title">Intake quality holds</h2>
-                {% if batch.has_active_holds %}<span class="badge badge-danger">Workflow paused</span>{% endif %}
-            </div>
-            <div class="card-body">
-                <ol class="ca-audit-list">
-                    {% for hold in holds %}
-                        <li>
-                            <strong>{{ hold.get_issue_display }}</strong> · {{ hold.get_status_display }}
-                            <p>{{ hold.details }}</p>
-                            {% if hold.resolution %}<p><strong>Disposition:</strong> {{ hold.resolution }}</p>{% endif %}
-                            {% if hold.status == "OPEN" and perms.ca.resolve_chemical_batch_hold %}
-                                <a class="btn btn-primary" href="{% url 'ca:batch-hold-resolve' batch.pk hold.pk %}">Resolve hold</a>
-                            {% endif %}
-                        </li>
-                    {% endfor %}
-                </ol>
-            </div>
-        </section>
-    {% endif %}
+    
 
     {% if corrective_actions %}
         <section class="card ca-audit-card" aria-labelledby="batch-capa-title">
@@ -318,24 +297,6 @@
             </div>
         </section>
     {% endif %}
-
-    <section class="card ca-audit-card" aria-labelledby="batch-custody-title">
-        <div class="card-header">
-            <h2 id="batch-custody-title">Chain of custody</h2>
-            {% if perms.ca.record_chemical_custody %}<a class="btn btn-secondary" href="{% url 'ca:batch-custody-record' batch.pk %}">Record transfer</a>{% endif %}
-        </div>
-        <div class="card-body">
-            {% if custody_events %}
-                <ol class="ca-audit-list">
-                    {% for event in custody_events %}
-                        <li><strong>{{ event.get_event_type_display }}</strong> · {{ event.from_location|default:"—" }} → {{ event.to_location|default:"—" }} · {{ event.occurred_at|date:"d M Y H:i" }}{% if event.actor %} · {{ event.actor }}{% endif %}{% if event.seal_number %} · Seal {{ event.seal_number }}{% endif %}{% if event.remarks %}<p>{{ event.remarks }}</p>{% endif %}{% if event.evidence %}<a href="{{ event.evidence.url }}">View evidence</a>{% endif %}</li>
-                    {% endfor %}
-                </ol>
-            {% else %}
-                <p>No custody events have been recorded.</p>
-            {% endif %}
-        </div>
-    </section>
 
     {% if result_revisions %}
         <section class="card ca-audit-card" aria-labelledby="batch-revisions-title">

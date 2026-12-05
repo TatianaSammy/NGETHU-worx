@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.core.paginator import EmptyPage, PageNotAnInteger, Paginator
-from django.db.models import Count, Exists, OuterRef, Q, Subquery
+from django.db.models import Count, OuterRef, Q, Subquery
 from django.http import HttpResponse
 from django.urls import reverse
 from django.utils import timezone
@@ -20,7 +20,6 @@ from .models import (
     ChemicalBatch,
     ChemicalBatchInspection,
     ChemicalLocation,
-    ChemicalBatchHold,
     ChemicalInventoryMovement,
     Supplier,
 )
@@ -47,7 +46,6 @@ BATCH_REGISTER_COLUMNS = {
     "result": ("Latest result", "latest_result", "ca.view_batchtestresult"),
     "result_date": ("Last tested", "latest_tested_at", "ca.view_batchtestresult"),
     "coa": ("CoA", "coa_state", "ca.view_chemicalcoa"),
-    "hold": ("Intake hold", "hold_state", "ca.view_chemicalbatch"),
     "received_by": ("Received by", "received_by", "ca.view_chemicalbatch"),
     "updated": ("Last updated", "updated_at", "ca.view_chemicalbatch"),
 }
@@ -99,9 +97,6 @@ class ChemicalBatchRegisterQueryMixin:
             .order_by().values("batch_id").annotate(total=Count("pk"))
             .values("total")[:1]
         )
-        open_holds = ChemicalBatchHold.objects.filter(
-            batch_id=OuterRef("pk"), status=ChemicalBatchHold.Status.OPEN
-        )
         queryset = queryset.annotate(
             register_inventory_balance=Subquery(
                 latest_inventory.values("quantity_after")[:1]
@@ -109,7 +104,6 @@ class ChemicalBatchRegisterQueryMixin:
             register_latest_result=Subquery(latest_result.values("status")[:1]),
             register_latest_tested_at=Subquery(latest_result.values("tested_at")[:1]),
             register_test_count=Subquery(result_count),
-            register_has_open_hold=Exists(open_holds),
         ).select_related(
             "chemical", "supplier", "location", "treatment_plant", "received_by",
             "analysis_request", "analysis_process", "coa",
@@ -164,10 +158,6 @@ class ChemicalBatchRegisterQueryMixin:
         coa_filter = params.get("coa")
         if can_view_coa and coa_filter in {"ready", "pending"}:
             queryset = queryset.filter(coa_generated=(coa_filter == "ready"))
-
-        hold_filter = params.get("hold")
-        if hold_filter in {"open", "clear"}:
-            queryset = queryset.filter(register_has_open_hold=(hold_filter == "open"))
 
         can_view_processes = self.is_ca_superuser() or self.request.user.has_perm("ca.view_chemicalanalysisprocess")
         stage = (params.get("stage") or "").strip()
@@ -264,8 +254,6 @@ def _enrich_batch_register_rows(
         batch.latest_result = batch.register_latest_result or "—"
         batch.latest_tested_at = batch.register_latest_tested_at
         batch.test_count = batch.register_test_count or 0
-        batch.has_open_hold = batch.register_has_open_hold
-        batch.hold_state = "Open" if batch.has_open_hold else "Clear"
         batch.coa_state = "Generated" if batch.coa_generated else "Pending"
         batch.checklist_state = "—"
         batch.assigned_analysts_label = "—"
@@ -337,7 +325,7 @@ def _enrich_batch_register_rows(
 def _set_batch_workflow_action(batch, user, is_ca_superuser=False):
     request = getattr(batch, "analysis_request", None)
     process = getattr(batch, "analysis_process", None)
-    if not request or not process or batch.has_open_hold:
+    if not request or not process:
         return
     try:
         if not request.is_assigned_analyst(user) or not process.is_authorized_analyst(user):
@@ -515,7 +503,7 @@ class ChemicalAnalysisDashboardView(CaWanjalaMixin, ChemicalBatchRegisterQueryMi
         if not selected_columns:
             default_columns = [
                 "sample", "chemical", "supplier", "location", "received", "age",
-                "quantity", "available", "status", "stage", "sla", "hold",
+                "quantity", "available", "status", "stage", "sla",
             ]
             if self.is_ca_superuser():
                 default_columns.append("plant")
@@ -634,8 +622,6 @@ class ChemicalAnalysisDashboardView(CaWanjalaMixin, ChemicalBatchRegisterQueryMi
             }
         )
 
-        if can_receive:
-            context["receive_batch_url"] = reverse("ca:batch-create")
         return context
 
 
@@ -779,7 +765,6 @@ def _batch_register_export_row(batch, columns):
         "result": batch.latest_result,
         "result_date": batch.latest_tested_at,
         "coa": batch.coa_state,
-        "hold": batch.hold_state,
         "received_by": str(batch.received_by) if batch.received_by_id else "—",
         "updated": batch.updated_at,
     }

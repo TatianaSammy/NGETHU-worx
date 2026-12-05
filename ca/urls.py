@@ -4,6 +4,7 @@ from __future__ import annotations
 from django.urls import include, path
 from django.views.generic import RedirectView
 from viewflow.workflow.flow import FlowViewset
+from core.views import NAMUBUYA
 from .dashboard import (
     ChemicalAnalyticsDataView,
     ChemicalNotificationAckView,
@@ -12,16 +13,13 @@ from .dashboard import (
     ChemicalReportPreviewView,
 )
 from .dashboard_home import ChemicalAnalysisDashboardView, ChemicalBatchRegisterExportView
-from .interlaboratory import InterlaboratoryReferralDetailView, InterlaboratoryReferralListView
-from .quality_control_views import ChemicalQCControlChartView
 from .chemical_flow import ChemicalAnalysisFlow
+from .committee_reports import CommitteeInspectionReportReviewView, CommitteeInspectionReportView
 from .views import (
     ChemicalAnalysisInputDetailView,
     ChemicalAnalysisRequestDetailView,
     ChemicalAnalysisRequestListView,
     ChemicalAnalysisRequestAssignAnalystView,
-    ChemicalBatchCustodyRecordView,
-    ChemicalBatchHoldResolutionView,
     ChemicalBatchCreateView,
     ChemicalBatchDeleteView,
     ChemicalBatchDetailView,
@@ -71,6 +69,16 @@ urlpatterns = [
     path("dashboard3/", RedirectView.as_view(pattern_name="ca:dashboard", permanent=False), name="dashboard3"),
     path("batches/", ChemicalBatchListView.as_view(), name="batch-list"),
     path("batches/register-export/", ChemicalBatchRegisterExportView.as_view(), name="batch-register-export"),
+    path(
+        "batches/<int:pk>/inspections/<int:inspection_pk>/report/",
+        CommitteeInspectionReportView.as_view(),
+        name="committee-inspection-report",
+    ),
+    path(
+        "batches/<int:pk>/inspections/<int:inspection_pk>/review/",
+        CommitteeInspectionReportReviewView.as_view(),
+        name="inspection-report-review",
+    ),
     path("batches/add/", ChemicalBatchCreateView.as_view(), name="batch-create"),
     path("batches/<int:pk>/delete/", ChemicalBatchDeleteView.as_view(), name="batch-delete"),
     path(
@@ -85,8 +93,6 @@ urlpatterns = [
     ),
     path("batches/<int:pk>/", ChemicalBatchDetailView.as_view(), name="batch-detail"),
     path("batches/<int:pk>/edit/", ChemicalBatchUpdateView.as_view(), name="batch-update"),
-    path("batches/<int:pk>/holds/<int:hold_id>/resolve/", ChemicalBatchHoldResolutionView.as_view(), name="batch-hold-resolve"),
-    path("batches/<int:pk>/custody/", ChemicalBatchCustodyRecordView.as_view(), name="batch-custody-record"),
 
     path("requests/", ChemicalAnalysisRequestListView.as_view(), name="request-list"),
     path("requests/<int:pk>/", ChemicalAnalysisRequestDetailView.as_view(), name="request-detail"),
@@ -127,9 +133,6 @@ urlpatterns = [
     path("results/", ResultListView.as_view(), name="result-list"),
     path("results/<int:pk>/", ResultDetailView.as_view(), name="result-detail"),
 
-    path("interlaboratory/referrals/", InterlaboratoryReferralListView.as_view(), name="interlaboratory-referral-list"),
-    path("interlaboratory/referrals/<int:pk>/", InterlaboratoryReferralDetailView.as_view(), name="interlaboratory-referral-detail"),
-    path("quality-control/", ChemicalQCControlChartView.as_view(), name="quality-control-dashboard"),
 
     path("checklists/<int:pk>/", ChecklistDetailView.as_view(), name="checklist-detail"),
     path(
@@ -192,4 +195,10 @@ urlpatterns = [
             namespace=workflow_namespace,
         ),
     ),
+
+    # Registry-driven sidebar links use /<model>/<action>/ and
+    # /<model>/<pk>/<action>/ URLs. Keep these after the named CA routes so
+    # the explicit chemical-analysis pages remain canonical.
+    path("<str:model>/<str:action>/", NAMUBUYA.as_view(), name="registry-list"),
+    path("<str:model>/<str:pk>/<str:action>/", NAMUBUYA.as_view(), name="registry-object"),
 ]

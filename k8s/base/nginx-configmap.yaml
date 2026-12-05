@@ -35,6 +35,8 @@ data:
 
         server_name _;
 
+        client_max_body_size 256m;
+
         # Health endpoint for Kubernetes probes
         location = /health/ {
             access_log off;

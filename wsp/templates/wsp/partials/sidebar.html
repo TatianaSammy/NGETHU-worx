@@ -1,160 +1,105 @@
-{% load static %}
+<aside id="sidebar" class="wsp-sidebar" role="navigation" aria-label="WSP Command Navigation">
+    <div class="wsp-sidebar-search">
+        <i class="fas fa-magnifying-glass"></i>
+        <input type="text" id="wspSidebarFilter" placeholder="Filter WSP modules & models...">
+    </div>
 
-<aside class="sidebar collapsed" id="appSidebar">
-    <nav class="sidebar-nav">
+    <div class="wsp-nav-group-label">
+        <span>Main Menu</span>
+        <span class="wsp-nav-badge wsp-nav-badge--emerald">WSP Core</span>
+    </div>
+    <button type="button" class="wsp-nav-btn is-active" data-wsp-nav="panel-overview">
+        <span class="wsp-nav-btn-left"><i class="fas fa-gauge-high text-info"></i><span>Executive Overview</span></span>
+        <span class="wsp-nav-badge">LIVE</span>
+    </button>
+    <button type="button" class="wsp-nav-btn" data-wsp-nav="panel-development">
+        <span class="wsp-nav-btn-left"><i class="fas fa-list-check text-primary"></i><span>WSP Development</span></span>
+        <span class="wsp-nav-badge">{{ ops.kpis.dev_score|floatformat:0 }}%</span>
+    </button>
+    <button type="button" class="wsp-nav-btn" data-wsp-nav="panel-implementation">
+        <span class="wsp-nav-btn-left"><i class="fas fa-gears text-success"></i><span>WSP Implementation</span></span>
+        <span class="wsp-nav-badge">{{ ops.kpis.imp_score|floatformat:0 }}%</span>
+    </button>
+    <button type="button" class="wsp-nav-btn" data-wsp-nav="panel-verification">
+        <span class="wsp-nav-btn-left"><i class="fas fa-shield-check text-warning"></i><span>WSP Verification &amp; Repo</span></span>
+        <span class="wsp-nav-badge wsp-nav-badge--emerald">{{ ops.kpis.compliance_pct|floatformat:0 }}%</span>
+    </button>
 
-        <ul class="sidebar-menu">
+    <div class="wsp-nav-group-label mt-2">
+        <span>7 Operational Tools</span>
+        <span class="wsp-nav-badge">OPS</span>
+    </div>
+    <button type="button" class="wsp-nav-btn" data-wsp-nav="panel-incidents">
+        <span class="wsp-nav-btn-left"><i class="fas fa-triangle-exclamation text-danger"></i><span>1. Incident Tracker &amp; FRC/pH</span></span>
+        <span class="wsp-nav-badge wsp-nav-badge--red">{{ ops.kpis.total_incidents }}</span>
+    </button>
+    <button type="button" class="wsp-nav-btn" data-wsp-nav="panel-chemicals">
+        <span class="wsp-nav-btn-left"><i class="fas fa-flask text-info"></i><span>2. Chemical Calc &amp; WO</span></span>
+        <span class="wsp-nav-badge">{{ ops.kpis.work_orders_active }}</span>
+    </button>
+    <button type="button" class="wsp-nav-btn" data-wsp-nav="panel-flow">
+        <span class="wsp-nav-btn-left"><i class="fas fa-faucet-drip text-primary"></i><span>3. Chemical Flow Tracker</span></span>
+        <span class="wsp-nav-badge">2-Hr</span>
+    </button>
+    <button type="button" class="wsp-nav-btn" data-wsp-nav="panel-lab">
+        <span class="wsp-nav-btn-left"><i class="fas fa-microscope text-warning"></i><span>4. Lab Equipment &amp; Stock</span></span>
+        <span class="wsp-nav-badge {% if ops.kpis.qac_failures or ops.kpis.low_stock_count %}wsp-nav-badge--amber{% endif %}">
+            {{ ops.kpis.qac_failures|add:ops.kpis.low_stock_count }}
+        </span>
+    </button>
+    <button type="button" class="wsp-nav-btn" data-wsp-nav="panel-wqi">
+        <span class="wsp-nav-btn-left"><i class="fas fa-water text-info"></i><span>5. Catchment WQI Tool</span></span>
+        <span class="wsp-nav-badge">5</span>
+    </button>
+    <button type="button" class="wsp-nav-btn" data-wsp-nav="panel-osh">
+        <span class="wsp-nav-btn-left"><i class="fas fa-helmet-safety text-danger"></i><span>6. OSH &amp; MSDS Library</span></span>
+        <span class="wsp-nav-badge">{{ ops.msds_library|length }}</span>
+    </button>
+    <button type="button" class="wsp-nav-btn" data-wsp-nav="panel-ct-ccp">
+        <span class="wsp-nav-btn-left"><i class="fas fa-stopwatch text-success"></i><span>7. 52-Wk CT &amp; SCADA CCP</span></span>
+        <span class="wsp-nav-badge {% if ops.kpis.ccp_breaches %}wsp-nav-badge--red{% endif %}">{{ ops.ct_profile|length }}w</span>
+    </button>
 
-            {# ====================================================== #}
-            {# DASHBOARD #}
-            {# ====================================================== #}
+    <div class="wsp-nav-group-label mt-2">
+        <span>Connected Project Apps</span>
+        <span class="wsp-nav-badge wsp-nav-badge--emerald">LINKED</span>
+    </div>
+    {% for grp in ops.interlink_matrix %}
+        {% for app in grp.apps %}
+            <a href="{{ app.url }}" class="wsp-nav-btn" title="{{ grp.domain }}: {{ app.name }}">
+                <span class="wsp-nav-btn-left">
+                    <i class="fas {{ app.icon }} text-info"></i>
+                    <span>{{ app.name }}</span>
+                </span>
+                {% if app.count is not None %}
+                    <span class="wsp-nav-badge">{{ app.count }}</span>
+                {% endif %}
+            </a>
+        {% endfor %}
+    {% endfor %}
 
-            <li class="sidebar-item {% if request.resolver_match.url_name == 'dashboard' %}active{% endif %}">
-                <a
-                    href="{% url 'wsp:dashboard' %}"
-                    class="nav-link"
-                    title="Dashboard"
-                    aria-label="Dashboard"
-                >
-                    <i class="fas fa-gauge-high sidebar-icon"></i>
+    <div class="wsp-nav-group-label mt-2">
+        <span>WSP Models Telemetry</span>
+        <span class="wsp-nav-badge">{{ model_telemetry.surveys }}</span>
+    </div>
+    <button type="button" class="wsp-nav-btn" data-wsp-nav="panel-models">
+        <span class="wsp-nav-btn-left"><i class="fas fa-database text-secondary"></i><span>Surveys, Areas &amp; Metrics</span></span>
+        <span class="wsp-nav-badge">{{ model_telemetry.responses }}</span>
+    </button>
 
-                    <span class="label">
-                        Dashboard
+    {% if app_groups %}
+        {% for group in app_groups %}
+            <div class="wsp-nav-group-label mt-2">
+                <span>{{ group.group|default:"Registry"|title }}</span>
+            </div>
+            {% for model in group.models %}
+                <a href="{{ model.list_url }}" class="wsp-nav-btn" data-registry-item="{{ model.verbose_name_plural|lower }}">
+                    <span class="wsp-nav-btn-left">
+                        <i class="fas fa-{{ model.icon|default:'table' }}"></i>
+                        <span>{{ model.verbose_name_plural|title }}</span>
                     </span>
                 </a>
-            </li>
-
-
-            {# ====================================================== #}
-            {# REGISTRY MODELS #}
-            {# ====================================================== #}
-
-            {% if app_groups %}
-
-                {% for app, models in app_groups.items %}
-
-                    {% if models %}
-
-                        <li class="sidebar-section-title">
-                            <span class="label">
-                                {{ app|default:"Unknown App"|title }}
-                            </span>
-                        </li>
-
-                        {% for model in models %}
-
-                            {% with route=model.routes.list|default:'' %}
-                            {% with icon=model.icon|default:'cube' %}
-                            {% with label=model.label|default:model.model|capfirst %}
-
-                                <li class="sidebar-item
-                                    {% if route and request.path|slice:':route|length' == route %}active{% endif %}
-                                    {% if not route or route == '#' %}disabled{% endif %}
-                                ">
-
-                                    {% if route and route != "#" %}
-
-                                        <a
-                                            href="{{ route }}"
-                                            class="nav-link"
-                                            title="{{ label }}"
-                                            aria-label="{{ label }}"
-                                            data-model="{{ model.model }}"
-                                            data-group="{{ model.group|default:'general' }}"
-                                        >
-
-                                            <i
-                                                class="fas fa-{{ icon }} sidebar-icon"
-                                                aria-hidden="true"
-                                            ></i>
-
-                                            <span class="label">
-                                                {{ label }}
-                                            </span>
-
-                                            {% if model.badge %}
-                                                <span class="badge">
-                                                    {{ model.badge }}
-                                                </span>
-                                            {% endif %}
-
-                                        </a>
-
-                                    {% else %}
-
-                                        <span
-                                            class="nav-link disabled"
-                                            title="{{ label }} (unrouted)"
-                                            aria-disabled="true"
-                                        >
-
-                                            <i
-                                                class="fas fa-circle-exclamation sidebar-icon"
-                                                aria-hidden="true"
-                                            ></i>
-
-                                            <span class="label">
-                                                {{ label }}
-                                                <small>(unrouted)</small>
-                                            </span>
-
-                                        </span>
-
-                                    {% endif %}
-
-                                </li>
-
-                            {% endwith %}
-                            {% endwith %}
-                            {% endwith %}
-
-                        {% empty %}
-
-                            <li class="sidebar-item empty-state">
-
-                                <span class="nav-link disabled">
-
-                                    <i
-                                        class="fas fa-folder-open sidebar-icon"
-                                        aria-hidden="true"
-                                    ></i>
-
-                                    <span class="label">
-                                        No models registered
-                                    </span>
-
-                                </span>
-
-                            </li>
-
-                        {% endfor %}
-
-                    {% endif %}
-
-                {% endfor %}
-
-            {% else %}
-
-                <li class="sidebar-item empty-state">
-
-                    <span class="nav-link disabled">
-
-                        <i
-                            class="fas fa-database sidebar-icon"
-                            aria-hidden="true"
-                        ></i>
-
-                        <span class="label">
-                            Registry is empty
-                        </span>
-
-                    </span>
-
-                </li>
-
-            {% endif %}
-
-        </ul>
-
-    </nav>
+            {% endfor %}
+        {% endfor %}
+    {% endif %}
 </aside>

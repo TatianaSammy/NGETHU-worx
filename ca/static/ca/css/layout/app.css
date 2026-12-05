@@ -68,7 +68,7 @@
     min-height: 0;
     flex: 1 1 auto;
     flex-direction: column;
-    padding: 22px 24px 32px;
+    padding: 12px 14px 24px;
 }
 
 .ca-sidebar-backdrop {

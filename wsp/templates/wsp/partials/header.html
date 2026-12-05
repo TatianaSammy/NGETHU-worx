@@ -1,30 +1,72 @@
-<header class="navbar navbar-light bg-white shadow-sm px-3">
-
-    <div class="d-flex align-items-center w-100">
-
-        <!-- Sidebar toggle placeholder -->
-        <button class="btn btn-sm btn-outline-secondary me-3" id="sidebarToggle">
-            <i class="fas fa-bars"></i>
+{% load static %}
+<header class="wsp-header-bar" role="banner">
+    <div class="d-flex align-items-center gap-2">
+        <button type="button" id="wspSidebarToggle" class="wsp-sidebar-toggle" title="Toggle Navigation Sidebar">
+            <i class="fas fa-bars" aria-hidden="true"></i>
         </button>
 
-        <!-- App title -->
-        <div class="fw-bold">
-            Treatment Plant System
-        </div>
+        <a href="{{ user_home_url|default:'/' }}" class="brand d-flex align-items-center gap-2 text-decoration-none" aria-label="Company Home">
+            {% if company.logo %}
+                <img src="{{ company.logo.url }}" alt="{{ company.name }} Logo" class="logo" style="height:34px;border-radius:6px;" loading="lazy">
+            {% endif %}
+            <div class="brand-info">
+                <span class="company-name" style="font-size:0.92rem;font-weight:800;">{{ company.name|default:"NCWSC" }}</span>
+                <span class="company-subtitle" style="font-size:0.7rem;">WSP Operational Command</span>
+            </div>
+        </a>
 
-        <!-- right side -->
-        <div class="ms-auto d-flex align-items-center gap-3">
-
-            <span class="text-muted small">
-                {{ request.user.username }}
-            </span>
-
-            <a href="{% url 'logout' %}" class="btn btn-sm btn-danger">
-                Logout
-            </a>
-
-        </div>
-
+        <span class="wsp-beacon ms-2">
+            <span class="wsp-beacon-dot"></span>
+            LIVE WSP TELEMETRY
+        </span>
     </div>
 
+    <div class="wsp-header-telemetry">
+        <button type="button" class="wsp-quick-btn wsp-quick-btn--danger" data-wsp-nav="panel-incidents">
+            <i class="fas fa-triangle-exclamation"></i>
+            <span>Log Incident</span>
+        </button>
+        <button type="button" class="wsp-quick-btn" data-wsp-nav="panel-chemicals">
+            <i class="fas fa-flask"></i>
+            <span>Chem Calc</span>
+        </button>
+        <button type="button" class="wsp-quick-btn" data-wsp-nav="panel-ct-ccp">
+            <i class="fas fa-wave-square"></i>
+            <span>CT &amp; SCADA</span>
+        </button>
+        <button type="button" class="wsp-quick-btn" id="wspCopySurveyLinkBtn" title="Copy Shareable Customer Survey Link">
+            <i class="fas fa-share-nodes"></i>
+            <span>Customer Survey Link</span>
+        </button>
+        <button type="button" class="wsp-quick-btn" id="wspRefreshBtn" title="Sync Live Data">
+            <i class="fas fa-arrows-rotate"></i>
+        </button>
+    </div>
+
+    <div class="user-menu d-flex align-items-center gap-2" role="navigation" aria-label="User controls">
+        <button id="themeToggle" class="theme-hud-btn" type="button" aria-label="Toggle display theme [Alt+T]" title="Toggle display theme [Alt+T]">
+            <span class="theme-hud-orb" id="themeHudOrb">
+                <i class="fas fa-moon" aria-hidden="true"></i>
+            </span>
+        </button>
+
+        {% if request.user.is_authenticated %}
+            {% include "accounts/partials/notification_center.html" %}
+            {% include "accounts/partials/user_dropdown.html" %}
+        {% else %}
+            <a href="{% url 'accounts:login' %}" class="header-login-btn">
+                <i class="fas fa-right-to-bracket" aria-hidden="true"></i>
+                <span>Sign in</span>
+            </a>
+        {% endif %}
+    </div>
 </header>
+
+{% if request.user.is_authenticated %}
+    {% include "accounts/partials/user_menu_dialog.html" %}
+    <link rel="stylesheet" href="{% static 'sc/css/shift-handover.css' %}?v=20261024-sc-shift">
+    {% include "sc/partials/handover_modal.html" %}
+    <script src="{% static 'sc/js/shift-handover.js' %}?v=20261024-sc-shift" defer></script>
+{% endif %}
+<script src="{% static 'core/js/global_notifications.js' %}?v=20261125-ack-json" defer></script>
+{% if request.user.is_authenticated %}<script src="{% static 'core/js/live_updates.js' %}?v=20261022-live-v1" defer></script>{% endif %}
