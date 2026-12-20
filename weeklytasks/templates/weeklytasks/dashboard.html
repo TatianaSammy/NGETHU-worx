@@ -5,8 +5,8 @@
 {% block extra_styles %}
 <link rel="stylesheet" href="{% static 'core/css/operations_dashboard.css' %}?v=20261028-operations">
 <link rel="stylesheet" href="{% static 'sc/css/duty_roster.css' %}?v=20261116-compact-roster">
-<link rel="stylesheet" href="{% static 'sc/css/shift_assignment_table.css' %}?v=20261116-compact-roster">
-<link rel="stylesheet" href="{% static 'weeklytasks/css/monthly_schedule.css' %}?v=20261221-dialog-inner-scroll">
+<link rel="stylesheet" href="{% static 'sc/css/shift_assignment_table.css' %}?v=20261221-sc-header-filter-toggle">
+<link rel="stylesheet" href="{% static 'weeklytasks/css/monthly_schedule.css' %}?v=20261221-header-filter-toggle-dialog-scroll">
 {% endblock %}
 
 {% block sidebar %}{% endblock %}
@@ -15,14 +15,16 @@
 <main class="ops-dashboard weekly-dashboard weekly-schedule-dashboard sc-assignment-dashboard sc-roster-overview" data-options-url="{% url 'weeklytasks:assignment-options' %}" data-action-url="{% url 'weeklytasks:assignment-action' %}" data-show-plant-selector="{{ show_plant_selector|yesno:'true,false' }}" id="overview">
   <header class="sc-assignment-header">
     <div class="sc-assignment-title-block">
-      <span class="sc-assignment-eyebrow"><i class="fas fa-list-check" aria-hidden="true"></i> Weekly Tasks · Laboratory Routine Workplan</span>
+      <div class="sc-assignment-title-row">
+        <button type="button" class="weekly-filter-toggle" id="weekly-filter-toggle" aria-label="Show filters" aria-expanded="false" aria-controls="weekly-filter-controls" title="Show filters"><i class="fas fa-plus" aria-hidden="true"></i></button>
+        <span class="sc-assignment-eyebrow"><i class="fas fa-list-check" aria-hidden="true"></i> Weekly Tasks · Laboratory Routine Workplan</span>
+      </div>
       <h1 id="sc-assignment-title">Task schedule for {{ month_label }}</h1>
       <p>{% if selected_plant %}{{ selected_plant.name }}{% elif show_plant_selector %}All treatment plants{% else %}Plant assignment unavailable{% endif %}{% if selected_filter_section %} · {{ selected_filter_section.name }}{% endif %} <span aria-hidden="true">·</span> {{ total_task_plans }} task plans <span aria-hidden="true">·</span> {{ weekly_assignment_count }} weekly task owners</p>
     </div>
     <div class="sc-assignment-header-tools">
       <form method="get" class="sc-assignment-filters" data-cascade-section="{{ show_plant_selector|yesno:'true,false' }}" aria-label="Filter weekly task schedule">
         {% if selected_plant and not show_plant_selector %}<input type="hidden" name="plant" value="{{ selected_plant.pk }}">{% endif %}
-        <button type="button" class="weekly-filter-toggle" id="weekly-filter-toggle" aria-label="Show filters" aria-expanded="false" aria-controls="weekly-filter-controls" title="Show filters"><i class="fas fa-plus" aria-hidden="true"></i></button>
         <div class="weekly-filter-controls" id="weekly-filter-controls" hidden>
         <a class="sc-assignment-period-link sc-nav-switch-btn" href="{% url 'sc:dashboard' %}?month={{ month }}&year={{ year }}{% if selected_plant %}&plant={{ selected_plant.pk }}{% endif %}{% if selected_filter_section %}&filter_section={{ selected_filter_section.pk }}{% endif %}" title="Navigate to monthly shift duty roster"><i class="fas fa-calendar-check" aria-hidden="true"></i> Monthly Duty Roster</a>
         <label><span>Month</span><select name="month">{% for value, label in month_choices %}<option value="{{ value }}" {% if month == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>

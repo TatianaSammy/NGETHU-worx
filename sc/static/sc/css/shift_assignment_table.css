@@ -76,6 +76,7 @@ body:has(.sc-assignment-dashboard) > .layout {
 }
 
 .sc-assignment-title-block { min-width: 0; }
+.sc-assignment-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .sc-assignment-eyebrow { display: inline-flex; align-items: center; gap: 5px; color: var(--sat-accent); font-size: .64rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
 .sc-assignment-title-block h1 { margin: 5px 0 2px; color: var(--sat-text); font-size: clamp(1.15rem, 1.8vw, 1.5rem); font-weight: 800; letter-spacing: -.025em; }
 .sc-assignment-title-block p { margin: 0; color: var(--sat-muted); font-size: .74rem; }
