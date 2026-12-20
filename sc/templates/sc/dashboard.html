@@ -8,17 +8,14 @@
 {% block extra_styles %}
 <link rel="stylesheet" href="{% static 'sc/css/duty_roster.css' %}?v=20261116-compact-roster">
 <link rel="stylesheet" href="{% static 'sc/css/shift_assignment_table.css' %}?v=20261221-sc-header-filter-toggle">
-<link rel="stylesheet" href="{% static 'sc/css/public_holiday_calendar.css' %}?v=20261220-offshift-prismatic-particles-v7">
+<link rel="stylesheet" href="{% static 'sc/css/public_holiday_calendar.css' %}?v=20261221-global-filter-toggle-header">
 {% endblock %}
 
 {% block page_content %}
 <main class="sc-assignment-dashboard sc-roster-overview" data-options-url="{% url 'sc:roster-assignment-options' %}" data-supervisor-options-url="{% url 'sc:roster-temporary-supervisor-options' %}" data-action-url="{% url 'sc:roster-assignment-action' %}" data-holiday-calendar-url="{% url 'sc:public-holiday-calendar' %}" data-holiday-action-url="{% url 'sc:public-holiday-action' %}" data-superuser="{{ is_superuser|yesno:'true,false' }}" data-can-manage-supervisors="{{ can_manage_supervisors|yesno:'true,false' }}" data-can-manage-temp-supervisors="{{ can_manage_temporary_supervisors|yesno:'true,false' }}" data-can-manage-availability="{{ can_manage_availability|yesno:'true,false' }}" data-can-add-roster="{{ can_add_roster|yesno:'true,false' }}" data-can-edit-roster="{{ can_edit_roster|yesno:'true,false' }}" aria-labelledby="sc-assignment-title">
   <header class="sc-assignment-header">
     <div class="sc-assignment-title-block">
-      <div class="sc-assignment-title-row">
-        <button type="button" class="sc-filter-toggle" id="sc-filter-toggle" aria-label="Show roster filters" aria-expanded="false" aria-controls="sc-roster-filters" title="Show roster filters"><i class="fas fa-plus" aria-hidden="true"></i></button>
-        <span class="sc-assignment-eyebrow"><i class="fas fa-calendar-check" aria-hidden="true"></i> Shift Work Management · Live duty roster</span>
-      </div>
+      <span class="sc-assignment-eyebrow"><i class="fas fa-calendar-check" aria-hidden="true"></i> Shift Work Management · Live duty roster</span>
       <h1 id="sc-assignment-title">Duty roster for {{ month_label }}</h1>
       <p>{{ scope_description }} <span aria-hidden="true">·</span> {{ total_assignments }} assignments</p>
     </div>

@@ -15,10 +15,7 @@
 <main class="ops-dashboard weekly-dashboard weekly-schedule-dashboard sc-assignment-dashboard sc-roster-overview" data-options-url="{% url 'weeklytasks:assignment-options' %}" data-action-url="{% url 'weeklytasks:assignment-action' %}" data-show-plant-selector="{{ show_plant_selector|yesno:'true,false' }}" id="overview">
   <header class="sc-assignment-header">
     <div class="sc-assignment-title-block">
-      <div class="sc-assignment-title-row">
-        <button type="button" class="weekly-filter-toggle" id="weekly-filter-toggle" aria-label="Show filters" aria-expanded="false" aria-controls="weekly-filter-controls" title="Show filters"><i class="fas fa-plus" aria-hidden="true"></i></button>
-        <span class="sc-assignment-eyebrow"><i class="fas fa-list-check" aria-hidden="true"></i> Weekly Tasks · Laboratory Routine Workplan</span>
-      </div>
+      <span class="sc-assignment-eyebrow"><i class="fas fa-list-check" aria-hidden="true"></i> Weekly Tasks · Laboratory Routine Workplan</span>
       <h1 id="sc-assignment-title">Task schedule for {{ month_label }}</h1>
       <p>{% if selected_plant %}{{ selected_plant.name }}{% elif show_plant_selector %}All treatment plants{% else %}Plant assignment unavailable{% endif %}{% if selected_filter_section %} · {{ selected_filter_section.name }}{% endif %} <span aria-hidden="true">·</span> {{ total_task_plans }} task plans <span aria-hidden="true">·</span> {{ weekly_assignment_count }} weekly task owners</p>
     </div>

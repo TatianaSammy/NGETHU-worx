@@ -118,11 +118,11 @@ body:has(.sc-roster-overview) .topbar {
   border-bottom: 1px solid rgba(92, 205, 198, .38) !important;
   box-shadow: 0 8px 28px rgba(5, 17, 30, .26), inset 0 -1px rgba(241, 187, 111, .24) !important;
 }
-body:has(.sc-roster-overview) .topbar :is(.brand, .brand-section, .user-menu, .header-app-context),
+body:has(.sc-roster-overview) .topbar :is(.brand, .brand-section, .user-menu, .header-app-context, .header-filter-toggle),
 body:has(.sc-roster-overview) .topbar :is(.brand, .brand-section, .user-menu, .header-app-context) :is(span, strong, small, a, button, i) {
   color: #eff8f7 !important;
 }
-body:has(.sc-roster-overview) .topbar :is(.theme-toggle, .notification-bell-btn, .header-home-btn) {
+body:has(.sc-roster-overview) .topbar :is(.theme-toggle, .notification-bell-btn, .header-home-btn, .header-filter-toggle) {
   border-color: rgba(143, 214, 207, .32) !important;
   background: rgba(7, 24, 39, .3) !important;
   color: #d6f5ef !important;

@@ -47,6 +47,12 @@
             <span>{{ header_app_label|default:"Workspace" }}</span>
         </span>
 
+        {% if request.resolver_match.url_name == "dashboard" and header_app_label == "Shift Work Management" %}
+        <button type="button" class="header-filter-toggle" id="sc-filter-toggle" aria-label="Show roster filters" aria-expanded="false" aria-controls="sc-roster-filters" title="Show roster filters"><i class="fas fa-plus" aria-hidden="true"></i></button>
+        {% elif request.resolver_match.url_name == "dashboard" and header_app_label == "Weekly Tasks" %}
+        <button type="button" class="header-filter-toggle" id="weekly-filter-toggle" aria-label="Show filters" aria-expanded="false" aria-controls="weekly-filter-controls" title="Show filters"><i class="fas fa-plus" aria-hidden="true"></i></button>
+        {% endif %}
+
     </div>
 
     <!-- =====================================================

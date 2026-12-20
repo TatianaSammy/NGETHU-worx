@@ -125,6 +125,35 @@
     text-overflow: ellipsis;
 }
 
+.header-filter-toggle {
+    display: inline-flex;
+    flex: 0 0 30px;
+    width: 30px;
+    height: 30px;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 1px solid var(--chrome-control-border, var(--theme-border));
+    border-radius: 8px;
+    background: var(--chrome-control-bg, var(--theme-surface-strong));
+    color: var(--chrome-accent, var(--theme-accent));
+    font-size: .75rem;
+    cursor: pointer;
+    transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+
+.header-filter-toggle:hover,
+.header-filter-toggle[aria-expanded="true"] {
+    border-color: var(--chrome-accent, var(--theme-accent));
+    background: var(--chrome-accent, var(--theme-accent));
+    color: var(--theme-on-accent, #fff);
+}
+
+.header-filter-toggle:focus-visible {
+    outline: 2px solid var(--chrome-accent, var(--theme-accent));
+    outline-offset: 2px;
+}
+
 /* ==========================================================================
    HOME BUTTON
 ========================================================================== */
