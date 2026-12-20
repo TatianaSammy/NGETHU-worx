@@ -26,9 +26,40 @@
     .ca-report-review__actions{display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.8rem}
     .ca-report-review__button{border:1px solid #26a7b4;border-radius:10px;padding:.68rem .9rem;background:#087f91;color:#fff;font-weight:800;cursor:pointer}
     .ca-report-review__button--reject{border-color:#bf6266;background:#833e48}
-    .ca-report-review textarea{width:100%;min-height:72px;border:1px solid rgba(151,179,208,.3);border-radius:9px;background:#0e1c2b;color:#f3f7fb;padding:.65rem}
+    .ca-report-review__rejection-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,.72fr);align-items:stretch;gap:.8rem}
+    .ca-report-review__field{display:grid;align-content:start;gap:.4rem;min-width:0}
+    .ca-report-review__field label{color:#c9d8e8;font-size:.76rem;font-weight:750}
+    .ca-report-review__required{color:#ff9d9d;font-size:.66rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+    .ca-report-review textarea{width:100%;min-height:96px;resize:vertical;border:1px solid rgba(151,179,208,.3);border-radius:9px;background:#0e1c2b;color:#f3f7fb;padding:.65rem}
+    .ca-report-review__evidence{display:grid;align-content:center;gap:.5rem;min-height:96px;padding:.75rem;border:1px dashed rgba(111,190,210,.55);border-radius:10px;background:rgba(9,30,48,.45);color:#d9e8f4}
+    .ca-report-review__evidence input{width:100%;max-width:100%;color:#cbd9e8;font-size:.72rem}
+    .ca-report-review__evidence small,.ca-report-review__existing-evidence{color:#a8bdd1;font-size:.68rem}
+    .ca-report-review__existing-evidence a{color:#7ee1e6;font-weight:750}
+    .ca-report-review__button:disabled{opacity:.45;cursor:not-allowed;filter:saturate(.55)}
     .ca-report-review__status{padding:.75rem;border-radius:10px;background:rgba(30,129,142,.16);color:#d5f5f6}
-    @media(max-width:640px){.ca-report-review table{font-size:.69rem}.ca-report-review th,.ca-report-review td{padding:.4rem}}
+    @media(max-width:640px){.ca-report-review table{font-size:.69rem}.ca-report-review th,.ca-report-review td{padding:.4rem}.ca-report-review__rejection-fields{grid-template-columns:1fr}}
+    /* Report and voting surfaces inherit the active application theme. */
+    .ca-report-review{color:var(--theme-text)}
+    .ca-report-review__hero,.ca-report-review__card{border-color:var(--theme-border);background:var(--theme-surface);color:var(--theme-text);box-shadow:var(--shadow-sm,0 8px 24px rgb(15 23 42 / .08))}
+    .ca-report-review__eyebrow{color:var(--theme-accent)}
+    .ca-report-review h1,.ca-report-review__card h2{color:var(--theme-text)}
+    .ca-report-review__hero p:last-child,.ca-report-review__fact span,.ca-report-review th{color:var(--theme-text-secondary)}
+    .ca-report-review__fact{border-color:var(--theme-border);background:var(--theme-surface-muted);color:var(--theme-text)}
+    .ca-report-review__fact strong,.ca-report-review td{color:var(--theme-text)}
+    .ca-report-review th,.ca-report-review td{border-color:var(--theme-border)}
+    .ca-report-review__button{border-color:var(--theme-accent);background:var(--theme-accent);color:var(--theme-on-accent,#fff)}
+    .ca-report-review__button--reject{border-color:var(--color-danger);background:var(--color-danger);color:#fff}
+    .ca-report-review__field label{color:var(--theme-text)}
+    .ca-report-review__required{color:var(--color-danger)}
+    .ca-report-review textarea{border-color:var(--theme-border-strong);background:var(--input-bg,var(--theme-surface));color:var(--theme-text)}
+    .ca-report-review__evidence{border-color:var(--theme-border-strong);background:var(--theme-surface-muted);color:var(--theme-text)}
+    .ca-report-review__evidence small,.ca-report-review__existing-evidence{color:var(--theme-text-secondary)}
+    .ca-report-review__existing-evidence a{color:var(--theme-accent)}
+    .ca-report-review__status{border:1px solid color-mix(in srgb,var(--theme-accent) 38%,var(--theme-border));background:color-mix(in srgb,var(--theme-accent) 12%,var(--theme-surface));color:var(--theme-text)}
+    .ca-report-review__lower-grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,1fr);align-items:start;gap:.8rem;margin-top:.8rem}
+    .ca-report-review__lower-column{display:grid;min-width:0;align-content:start;gap:.8rem}
+    .ca-report-review__lower-grid .ca-report-review__card{margin-top:0!important}
+    @media(max-width:800px){.ca-report-review__lower-grid{grid-template-columns:1fr}}
 </style>
 {% endblock %}
 
@@ -68,6 +99,8 @@
         </article>
     </section>
 
+    <section class="ca-report-review__lower-grid" aria-label="Measurements and committee review">
+        <div class="ca-report-review__lower-column">
     <section class="ca-report-review__card" style="margin-top:.8rem">
         <h2>Sample measurements · ±{{ inspection.weight_tolerance }} {{ batch.unit }}</h2>
         <table>
@@ -108,22 +141,108 @@
     </section>
     {% endif %}
 
+    </div>
+    <div class="ca-report-review__lower-column">
     <section class="ca-report-review__card ca-report-review__vote">
         <h2>Committee vote</h2>
         {% if inspection.report_approval_status == "PENDING" %}
-            <p>{% if my_vote %}Your current vote: {{ my_vote.get_decision_display }}. You may change it while the report is open.{% else %}Review the inspection record, then cast your decision.{% endif %}</p>
-            <form method="post">
+            {% if my_vote %}
+                <p class="ca-report-review__status">Your vote has been submitted and is now read-only. A committee vote can only be submitted once.</p>
+                <div class="ca-report-review__facts">
+                    <div class="ca-report-review__fact"><span>Your submitted vote</span><strong>{{ my_vote.get_decision_display }}</strong></div>
+                    <div class="ca-report-review__fact"><span>Reason</span><strong>{{ my_vote.remarks|default:"No reason provided" }}</strong></div>
+                    {% if my_vote.attachment %}<div class="ca-report-review__fact"><span>Evidence</span><strong><a href="{{ my_vote.attachment.url }}" target="_blank" rel="noopener">Open attached file</a></strong></div>{% endif %}
+                </div>
+            {% else %}
+            <p>Review the inspection record, then cast your decision. Each member can vote once.</p>
+            <form method="post" enctype="multipart/form-data" data-report-vote-form data-skip-completeness-gate="true">
                 {% csrf_token %}
-                <label for="report-vote-remarks">Reason (required for rejection)</label>
-                <textarea id="report-vote-remarks" name="remarks" maxlength="500">{{ my_vote.remarks }}</textarea>
+                <input type="hidden" name="next" value="{{ return_url }}">
+                <div class="ca-report-review__rejection-fields">
+                    <div class="ca-report-review__field">
+                        <label for="report-vote-remarks">Reason <span class="ca-report-review__required">Required for rejection</span></label>
+                        <textarea id="report-vote-remarks" name="remarks" maxlength="500" placeholder="Explain why the report should be rejected.">{{ my_vote.remarks }}</textarea>
+                    </div>
+                    <div class="ca-report-review__field">
+                        <label for="report-vote-attachment">Attach evidence <span class="ca-report-review__required">Required for rejection</span></label>
+                        <div class="ca-report-review__evidence">
+                            <input id="report-vote-attachment" name="attachment" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" data-report-evidence>
+                            <small>PDF, PNG or JPEG · up to 20 MB</small>
+                            {% if my_vote.attachment %}<small class="ca-report-review__existing-evidence">Current evidence: <a href="{{ my_vote.attachment.url }}" target="_blank" rel="noopener">View attached file</a></small>{% endif %}
+                        </div>
+                    </div>
+                </div>
                 <div class="ca-report-review__actions">
-                    <button class="ca-report-review__button" type="submit" name="decision" value="APPROVE">Approve report</button>
-                    <button class="ca-report-review__button ca-report-review__button--reject" type="submit" name="decision" value="REJECT">Reject report</button>
+                    <button class="ca-report-review__button" type="submit" name="decision" value="APPROVE" data-report-approve aria-disabled="false">Approve report</button>
+                    <button class="ca-report-review__button ca-report-review__button--reject" type="submit" name="decision" value="REJECT" data-report-reject disabled aria-disabled="true">Reject report</button>
                 </div>
             </form>
+            {% endif %}
         {% else %}
             <p class="ca-report-review__status">Report status: {{ inspection.get_report_approval_status_display }}.</p>
         {% endif %}
     </section>
+
+    {% if votes %}
+    <section class="ca-report-review__card" style="margin-top:.8rem">
+        <h2>Recorded committee votes</h2>
+        <table>
+            <thead><tr><th>Member</th><th>Decision</th><th>Reason</th><th>Evidence</th></tr></thead>
+            <tbody>
+                {% for vote in votes %}
+                <tr>
+                    <td>{{ vote.member }}</td>
+                    <td>{{ vote.get_decision_display }}</td>
+                    <td>{{ vote.remarks|default:"—" }}</td>
+                    <td>{% if vote.attachment %}<a href="{{ vote.attachment.url }}" target="_blank" rel="noopener">Open attachment</a>{% else %}—{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </section>
+    {% endif %}
+    </div>
+    </section>
 </main>
+<script>
+(() => {
+    const form = document.querySelector("[data-report-vote-form]");
+    if (!form) return;
+    const reason = form.querySelector("#report-vote-remarks");
+    const evidence = form.querySelector("[data-report-evidence]");
+    const approve = form.querySelector("[data-report-approve]");
+    const reject = form.querySelector("[data-report-reject]");
+    const hasReasonText = () => reason.value.trim().length > 0;
+    const hasEvidenceFile = () => Boolean(evidence.files?.length) || form.dataset.existingEvidence === "true";
+    const rejectionIsReady = () => reason.value.trim().length >= 5 && hasEvidenceFile();
+    const syncDecisionState = () => {
+        // Deactivate Approve immediately once the reviewer starts entering a rejection reason or attaches evidence.
+        const disableApprove = hasReasonText() || hasEvidenceFile();
+        const rejectReady = rejectionIsReady();
+        approve.disabled = disableApprove;
+        approve.setAttribute("aria-disabled", String(disableApprove));
+        reject.disabled = !rejectReady;
+        reject.setAttribute("aria-disabled", String(!rejectReady));
+    };
+    reason.addEventListener("input", syncDecisionState);
+    reason.addEventListener("change", syncDecisionState);
+    evidence.addEventListener("change", syncDecisionState);
+    form.addEventListener("submit", (event) => {
+        const rejectStarted = hasReasonText() || hasEvidenceFile();
+        const rejectReady = rejectionIsReady();
+        if (event.submitter?.value === "APPROVE" && rejectStarted) {
+            event.preventDefault();
+            syncDecisionState();
+            return;
+        }
+        if (event.submitter?.value === "REJECT" && !rejectReady) {
+            event.preventDefault();
+            syncDecisionState();
+            if (reason.value.trim().length < 5) reason.focus();
+            else evidence.focus();
+        }
+    });
+    syncDecisionState();
+})();
+</script>
 {% endblock %}

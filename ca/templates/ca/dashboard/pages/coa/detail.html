@@ -7,7 +7,7 @@
 {% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'ca/css/pages/coa-detail.css' %}?v=20261114-ca-theme-v2">
+<link rel="stylesheet" href="{% static 'ca/css/pages/coa-detail.css' %}?v=20261209-fullwidth-v1">
 {% endblock %}
 
 {% block content %}
@@ -17,6 +17,7 @@
     data-coa-id="{{ coa.pk }}"
     data-approved="{{ is_approved|yesno:'true,false' }}"
     data-locked="{{ is_locked|yesno:'true,false' }}"
+    data-csrf-token="{{ csrf_token }}"
 >
     <div class="coa-shell">
 
@@ -46,6 +47,27 @@
         <section class="coa-hero" aria-labelledby="coa-title">
 
             <div class="coa-hero-content">
+
+                {% if company_info %}
+                    <div style="display:flex;align-items:center;gap:.85rem;margin-bottom:.75rem;flex-wrap:wrap;">
+                        {% if company_info.logo %}
+                            <span style="display:inline-grid;place-items:center;width:54px;height:54px;border-radius:50%;background:#fff;border:2px solid #dfbf73;box-shadow:0 6px 20px rgba(0,184,217,.22);overflow:hidden;flex:none;">
+                                <img src="{{ company_info.logo.url }}" alt="{{ company_info.name }}" style="width:42px;height:42px;object-fit:contain;">
+                            </span>
+                        {% endif %}
+                        <div>
+                            <div style="font-weight:800;font-size:.95rem;letter-spacing:.04em;color:#f8fafc;">{{ company_info.name|upper }}</div>
+                            {% if company_info.motto %}
+                                <div style="font-style:italic;font-size:.82rem;color:#eab308;">&ldquo;{{ company_info.motto }}&rdquo;</div>
+                            {% endif %}
+                            {% if laboratory_name %}
+                                <div style="margin-top:.2rem;display:inline-flex;align-items:center;gap:.35rem;padding:.18rem .6rem;border-radius:999px;border:1px solid rgba(56,189,248,.45);background:rgba(14,116,144,.28);color:#67e8f9;font-size:.73rem;font-weight:700;">
+                                    <i class="fa-solid fa-flask" aria-hidden="true"></i> {{ laboratory_name }}
+                                </div>
+                            {% endif %}
+                        </div>
+                    </div>
+                {% endif %}
 
                 <div class="coa-kicker">
                     <span class="coa-kicker-line" aria-hidden="true"></span>
@@ -572,7 +594,7 @@
                                                     <span class="coa-result-value">
 
                                                         {% if result.value != None %}
-                                                            {{ result.value }}
+                                                            {{ result.value|floatformat:2 }}
 
                                                         {% elif result.textual_result %}
                                                             {{ result.textual_result }}
@@ -647,6 +669,23 @@
 
                             {% endif %}
 
+                            {% if approver_cert %}
+                                <div style="margin-top:.85rem;display:grid;gap:.65rem;padding-top:.75rem;border-top:1px solid var(--theme-border,rgba(148,163,184,.2));">
+                                    {% if approver_cert.signature %}
+                                        <div style="padding:.55rem .7rem;border:1px solid var(--theme-border,rgba(148,163,184,.2));border-radius:10px;background:#fff;">
+                                            <div style="font-size:.66rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#64748b;margin-bottom:.25rem;">Authorized Signature</div>
+                                            <img src="{{ approver_cert.signature.url }}" alt="Authorized chemist signature" style="max-height:56px;max-width:100%;object-fit:contain;">
+                                        </div>
+                                    {% endif %}
+                                    {% if approver_cert.rubber_stamp %}
+                                        <div style="padding:.65rem .75rem;border:1.5px solid #dfbf73;border-radius:12px;background:#fff;text-align:center;">
+                                            <div style="font-size:.66rem;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:#a16207;margin-bottom:.3rem;">Official Laboratory Rubber Stamp</div>
+                                            <img src="{{ approver_cert.rubber_stamp.url }}" alt="Official laboratory rubber stamp" style="max-height:118px;max-width:100%;object-fit:contain;">
+                                        </div>
+                                    {% endif %}
+                                </div>
+                            {% endif %}
+
                         </div>
                     </section>
 
@@ -696,11 +735,41 @@
 
                                 <div class="coa-field">
                                     <span class="coa-field-label">
-                                        Grade
+                                        Grade &amp; Class
                                     </span>
 
                                     <span class="coa-field-value">
-                                        {{ traceability.chemical_grade|default:"—" }}
+                                        {{ chemical_metadata.grade|default:traceability.chemical_grade|default:"—" }} · {{ chemical_metadata.classification|default:"—" }}
+                                    </span>
+                                </div>
+
+                                <div class="coa-field">
+                                    <span class="coa-field-label">
+                                        Weight Tolerance
+                                    </span>
+
+                                    <span class="coa-field-value mono">
+                                        {{ chemical_metadata.weight_tolerance|default:"—" }}
+                                    </span>
+                                </div>
+
+                                <div class="coa-field">
+                                    <span class="coa-field-label">
+                                        Hydrometer Formula
+                                    </span>
+
+                                    <span class="coa-field-value mono">
+                                        {{ chemical_metadata.hydrometer_formula|default:"—" }}
+                                    </span>
+                                </div>
+
+                                <div class="coa-field">
+                                    <span class="coa-field-label">
+                                        Issuing Laboratory
+                                    </span>
+
+                                    <span class="coa-field-value">
+                                        {{ laboratory_name|default:"—" }}
                                     </span>
                                 </div>
 
@@ -1111,6 +1180,23 @@
 
                             {% endif %}
 
+                            {% if approver_cert %}
+                                <div style="margin-top:.85rem;display:grid;gap:.65rem;padding-top:.75rem;border-top:1px solid var(--theme-border,rgba(148,163,184,.2));">
+                                    {% if approver_cert.signature %}
+                                        <div style="padding:.55rem .7rem;border:1px solid var(--theme-border,rgba(148,163,184,.2));border-radius:10px;background:#fff;">
+                                            <div style="font-size:.66rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#64748b;margin-bottom:.25rem;">Authorized Signature</div>
+                                            <img src="{{ approver_cert.signature.url }}" alt="Authorized chemist signature" style="max-height:56px;max-width:100%;object-fit:contain;">
+                                        </div>
+                                    {% endif %}
+                                    {% if approver_cert.rubber_stamp %}
+                                        <div style="padding:.65rem .75rem;border:1.5px solid #dfbf73;border-radius:12px;background:#fff;text-align:center;">
+                                            <div style="font-size:.66rem;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:#a16207;margin-bottom:.3rem;">Official Laboratory Rubber Stamp</div>
+                                            <img src="{{ approver_cert.rubber_stamp.url }}" alt="Official laboratory rubber stamp" style="max-height:118px;max-width:100%;object-fit:contain;">
+                                        </div>
+                                    {% endif %}
+                                </div>
+                            {% endif %}
+
                         </div>
 
                     </div>
@@ -1347,7 +1433,7 @@
             const response = await fetch(url, {
                 method: "POST",
                 headers: {
-                    "X-CSRFToken": getCookie("csrftoken"),
+                    "X-CSRFToken": getCsrfToken(),
                     "X-Requested-With": "XMLHttpRequest",
                     "Accept": "application/json"
                 },
@@ -1413,6 +1499,15 @@
         if (textElement) {
             textElement.textContent = message;
         }
+    }
+
+    function getCsrfToken() {
+        return (
+            root?.dataset?.csrfToken
+            || document.querySelector('input[name="csrfmiddlewaretoken"]')?.value
+            || document.querySelector('meta[name="csrf-token"]')?.content
+            || getCookie("csrftoken")
+        );
     }
 
     function getCookie(name) {

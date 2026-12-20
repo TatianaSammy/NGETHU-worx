@@ -17,9 +17,26 @@ from ca.models import (
 )
 
 
+def pending_present_committee_report_reviews(user, plant_id=None):
+    reviews = ChemicalBatchInspection.objects.filter(
+        status=ChemicalBatchInspection.Status.PASS,
+        report_approval_status=ChemicalBatchInspection.ReportApprovalStatus.PENDING,
+        committee_members=user,
+        committee_members__is_active=True,
+    ).distinct()
+    if plant_id:
+        reviews = reviews.filter(batch__treatment_plant_id=plant_id)
+    elif not getattr(user, "is_superuser", False):
+        assigned_plant_id = getattr(user, "assigned_treatment_plant_id", None)
+        if not assigned_plant_id:
+            return reviews.none()
+        reviews = reviews.filter(batch__treatment_plant_id=assigned_plant_id)
+    return reviews
+
+
 @transaction.atomic
 def notify_inspection_report_review(inspection):
-    inspection = ChemicalBatchInspection.objects.select_for_update().select_related(
+    inspection = ChemicalBatchInspection.objects.select_for_update(of=("self",)).select_related(
         "batch", "batch__chemical", "batch__treatment_plant"
     ).get(pk=inspection.pk)
     if inspection.status != ChemicalBatchInspection.Status.PASS:
@@ -77,8 +94,8 @@ def _broadcast_report_alerts(alerts, inspection):
 
 
 @transaction.atomic
-def record_inspection_report_vote(*, inspection, member, decision, remarks=""):
-    inspection = ChemicalBatchInspection.objects.select_for_update().select_related(
+def record_inspection_report_vote(*, inspection, member, decision, remarks="", attachment=None):
+    inspection = ChemicalBatchInspection.objects.select_for_update(of=("self",)).select_related(
         "batch", "batch__chemical", "batch__treatment_plant"
     ).get(pk=inspection.pk)
     if inspection.status != ChemicalBatchInspection.Status.PASS:
@@ -86,14 +103,28 @@ def record_inspection_report_vote(*, inspection, member, decision, remarks=""):
     if inspection.report_approval_status != ChemicalBatchInspection.ReportApprovalStatus.PENDING:
         raise ValidationError("Committee report voting is closed.")
     if not inspection.committee_members.filter(pk=member.pk).exists():
-        raise PermissionDenied("Only members recorded present for this inspection may vote.")
+        raise PermissionDenied("Action restricted: Only committee members recorded present may vote on this report.")
+    if ChemicalInspectionReportVote.objects.filter(
+        inspection=inspection,
+        member=member,
+    ).exists():
+        raise ValidationError("You have already submitted your vote on this report. Votes cannot be changed.")
     if decision not in ChemicalInspectionReportVote.Decision.values:
         raise ValidationError("Choose approve or reject.")
 
-    ChemicalInspectionReportVote.objects.update_or_create(
+    vote_attachment = attachment
+    if decision == ChemicalInspectionReportVote.Decision.REJECT:
+        if len(str(remarks or "").strip()) < 5:
+            raise ValidationError("Add a reason of at least five characters to reject the report.")
+        if not vote_attachment:
+            raise ValidationError("Attach a PDF or image as evidence to reject the report.")
+
+    ChemicalInspectionReportVote.objects.create(
         inspection=inspection,
         member=member,
-        defaults={"decision": decision, "remarks": str(remarks or "").strip()},
+        decision=decision,
+        remarks=str(remarks or "").strip(),
+        attachment=vote_attachment,
     )
     approvals = inspection.report_votes.filter(
         decision=ChemicalInspectionReportVote.Decision.APPROVE
@@ -119,6 +150,22 @@ def record_inspection_report_vote(*, inspection, member, decision, remarks=""):
             _complete_committee_report_gate(process)
         _notify_supply_chain_report_rejection(inspection)
         outcome = "rejected"
+
+    from ca.services.workflow_notifications import close_workflow_alerts
+
+    review_alerts = ChemicalWorkflowAlert.objects.filter(
+        batch_id=inspection.batch_id,
+        alert_type="ca_inspection_report_review",
+        dedupe_key__startswith=f"inspection-report-review:{inspection.pk}:",
+    )
+    # A member's notification is complete as soon as that member has voted,
+    # even if the rest of the committee still needs to reach its threshold.
+    close_workflow_alerts(review_alerts.filter(recipient_id=member.pk))
+    # Once the report reaches a final decision, remaining voting prompts are
+    # stale and are closed for every committee member.
+    if outcome in {"approved", "rejected"}:
+        close_workflow_alerts(review_alerts)
+
     return {
         "inspection": inspection,
         "outcome": outcome,
@@ -185,6 +232,10 @@ def _finalize_approved_inspection(inspection, actor):
     from ca.chemical_flow import _complete_committee_report_gate
 
     _complete_committee_report_gate(process)
+
+    # Resolve the report gate before assignment. The request's post-save signal
+    # also retries after commit, but this synchronous pass makes the approved
+    # request route to the current task owner immediately in this transaction.
     assigned = request.auto_assign_analysts_if_due()
     if assigned.exists():
         from ca.chemical_flow import advance_analyst_assignment_workflow

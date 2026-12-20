@@ -25,7 +25,7 @@ class _DashboardDataPermissionMixin:
                 for permission in self.required_dashboard_data_permissions
             ):
                 raise PermissionDenied(
-                    "You do not have permission to access this CA dashboard data."
+                    "Access restricted: Insufficient privileges for Chemical Analysis analytics data."
                 )
         return super().dispatch(request, *args, **kwargs)
 

@@ -31,6 +31,7 @@ from django.contrib.auth.hashers import check_password
 from django.core.exceptions import ImproperlyConfigured
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.views.generic.list import MultipleObjectMixin
+from django.views.generic import CreateView, DeleteView, DetailView, ListView, UpdateView
 from django.urls import reverse, NoReverseMatch, reverse_lazy
 from django.template.loader import get_template, render_to_string
 from django.shortcuts import render, redirect, resolve_url, get_object_or_404
@@ -72,6 +73,7 @@ class WanjalaMixin(LoginRequiredMixin):
     permission_required_update = None
     permission_required_delete = None
     permission_required_view = None
+    permission_required_export = None
 
     filter_icontains = True
     filter_fields = []
@@ -259,17 +261,79 @@ class WanjalaMixin(LoginRequiredMixin):
         if result:
             return result
 
-        # 2. ✅ ONLY trigger export if requested
+        # Let LoginRequiredMixin handle anonymous requests before resolving
+        # permissions or attempting exports.
+        if not request.user.is_authenticated:
+            return super().dispatch(request, *args, **kwargs)
+
+        # 2. Enforce the configured/model permission before rendering a page or
+        # starting an export. The mutation handlers retain their own checks too.
         export_type = (
                 request.GET.get("export")
                 or request.GET.get("type")
         )
 
+        permission_action = "export" if export_type else self.get_dispatch_permission_action()
+        if permission_action and self.get_required_permission(permission_action):
+            self.check_permission(permission_action)
+
+        # 3. ONLY trigger export if requested
         if export_type:
             return self.handle_export(request)
 
-        # 3. normal flow
+        # 4. normal flow
         return super().dispatch(request, *args, **kwargs)
+
+    def get_dispatch_permission_action(self):
+        """Resolve the permission needed to open this request's view.
+
+        Model-backed generic views use Django's standard add/change/delete/view
+        permissions. Custom views can declare a permission_required_* value;
+        views with neither a model nor an explicit permission keep their
+        existing application-specific access rules.
+        """
+        if isinstance(self, CreateView):
+            return "create"
+        if isinstance(self, UpdateView):
+            return "update"
+        if isinstance(self, DeleteView):
+            return "delete"
+        if isinstance(self, (ListView, DetailView)):
+            return "view"
+
+        route = " ".join((
+            str(getattr(getattr(self.request, "resolver_match", None), "url_name", "")),
+            str(getattr(self.request, "path", "")),
+        )).lower()
+        for marker, action in (
+            ("delete", "delete"),
+            ("remove", "delete"),
+            ("create", "create"),
+            ("add", "create"),
+            ("update", "update"),
+            ("edit", "update"),
+        ):
+            if marker in route and self.get_required_permission(action):
+                return action
+
+        if self.request.method in {"GET", "HEAD", "OPTIONS"}:
+            if self.get_required_permission("view"):
+                return "view"
+            configured = [
+                action for action in ("create", "update", "delete")
+                if self.get_required_permission(action)
+            ]
+            return configured[0] if len(configured) == 1 else None
+
+        configured = [
+            action for action in ("create", "update", "delete")
+            if self.get_required_permission(action)
+        ]
+        if len(configured) == 1:
+            return configured[0]
+        if self.get_required_permission("view"):
+            return "view"
+        return None
 
     def paginate_queryset(self, queryset, section=None):
 
@@ -334,54 +398,104 @@ class WanjalaMixin(LoginRequiredMixin):
     # ------------------- PERMISSIONS ------------------- #
     def get_required_permission(self, action=None):
         action = action or getattr(self, "action", "view")
+        action = {
+            "list": "view",
+            "detail": "view",
+            "inline_edit": "update",
+            "patch": "update",
+        }.get(action, action)
         perm_map = {
             "create": self.permission_required_create,
             "update": self.permission_required_update,
             "delete": self.permission_required_delete,
             "view": self.permission_required_view,
+            "export": getattr(self, "permission_required_export", None),
         }
         if perm_map.get(action):
             return perm_map[action]
+        permission_attribute = {
+            "create": "permission_required_create",
+            "update": "permission_required_update",
+            "delete": "permission_required_delete",
+            "view": "permission_required_view",
+            "export": "permission_required_export",
+        }.get(action)
+        # A concrete view may explicitly opt out of the model-derived default
+        # (for example, assigned-work queues that authorize each task instead).
+        if (
+            permission_attribute
+            and permission_attribute in self.__class__.__dict__
+            and getattr(self, permission_attribute, None) is None
+        ):
+            return None
         if hasattr(self, "model") and self.model:
             opts = self.model._meta
-            return {
+            model_permissions = {
                 "create": f"{opts.app_label}.add_{opts.model_name}",
                 "update": f"{opts.app_label}.change_{opts.model_name}",
                 "delete": f"{opts.app_label}.delete_{opts.model_name}",
                 "view": f"{opts.app_label}.view_{opts.model_name}",
-            }.get(action)
+            }
+            if action == "export":
+                # Django creates the four standard model permissions by
+                # default. Export is therefore governed by view access unless
+                # an application declares a dedicated export permission.
+                export_permission = f"{opts.app_label}.export_{opts.model_name}"
+                declared = {codename for codename, _ in opts.permissions}
+                return export_permission if export_permission.split(".", 1)[1] in declared else model_permissions["view"]
+            return model_permissions.get(action)
         return None
 
 
     def check_permission(self, action=None):
-        if self.request.user.is_superuser:
+        if SuperUserEngine.is_superuser(self.request.user):
             return True
         perm = self.get_required_permission(action)
         if not perm:
             if self.raise_exception:
                 raise PermissionDenied(
-                    f"No permission is configured for '{action or self.action}'."
+                    "Access restricted: Authorization policy for this operation is not configured."
                 )
             return False
         if not self.request.user.has_perm(perm):
             if self.raise_exception:
-                raise PermissionDenied(f"Permission '{perm}' required for '{action}'")
+                raise PermissionDenied("Access restricted: Insufficient privileges for this operation.")
             return False
         return True
 
     def get_ui_permissions(self):
         user = self.request.user
 
+        if SuperUserEngine.is_superuser(user):
+            return {
+                "can_view": True,
+                "can_create": True,
+                "can_update": True,
+                "can_delete": True,
+                "can_export": True,
+            }
+
         def allowed(action):
             permission = self.get_required_permission(action)
             return bool(permission and user.has_perm(permission))
 
+        model = getattr(self, "model", None)
+        export_permission = self.get_required_permission("export") if model else None
         return {
+            "can_view": allowed("view"),
             "can_create": allowed("create"),
             "can_update": allowed("update"),
             "can_delete": allowed("delete"),
-            "can_export": user.has_perm(f"{self.model._meta.app_label}.export_{self.model._meta.model_name}"),
+            "can_export": bool(export_permission and user.has_perm(export_permission)),
         }
+
+    def get_context_data(self, **kwargs):
+        parent_get_context_data = getattr(super(), "get_context_data", None)
+        if not callable(parent_get_context_data):
+            return kwargs
+        context = parent_get_context_data(**kwargs)
+        context.setdefault("ui_permissions", self.get_ui_permissions())
+        return context
 
     # ------------------- USER PLANTS ------------------- #
     def get_user_plants(self):

@@ -74,6 +74,7 @@ class CompanyInfoSerializer(serializers.ModelSerializer):
             "address",
             "location",
             "phone_number",
+            "email",
             "telephone",
             "motto",
             "logo",

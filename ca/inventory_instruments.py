@@ -243,7 +243,7 @@ def trigger_result_quality_alert(result):
         "chemical": batch.chemical.name if batch.chemical_id else "",
         "plant_id": batch.treatment_plant_id,
         "parameter": result.parameter.parameter_name if result.parameter_id else "",
-        "result": str(result.value) if result.value is not None else result.textual_result,
+        "result": result.display_value if result.value is not None else result.textual_result,
         "status": result.status,
         "quality_flags": ",".join(result.quality_flags or []),
         "analyst": str(result.analyst) if result.analyst_id else "",

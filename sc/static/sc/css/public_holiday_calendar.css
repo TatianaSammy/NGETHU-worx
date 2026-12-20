@@ -1,0 +1,428 @@
+.sc-daytype-holiday-tools {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.sc-daytype-holiday-tools > label {
+  flex: 0 1 auto;
+}
+
+.sc-public-holiday-trigger {
+  min-height: 34px;
+  white-space: nowrap;
+}
+
+.sc-public-holiday-dialog {
+  box-sizing: border-box;
+  width: min(660px, calc(100vw - 24px));
+  max-width: 660px;
+  height: min(570px, calc(100dvh - 20px));
+  max-height: calc(100dvh - 20px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--sat-border);
+  border-radius: 14px;
+  background: var(--sat-surface);
+  color: var(--sat-text);
+  box-shadow: 0 24px 80px rgba(9, 25, 40, .32);
+}
+
+.sc-public-holiday-dialog::backdrop {
+  background: rgba(10, 24, 38, .58);
+  backdrop-filter: blur(4px);
+}
+
+.sc-public-holiday-panel {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto auto auto;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 11px 13px 10px;
+  overflow: hidden;
+}
+.sc-public-holiday-panel > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+.sc-public-holiday-panel h2 { margin: 1px 0 2px; color: var(--sat-text); font-size: .95rem; line-height: 1.15; }
+.sc-public-holiday-panel .sc-assignment-eyebrow { font-size: .58rem; line-height: 1; }
+.sc-public-holiday-panel header p { margin: 0; color: var(--sat-muted); font-size: .63rem; line-height: 1.25; }
+.sc-public-holiday-panel header button,
+.sc-public-holiday-toolbar button,
+.sc-public-holiday-panel footer button {
+  min-height: 29px;
+  padding: 0 8px;
+  border: 1px solid var(--sat-border);
+  border-radius: 7px;
+  background: var(--sat-soft);
+  color: var(--sat-text);
+  font: inherit;
+  cursor: pointer;
+}
+.sc-public-holiday-panel header button { width: 29px; min-height: 29px; flex: 0 0 29px; padding: 0; font-size: 1.05rem; }
+
+.sc-public-holiday-toolbar { display: flex; align-items: center; gap: 6px; min-height: 29px; }
+.sc-public-holiday-toolbar h3 { flex: 1; margin: 0; text-align: center; color: var(--sat-text); font-size: .82rem; }
+.sc-public-holiday-toolbar button { min-width: 29px; min-height: 29px; }
+.sc-public-holiday-toolbar #sc-public-holiday-today { font-size: .63rem; font-weight: 750; }
+
+.sc-public-holiday-weekdays,
+.sc-public-holiday-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.sc-public-holiday-weekdays { color: var(--sat-muted); text-align: center; font-size: .58rem; font-weight: 800; }
+.sc-public-holiday-grid { min-height: 0; grid-template-rows: repeat(var(--weeks, 6), minmax(0, 1fr)); overflow: hidden; }
+.sc-public-holiday-day {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  min-width: 0;
+  min-height: 0;
+  padding: 3px 5px;
+  border: 1px solid var(--sat-border);
+  border-radius: 7px;
+  background: var(--sat-surface);
+  color: var(--sat-text);
+  text-align: left;
+  font: inherit;
+  font-size: .68rem;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, transform .15s ease;
+}
+.sc-public-holiday-day:hover { border-color: var(--sat-accent); transform: translateY(-1px); }
+.sc-public-holiday-day.is-today { box-shadow: inset 0 0 0 1px var(--sat-accent); }
+.sc-public-holiday-day.is-holiday { border-color: #d97706; background: color-mix(in srgb, #f59e0b 13%, var(--sat-surface)); }
+.sc-public-holiday-day.is-holiday::after { width: 5px; height: 5px; flex: 0 0 5px; border-radius: 50%; background: #d97706; content: ""; }
+.sc-public-holiday-day:disabled { opacity: .65; cursor: wait; }
+
+.sc-public-holiday-details { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.2fr); gap: 8px; min-width: 0; }
+.sc-public-holiday-details label { display: grid; gap: 3px; min-width: 0; color: var(--sat-muted); font-size: .58rem; font-weight: 750; line-height: 1.15; }
+.sc-public-holiday-details input,
+.sc-public-holiday-details textarea { box-sizing: border-box; width: 100%; height: 29px; min-height: 29px; padding: 6px 8px; border: 1px solid var(--sat-border); border-radius: 7px; background: var(--sat-surface); color: var(--sat-text); font: inherit; font-size: .66rem; }
+.sc-public-holiday-details textarea { resize: none; }
+.sc-public-holiday-status,
+.sc-public-holiday-count { min-height: 12px; margin: 0; color: var(--sat-muted); font-size: .6rem; line-height: 1.2; }
+.sc-public-holiday-status[data-state="error"] { color: #b42318; }
+.sc-public-holiday-status[data-state="success"] { color: #16825d; }
+.sc-public-holiday-panel > footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 5px; border-top: 1px solid var(--sat-border); }
+.sc-public-holiday-panel > footer span { display: inline-flex; align-items: center; gap: 6px; color: var(--sat-muted); font-size: .59rem; }
+.sc-public-holiday-panel > footer span i { color: #d97706; font-size: .45rem; }
+.sc-public-holiday-panel > footer button { min-width: 66px; min-height: 27px; border-color: var(--sat-accent); background: var(--sat-accent); color: #fff; font-size: .65rem; font-weight: 750; }
+.sc-public-holiday-panel :is(button, input, textarea):focus-visible { outline: 3px solid color-mix(in srgb, var(--sat-accent) 38%, transparent); outline-offset: 2px; }
+
+/* Shift dashboard shell: distinct, coordinated executive surfaces. */
+body:has(.sc-roster-overview) .topbar {
+  background: linear-gradient(108deg, #102b3b 0%, #12394a 58%, #19495a 100%) !important;
+  border-bottom: 1px solid rgba(92, 205, 198, .38) !important;
+  box-shadow: 0 8px 28px rgba(5, 17, 30, .26), inset 0 -1px rgba(241, 187, 111, .24) !important;
+}
+body:has(.sc-roster-overview) .topbar :is(.brand, .brand-section, .user-menu, .header-app-context),
+body:has(.sc-roster-overview) .topbar :is(.brand, .brand-section, .user-menu, .header-app-context) :is(span, strong, small, a, button, i) {
+  color: #eff8f7 !important;
+}
+body:has(.sc-roster-overview) .topbar :is(.theme-toggle, .notification-bell-btn, .header-home-btn) {
+  border-color: rgba(143, 214, 207, .32) !important;
+  background: rgba(7, 24, 39, .3) !important;
+  color: #d6f5ef !important;
+}
+body:has(.sc-roster-overview) .sc-assignment-header {
+  border-bottom: 1px solid rgba(96, 207, 199, .36) !important;
+  background: linear-gradient(108deg, #26263d 0%, #302b3d 62%, #263847 100%) !important;
+  box-shadow: 0 9px 25px rgba(10, 20, 34, .18), inset 0 1px rgba(255, 255, 255, .035) !important;
+}
+body:has(.sc-roster-overview) .sc-assignment-header :is(h1, .sc-assignment-title-block p) {
+  color: #f2f6f8 !important;
+}
+body:has(.sc-roster-overview) .sc-assignment-header .sc-assignment-eyebrow {
+  color: #79d8d0 !important;
+}
+body:has(.sc-roster-overview) .sc-assignment-header .sc-assignment-badge {
+  border-color: rgba(119, 211, 206, .27) !important;
+  background: rgba(17, 119, 128, .28) !important;
+  color: #bdf2e9 !important;
+}
+
+.sc-off-shift-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.sc-off-shift-group-head {
+  display: flex;
+  align-items: baseline;
+  flex: 0 0 auto;
+  gap: 4px;
+}
+.sc-off-shift-group-head > strong {
+  color: #f7f3eb;
+  font-size: .61rem;
+  font-weight: 850;
+  white-space: nowrap;
+}
+.sc-off-shift-group.is-public-holiday .sc-off-shift-group-head > strong { color: #f0c37f; }
+.sc-off-shift-people {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: calc(100% - 26px);
+  min-height: 0;
+  overflow: visible;
+  line-height: 1.35;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sc-off-shift-person {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 4px 8px !important;
+  border: 1px solid rgba(126, 201, 195, .2) !important;
+  border-radius: 999px !important;
+  background: rgba(58, 108, 111, .2) !important;
+  color: #e2f1ed !important;
+  font-size: .59rem !important;
+  cursor: grab;
+  transition: transform .14s ease, background .14s ease, border-color .14s ease;
+}
+.sc-off-shift-person:hover {
+  transform: translateY(-1px);
+  border-color: rgba(124, 220, 207, .55) !important;
+  background: rgba(43, 137, 138, .34) !important;
+}
+.sc-off-shift-person > i {
+  flex: none;
+  color: #f0c17a;
+  font-size: .55rem;
+}
+.sc-off-shift-person .sc-staff-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sc-off-shift-person.is-dragging { opacity: .42; cursor: grabbing; }
+.sc-off-shift-empty {
+  color: #a9b9c3;
+  font-size: .56rem;
+  font-style: italic;
+}
+.sc-off-shift-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  min-width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  padding: 0;
+  border: 1px solid rgba(104, 210, 197, .34);
+  border-radius: 6px;
+  background: linear-gradient(110deg, #167b7d, #286b79);
+  color: #f1fffc;
+  font-size: .62rem;
+  font-weight: 800;
+  margin-left: 0;
+  cursor: pointer;
+}
+.sc-off-shift-action:hover:not(:disabled) {
+  border-color: #83e2d4;
+  background: linear-gradient(110deg, #168c87, #307f86);
+}
+.sc-off-shift-action:disabled { opacity: .45; cursor: not-allowed; }
+.sc-off-shift-picker {
+  width: min(390px, calc(100vw - 24px));
+  max-width: 390px;
+  max-height: min(65vh, 520px);
+  padding: 12px;
+  border: 1px solid rgba(126, 201, 195, .42);
+  border-radius: 12px;
+  background: #202b39;
+  color: #e9f0f3;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .38);
+}
+.sc-off-shift-picker::backdrop { background: rgba(5, 12, 20, .58); }
+.sc-off-shift-picker > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.sc-off-shift-picker > header > div { display: grid; gap: 2px; }
+.sc-off-shift-picker > header strong { color: #f1f7f8; font-size: .82rem; }
+.sc-off-shift-picker > header small { color: #aabac4; font-size: .65rem; }
+.sc-off-shift-picker > header button {
+  width: 26px;
+  height: 26px;
+  border: 1px solid rgba(156, 184, 193, .26);
+  border-radius: 6px;
+  background: transparent;
+  color: #e9f0f3;
+  cursor: pointer;
+}
+.sc-off-shift-picker-options { display: grid; gap: 4px; max-height: 48vh; overflow: auto; }
+.sc-off-shift-picker-option {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 8px;
+  border: 1px solid rgba(126, 201, 195, .2);
+  border-radius: 7px;
+  background: rgba(58, 108, 111, .2);
+  color: #e2f1ed;
+  text-align: left;
+  cursor: pointer;
+}
+.sc-off-shift-picker-option:hover { border-color: #79d8d0; background: rgba(43, 137, 138, .34); }
+.sc-off-shift-picker-option > i { color: #f0c17a; }
+.sc-off-shift-picker-option > span { overflow-wrap: anywhere; font-size: .7rem; font-weight: 700; }
+.sc-off-shift-picker-option > small { color: #aabac4; font-size: .61rem; }
+.sc-off-shift-picker-options > p { margin: 0; color: #aabac4; font-size: .68rem; }
+.sc-off-shift-people { display: block; min-height: 0; line-height: 1.35; white-space: normal; overflow: visible; }
+.sc-roster-off-shift-row > td {
+  height: auto !important;
+  padding: 4px 8px !important;
+  border-top: 2px solid rgba(119, 235, 221, .88) !important;
+  border-bottom: 1px solid rgba(247, 204, 123, .78) !important;
+  vertical-align: middle;
+}
+.sc-weekly-roster-table tbody .sc-roster-off-shift-row { height: auto !important; }
+.sc-weekly-roster-table tbody .sc-roster-off-shift-row > td { height: auto !important; }
+.sc-roster-off-shift-empty-cell { background: var(--sat-surface) !important; }
+.sc-weekly-roster-table tbody .sc-roster-off-shift-row > .sc-roster-off-shift-band-cell {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: #f3fbff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25), inset 0 -2px 0 rgba(5, 24, 42, .2);
+}
+.sc-weekly-roster-table tbody .sc-roster-off-shift-row > .sc-roster-off-shift-band-cell::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  inset: -18%;
+  pointer-events: none;
+  opacity: .16;
+  background-image:
+    radial-gradient(circle, rgba(141, 255, 229, .76) 0 .7px, transparent 1.7px),
+    radial-gradient(circle, rgba(151, 202, 255, .68) 0 .65px, transparent 1.6px),
+    radial-gradient(circle, rgba(255, 222, 153, .7) 0 .75px, transparent 1.7px),
+    radial-gradient(circle, rgba(219, 183, 255, .58) 0 .6px, transparent 1.5px);
+  background-size: 77px 53px, 103px 71px, 127px 61px, 151px 83px;
+  background-position: 2px 6px, 21px 17px, 47px 11px, 8px 31px;
+  animation: sc-off-shift-particles 38s ease-in-out infinite alternate;
+}
+.sc-weekly-roster-table tbody .sc-roster-off-shift-row > .sc-roster-off-shift-band-cell::after {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  inset: -70% auto -70% -38%;
+  width: 32%;
+  filter: blur(7px);
+  background: linear-gradient(110deg, transparent, rgba(133, 255, 233, .08), rgba(235, 230, 255, .12), rgba(255, 219, 148, .07), transparent);
+  pointer-events: none;
+  transform: skewX(-18deg) translate3d(-420%, -2%, 0);
+  animation: sc-off-shift-sheen 42s ease-in-out infinite;
+}
+.sc-weekly-roster-table tbody .sc-off-shift-band-cell .sc-off-shift-group {
+  position: relative;
+  z-index: 1;
+}
+.sc-weekly-roster-table tbody .sc-roster-off-shift-row > .sc-off-shift-band-holiday {
+  border-left: 2px solid #89fff0 !important;
+  background:
+    radial-gradient(ellipse at 10% -20%, rgba(145, 255, 232, .48), transparent 48%),
+    linear-gradient(105deg, #087c74 0%, #0c899e 52%, #176f9b 100%) !important;
+}
+.sc-weekly-roster-table tbody .sc-roster-off-shift-row > .sc-off-shift-band-middle {
+  background:
+    radial-gradient(ellipse at 54% 120%, rgba(145, 195, 255, .34), transparent 55%),
+    linear-gradient(105deg, #176f9b 0%, #276ac2 54%, #4c5ab0 100%) !important;
+}
+.sc-weekly-roster-table tbody .sc-roster-off-shift-row > .sc-off-shift-band-weekend {
+  border-right: 2px solid #ffe09a !important;
+  background:
+    radial-gradient(ellipse at 92% -15%, rgba(255, 221, 143, .45), transparent 48%),
+    linear-gradient(105deg, #4c5ab0 0%, #7951a0 52%, #9b6219 100%) !important;
+}
+@keyframes sc-off-shift-sheen {
+  0%, 12% { opacity: 0; transform: skewX(-18deg) translate3d(-420%, -2%, 0); }
+  34% { opacity: .17; }
+  59% { opacity: .11; transform: skewX(-18deg) translate3d(570%, 2%, 0); }
+  76%, 100% { opacity: 0; transform: skewX(-18deg) translate3d(570%, 2%, 0); }
+}
+@keyframes sc-off-shift-particles {
+  0% {
+    opacity: .12;
+    background-position: 2px 6px, 21px 17px, 47px 11px, 8px 31px;
+  }
+  34% {
+    opacity: .27;
+    background-position: 22px -18px, -15px 29px, 59px 3px, -6px 45px;
+  }
+  68% {
+    opacity: .16;
+    background-position: -17px 23px, 36px -22px, 12px 54px, 31px 2px;
+  }
+  100% {
+    opacity: .25;
+    background-position: 31px 7px, -27px 34px, 58px 26px, -23px 52px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sc-weekly-roster-table tbody .sc-roster-off-shift-band-cell::before,
+  .sc-weekly-roster-table tbody .sc-roster-off-shift-band-cell::after { animation: none; }
+}
+.sc-off-shift-person {
+  display: inline !important;
+  min-height: 0;
+  max-width: none;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  color: #e2f1ed !important;
+  font-size: .64rem !important;
+  font-weight: 650;
+  cursor: grab;
+  box-shadow: none !important;
+}
+.sc-off-shift-person:hover {
+  transform: none;
+  border-color: transparent !important;
+  background: transparent !important;
+  color: #a9f0e4 !important;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.sc-off-shift-person .sc-staff-name { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+.sc-off-shift-comma { color: #aabac4; }
+
+@media (max-width: 768px) {
+  .sc-off-shift-group { flex-wrap: wrap; }
+}
+
+@media (max-width: 700px) {
+  .sc-daytype-holiday-tools { flex: 1 1 100%; }
+  .sc-daytype-holiday-tools > label { flex: 1; }
+  .sc-public-holiday-panel { padding: 9px; gap: 5px; }
+  .sc-public-holiday-grid { gap: 3px; }
+  .sc-public-holiday-day { padding: 2px 3px; font-size: .63rem; }
+  .sc-public-holiday-details { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 5px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sc-public-holiday-day { transition: none; }
+}

@@ -124,8 +124,24 @@ class Standardization(models.Model):
 
         super().save(*args, **kwargs)
 
-    def __str__(self):
+    @property
+    def prepared_by_full_name(self) -> str:
+        user = getattr(self, "prepared_by", None)
+        if not user:
+            return "Unassigned"
+        full_name = f"{getattr(user, 'first_name', '')} {getattr(user, 'last_name', '')}".strip()
+        return full_name or (user.get_full_name() or "").strip() or user.get_username()
+
+    @property
+    def dropdown_label(self) -> str:
+        norm = f"{self.actual_normality:.4f} N" if self.actual_normality is not None else "— N"
+        ref_norm = f"{self.standard_normality:.4f} N" if self.standard_normality is not None else "— N"
+        prep_date = f"{self.preparation_date:%d %b %Y}" if self.preparation_date else "—"
         return (
-            f"{self.titrant.rname} "
-            f"standardized with {self.standard.rname}"
+            f"{self.titrant.rname} ({norm}) · "
+            f"Ref {self.standard.rname} ({ref_norm}) · "
+            f"Prepared by {self.prepared_by_full_name} · {prep_date}"
         )
+
+    def __str__(self):
+        return self.dropdown_label

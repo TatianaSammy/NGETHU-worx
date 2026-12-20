@@ -30,8 +30,8 @@ class VoiceSettingTests(TestCase):
         self.assertEqual(global_default.engine_mode, VoiceSetting.EngineMode.OFFLINE_ESPEAK)
         self.assertEqual(global_default.language, VoiceSetting.LanguageChoices.EN_GB)
         self.assertEqual(global_default.voice_gender, VoiceSetting.GenderChoices.FEMALE)
-        self.assertEqual(global_default.voice_variant, "f3")
-        self.assertEqual(global_default.build_espeak_voice_spec(), "en-gb+f3")
+        self.assertEqual(global_default.voice_variant, "f5")
+        self.assertEqual(global_default.build_espeak_voice_spec(), "en-gb+f5")
 
         with patch("alerts.models._try_gtts_bounded") as mock_gtts:
             audio_bytes, ext = synthesize_simple_tts("Standard English offline alert test", voice_setting=global_default)

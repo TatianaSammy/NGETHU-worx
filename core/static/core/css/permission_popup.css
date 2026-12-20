@@ -1,0 +1,260 @@
+/* ==========================================================================
+   Executive 5-Second Centered Permission & Authorization Popup Alert System
+   ========================================================================== */
+
+.qad-perm-popup-stack {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    right: auto;
+    transform: translate(-50%, -50%);
+    z-index: 10960;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.7rem;
+    width: min(460px, calc(100vw - 2rem));
+    pointer-events: none;
+}
+
+.qad-perm-popup {
+    pointer-events: auto;
+    position: relative;
+    width: 100%;
+    overflow: hidden;
+    border-radius: 14px;
+    border: 1px solid rgba(225, 29, 72, 0.28);
+    background: linear-gradient(155deg, rgba(15, 23, 42, 0.96), rgba(30, 41, 59, 0.96));
+    color: #f8fafc;
+    box-shadow:
+        0 20px 44px rgba(2, 6, 23, 0.38),
+        0 2px 10px rgba(225, 29, 72, 0.16);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    opacity: 0;
+    transform: translateY(-10px) scale(0.98);
+    transition: opacity 0.38s ease, transform 0.38s ease;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+html[data-theme="day"] .qad-perm-popup {
+    background: linear-gradient(155deg, rgba(255, 255, 255, 0.98), rgba(248, 250, 252, 0.98));
+    color: #0f172a;
+    border-color: rgba(225, 29, 72, 0.25);
+    box-shadow:
+        0 18px 42px rgba(15, 23, 42, 0.16),
+        0 2px 8px rgba(225, 29, 72, 0.08);
+}
+
+.qad-perm-popup.is-visible {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+}
+
+.qad-perm-popup.is-fading {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+    pointer-events: none;
+}
+
+.qad-perm-popup__accent {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 4px;
+    background: linear-gradient(180deg, #e11d48, #f59e0b);
+}
+
+.qad-perm-popup__inner {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.85rem;
+    padding: 0.95rem 0.95rem 0.9rem 1.15rem;
+}
+
+.qad-perm-popup__icon {
+    flex: 0 0 36px;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(225, 29, 72, 0.16);
+    color: #fb7185;
+}
+
+html[data-theme="day"] .qad-perm-popup__icon {
+    background: rgba(225, 29, 72, 0.1);
+    color: #be123c;
+}
+
+.qad-perm-popup__body {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.qad-perm-popup__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.28rem;
+}
+
+.qad-perm-popup__title {
+    margin: 0;
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #fda4af;
+}
+
+html[data-theme="day"] .qad-perm-popup__title {
+    color: #be123c;
+}
+
+.qad-perm-popup__timer {
+    font-size: 0.68rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    padding: 0.14rem 0.48rem;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.16);
+    color: #cbd5e1;
+}
+
+html[data-theme="day"] .qad-perm-popup__timer {
+    background: rgba(15, 23, 42, 0.06);
+    color: #475569;
+}
+
+.qad-perm-popup__message {
+    margin: 0;
+    font-size: 0.87rem;
+    line-height: 1.45;
+    font-weight: 500;
+    word-break: break-word;
+}
+
+.qad-perm-popup__close {
+    flex: 0 0 auto;
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: #94a3b8;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-size: 1.05rem;
+    line-height: 1;
+    transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.qad-perm-popup__close:hover {
+    background: rgba(148, 163, 184, 0.16);
+    color: #f8fafc;
+}
+
+html[data-theme="day"] .qad-perm-popup__close:hover {
+    background: rgba(15, 23, 42, 0.06);
+    color: #0f172a;
+}
+
+.qad-perm-popup__track {
+    height: 3px;
+    width: 100%;
+    background: rgba(148, 163, 184, 0.18);
+}
+
+.qad-perm-popup__progress {
+    height: 100%;
+    width: 100%;
+    transform-origin: left center;
+    background: linear-gradient(90deg, #e11d48, #f59e0b);
+}
+
+/* Standalone compact error shell (replaces default full-window 403/500 walls) */
+.qad-error-shell {
+    min-height: 100vh;
+    margin: 0;
+    display: grid;
+    place-items: center;
+    padding: 1.5rem;
+    background:
+        radial-gradient(circle at top right, rgba(2, 132, 199, 0.1), transparent 46%),
+        radial-gradient(circle at bottom left, rgba(225, 29, 72, 0.08), transparent 44%),
+        #f1f5f9;
+    color: #0f172a;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+html[data-theme="night"] .qad-error-shell {
+    background:
+        radial-gradient(circle at top right, rgba(14, 165, 233, 0.14), transparent 46%),
+        radial-gradient(circle at bottom left, rgba(244, 63, 94, 0.12), transparent 44%),
+        #0b1120;
+    color: #f8fafc;
+}
+
+.qad-error-shell__panel {
+    width: min(460px, 100%);
+    text-align: center;
+}
+
+.qad-error-shell__actions {
+    margin-top: 1rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+    justify-content: center;
+}
+
+.qad-error-shell__btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.55rem 1rem;
+    border-radius: 10px;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    background: rgba(255, 255, 255, 0.92);
+    color: #0f172a;
+    font-size: 0.82rem;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.qad-error-shell__btn:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 8px 18px rgba(15, 23, 42, 0.08);
+}
+
+.qad-error-shell__btn--primary {
+    background: #0284c7;
+    border-color: #0284c7;
+    color: #ffffff;
+}
+
+html[data-theme="night"] .qad-error-shell__btn:not(.qad-error-shell__btn--primary) {
+    background: rgba(30, 41, 59, 0.9);
+    color: #e2e8f0;
+}
+
+@media (max-width: 640px) {
+    .qad-perm-popup-stack {
+        top: 50%;
+        left: 50%;
+        right: auto;
+        transform: translate(-50%, -50%);
+        width: calc(100vw - 1.5rem);
+    }
+}

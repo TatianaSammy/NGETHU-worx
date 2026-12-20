@@ -5,13 +5,13 @@
     hx-trigger="row-updated-{{ object.pk }} from:body, refresh-row-{{ object.pk }} from:body">
 
     <!-- SELECT -->
-    <td class="text-center">
+    {% if ui_permissions.can_delete %}<td class="text-center">
         <input type="checkbox"
                class="row-select form-check-input"
                name="selected_ids"
                value="{{ object.pk }}"
                hx-on:change="window.tableManager?.updateBulkState()">
-    </td>
+    </td>{% endif %}
 
     <!-- INDEX -->
     {% if forloop.counter %}
@@ -41,6 +41,7 @@
         data-dirty="false"
         tabindex="0"
 
+        {% if ui_permissions.can_update %}
         {% if field.name in inline_edit_fields or not inline_edit_fields %}
             contenteditable="true"
             hx-post="{% url urls.inline object.pk %}"
@@ -90,6 +91,7 @@
                 }
             "
         {% endif %}
+        {% endif %}
     >
         {% if field.many_to_many %}
             <div class="d-flex flex-wrap gap-1">
@@ -101,23 +103,25 @@
             </div>
         {% elif field.is_relation %}
             <span class="text-primary fw-semibold">{{ value }}</span>
-        {% elif field.get_internal_type=="BooleanField" %}
+        {% elif field.get_internal_type == "BooleanField" %}
             <span class="badge toggle-bool {% if value %}bg-success{% else %}bg-secondary{% endif %}"
+                  {% if ui_permissions.can_update %}
                   hx-post="{% url urls.inline object.pk %}"
                   hx-trigger="click"
                   hx-vals='js:{ pk: {{ object.pk }}, field: "{{ field.name }}", value: {{ value|yesno:"false,true" }} }'
-                  hx-swap="none">
+                  hx-swap="none"
+                  {% endif %}>
                 {% if value %}✔{% else %}✖{% endif %}
             </span>
-        {% elif field.get_internal_type=="JSONField" %}
+        {% elif field.get_internal_type == "JSONField" %}
             <pre class="small text-muted m-0">{{ value|safe }}</pre>
-        {% elif field.get_internal_type=="DateTimeField" %}
+        {% elif field.get_internal_type == "DateTimeField" %}
             <span class="text-nowrap">{{ value|date:"Y-m-d H:i" }}</span>
-        {% elif field.get_internal_type in ["FloatField","DecimalField"] %}
+        {% elif field.get_internal_type == "FloatField" or field.get_internal_type == "DecimalField" %}
             <span class="text-end d-block">{{ value|floatformat:3 }}</span>
         {% elif field.choices %}
             <span class="badge bg-info text-dark">{{ value }}</span>
-        {% elif value is None or value=="" %}
+        {% elif value is None or value == "" %}
             <span class="text-muted fst-italic">—</span>
         {% else %}
             {{ value }}
@@ -134,18 +138,18 @@
                     hx-get="{% url urls.detail object.pk %}"
                     hx-target="#crud-modal-body">👁</button>
 
-            <!-- EDIT -->
+            {% if ui_permissions.can_update %}<!-- EDIT -->
             <button class="btn btn-outline-primary"
                     hx-get="{% url urls.edit object.pk %}"
-                    hx-target="#crud-modal-body">✎</button>
+                    hx-target="#crud-modal-body">✎</button>{% endif %}
 
-            <!-- CLONE -->
+            {% if ui_permissions.can_create %}<!-- CLONE -->
             <button class="btn btn-outline-info"
                     hx-post="{% url urls.clone object.pk %}"
                     hx-swap="none"
-                    hx-on::after-request="window.tableManager?.refresh()">⧉</button>
+                    hx-on::after-request="window.tableManager?.refresh()">⧉</button>{% endif %}
 
-            <!-- DELETE -->
+            {% if ui_permissions.can_delete %}<!-- DELETE -->
             <button class="btn btn-outline-danger"
                     hx-delete="{% url urls.delete object.pk %}"
                     hx-confirm="Delete this item?"
@@ -156,7 +160,7 @@
                             row.style.opacity='0';
                             setTimeout(()=>row.remove(),250);
                         }
-                    ">🗑</button>
+                    ">🗑</button>{% endif %}
         </div>
     </td>
 </tr>

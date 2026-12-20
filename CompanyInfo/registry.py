@@ -68,14 +68,14 @@ def humanize_model_name(model) -> str:
 
 
 def build_meta(model) -> Dict[str, Any]:
-    verbose = humanize_model_name(model)
-
     return {
         "key": f"{model._meta.app_label}.{model._meta.model_name}",
         "app_label": model._meta.app_label,
         "model_name": model._meta.model_name,
-        "verbose_name": verbose,
-        "verbose_name_plural": f"{verbose}s",
+        "label": str(model._meta.verbose_name).title(),
+        "label_plural": str(model._meta.verbose_name_plural).title(),
+        "verbose_name": str(model._meta.verbose_name),
+        "verbose_name_plural": str(model._meta.verbose_name_plural),
     }
 
 
@@ -134,8 +134,7 @@ def safe_register(model, **kwargs):
             "Model resolution failed."
         )
 
-    meta = kwargs.get("meta", {})
-    meta.update(build_meta(model))
+    meta = {**build_meta(model), **kwargs.get("meta", {})}
     kwargs["meta"] = meta
 
     ui = kwargs.get("ui", {})
@@ -168,6 +167,13 @@ def safe_register(model, **kwargs):
 # ==========================================================
 safe_register(
     CompanyInfo,
+    meta={
+        "label": "Company information",
+        "label_plural": "Company information",
+        "has_create": False,
+        "has_delete": False,
+        "has_bulk_delete": False,
+    },
     search_fields=[
         "name",
         "address",

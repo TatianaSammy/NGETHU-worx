@@ -113,10 +113,10 @@ class AnalysisResultEntryView(WanjalaMixin, View):
         spec = next((item for item in _analysis_specs(self.analysis_specs)
                      if item.get("model", "").lower() == analysis_model.lower()), None)
         if not spec:
-            raise PermissionDenied
+            raise PermissionDenied("Access restricted: Analysis record is outside authorized scope.")
         Analysis = apps.get_model(self.app_label, spec["model"])
         if not _can_view(request.user, Analysis):
-            raise PermissionDenied
+            raise PermissionDenied("Access restricted: Insufficient privileges for this analytical record.")
         queryset = Analysis.objects.all()
         field_names = {field.name for field in Analysis._meta.fields}
         if "is_deleted" in field_names:

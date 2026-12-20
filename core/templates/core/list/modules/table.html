@@ -4,9 +4,9 @@
 
 <thead class="table-light">
 <tr>
-    <th style="width:40px;">
+    {% if ui_permissions.can_delete %}<th style="width:40px;">
         <input type="checkbox" id="select-all">
-    </th>
+    </th>{% endif %}
 
     {% for field in fields %}
         <th>{{ field.verbose }}</th>

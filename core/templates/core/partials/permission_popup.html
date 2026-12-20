@@ -1,0 +1,7 @@
+{% load static %}
+<link rel="stylesheet" href="{% static 'core/css/permission_popup.css' %}?v=20261208-perm-popup-5s-center">
+<div id="qad-permission-popup-stack" class="qad-perm-popup-stack" aria-live="assertive" aria-atomic="true"></div>
+{% if qad_permission_popups %}
+    {{ qad_permission_popups|json_script:"qad-permission-popups-data" }}
+{% endif %}
+<script src="{% static 'core/js/permission_popup.js' %}?v=20261208-perm-popup-5s-center" defer></script>

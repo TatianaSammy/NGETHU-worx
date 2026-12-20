@@ -14,7 +14,7 @@ from django.db.models.fields.related import ForeignKey, OneToOneField, ManyToMan
 from core.mixins import WanjalaMixin
 from core.registry import registry
 from core.plant_section_scope import object_in_scope, scoped_queryset
-from django.template.loader import render_to_string
+from django.template.loader import get_template, render_to_string
 from django.http import (JsonResponse,HttpResponse,Http404,)
 
 logger = logging.getLogger(__name__)
@@ -25,10 +25,6 @@ def registry_router(request, app_label, model, action, pk=None):
 
     # attach request early (IMPORTANT)
     view_instance.request = request
-
-    # export shortcut
-    if action == "export":
-        return view_instance.handle_export(request)
 
     return view_instance.dispatch(request, action=action, pk=pk)
 
@@ -296,6 +292,9 @@ class NAMUBUYA(WanjalaMixin, View):
 
         self._authorize(action)
 
+        if action == "export":
+            return self.handle_export(self.request)
+
         handler = self._get_handler(action)
 
         if not handler:
@@ -333,6 +332,14 @@ class NAMUBUYA(WanjalaMixin, View):
         return "list"
 
     def _authorize(self, action: str):
+        # Registry endpoints are the shared CRUD surface for every registered
+        # application. Apply Django model permissions before invoking hooks or
+        # returning data; per-model policy callbacks can add narrower rules.
+        if not registry.check_policy(self.request, action, self.entry):
+            raise PermissionDenied(
+                f"Permission denied for '{action}' on {self.entry.meta['key']}."
+            )
+
         if (
             self.model._meta.app_label == "sc"
             and self.model._meta.model_name == "monthlydutyroster"
@@ -367,7 +374,6 @@ class NAMUBUYA(WanjalaMixin, View):
             and action in {"delete", "bulk_delete"}
         ):
             return True
-        registry.check_policy(self.request, action, self.entry)
 
     def _get_handler(self, action: str) -> Optional[Callable]:
         row_actions = {
@@ -617,7 +623,7 @@ class NAMUBUYA(WanjalaMixin, View):
                 "prefetch_related": config.get("prefetch_related", []),
             },
 
-            "editable": True,
+            "editable": registry.user_can_registry_action(request, "update", entry),
             "export_enabled": bool(entry.export_handler),
         }
 
@@ -1255,4 +1261,60 @@ class NAMUBUYA(WanjalaMixin, View):
         )
 
         return response
+
+
+def permission_denied_view(request, exception=None):
+    """Global executive 403 handler displaying a 54-second popup alert."""
+    from core.middleware import PermissionDeniedPopupMiddleware
+
+    raw_message = str(exception).strip() if exception is not None else ""
+    if PermissionDeniedPopupMiddleware._wants_json(request):
+        return JsonResponse(
+            {
+                "success": False,
+                "error": raw_message or "Access restricted: Insufficient privileges for this operation.",
+                "message": raw_message or "Access restricted: Insufficient privileges for this operation.",
+                "title": "Authorization Required",
+                "code": "permission_denied",
+                "duration_ms": PermissionDeniedPopupMiddleware.duration_ms,
+            },
+            status=403,
+        )
+    return PermissionDeniedPopupMiddleware.render_denied_html_response(
+        request,
+        raw_message,
+        status=403,
+    )
+
+
+def server_error_view(request):
+    """Global executive 500 handler avoiding full-screen default server error walls."""
+    from core.middleware import PERMISSION_POPUP_DURATION_MS, permission_fallback_url
+
+    message = "Operation interrupted: An unexpected system error occurred. Retry or consult Laboratory Support."
+    if (request.headers.get("X-Requested-With") or "").lower() == "xmlhttprequest" or "application/json" in (request.headers.get("Accept") or "").lower():
+        return JsonResponse(
+            {
+                "success": False,
+                "error": message,
+                "message": message,
+                "title": "Service Notice",
+                "code": "server_error",
+                "duration_ms": PERMISSION_POPUP_DURATION_MS,
+            },
+            status=500,
+        )
+    html = get_template("500.html").render(
+        {
+            "fallback_url": permission_fallback_url(request),
+            "qad_permission_popups": [
+                {
+                    "title": "Service Notice",
+                    "message": message,
+                    "duration_ms": PERMISSION_POPUP_DURATION_MS,
+                }
+            ],
+        }
+    )
+    return HttpResponse(html, status=500)
 

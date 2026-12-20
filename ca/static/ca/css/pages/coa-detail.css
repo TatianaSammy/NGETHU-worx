@@ -84,10 +84,14 @@
         0 0 0 180px rgba(72, 215, 192, 0.008);
 }
 
+.ca-app-shell:has(.coa-page) .ca-main__inner {
+    padding: 6px 2px 16px !important;
+}
+
 .coa-shell {
-    width: min(1700px, 100%);
-    margin: 0 auto;
-    padding: 20px clamp(14px, 2vw, 32px) 42px;
+    width: 100%;
+    margin: 0;
+    padding: 8px 4px 24px;
 }
 
 .coa-topline {

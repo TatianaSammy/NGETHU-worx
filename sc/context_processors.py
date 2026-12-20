@@ -16,6 +16,7 @@ def shift_context(request):
     context = {
         "current_plant": None,
         "current_shift": None,
+        "active_shift": None,
         "current_shift_supervisor": None,
         "is_handover_window_active": False,
         "handover_window_time": "",
@@ -39,6 +40,7 @@ def shift_context(request):
         context.update({
             "current_plant": shift_data.get("plant"),
             "current_shift": shift_data.get("current_shift"),
+            "active_shift": shift_data.get("active_shift"),
             "current_shift_supervisor": shift_data.get("supervisor"),
             "is_handover_window_active": shift_data.get("is_handover_window_active", False),
             "handover_window_time": shift_data.get("handover_window_time", ""),

@@ -1,24 +1,24 @@
 @media (max-width: 1200px) {
     .ca-main__inner {
-        padding: 22px;
+        padding: 8px 4px 16px;
     }
 }
 
 @media (max-width: 900px) {
     .ca-main__inner {
-        padding: 20px;
+        padding: 8px 4px 16px;
     }
 }
 
 @media (max-width: 760px) {
     .ca-main__inner {
-        padding: 16px;
+        padding: 6px 3px 14px;
     }
 }
 
 @media (max-width: 480px) {
     .ca-main__inner {
-        padding: 13px;
+        padding: 6px 2px 12px;
     }
 }
 

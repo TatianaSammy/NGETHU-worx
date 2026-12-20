@@ -579,7 +579,41 @@
     // ------------------------------------------------------------------
     // Event Bindings
     // ------------------------------------------------------------------
+    function initializeSidebar() {
+        const sidebar = document.getElementById("sidebar");
+        const responsiveSidebar = window.matchMedia("(max-width: 992px)");
+
+        if (!sidebar) return;
+
+        sidebar.querySelectorAll(".wsp-nav-btn").forEach((item) => {
+            const label = item.querySelector(".wsp-nav-btn-left")?.textContent.replace(/\s+/g, " ").trim();
+            if (label) item.title = label;
+        });
+
+        const expand = () => document.body.classList.add("wsp-sidebar-expanded");
+        const collapseWhenIdle = () => {
+            if (sidebar.matches(":hover") || sidebar.matches(":focus-visible") || sidebar.querySelector(":focus-visible")) return;
+            document.body.classList.remove("wsp-sidebar-expanded");
+        };
+
+        document.body.classList.remove("wsp-sidebar-expanded");
+        sidebar.addEventListener("mouseenter", expand);
+        sidebar.addEventListener("mouseleave", collapseWhenIdle);
+        sidebar.addEventListener("focusin", expand);
+        sidebar.addEventListener("focusout", () => requestAnimationFrame(collapseWhenIdle));
+
+        responsiveSidebar.addEventListener("change", () => {
+            if (sidebar.matches(":hover") || sidebar.matches(":focus-visible") || sidebar.querySelector(":focus-visible")) {
+                expand();
+            } else {
+                document.body.classList.remove("wsp-sidebar-expanded");
+            }
+        });
+    }
+
     document.addEventListener("DOMContentLoaded", () => {
+        initializeSidebar();
+
         const el = document.getElementById("wsp-initial-payload");
         if (!el) return;
         STATE = JSON.parse(el.textContent);
@@ -596,10 +630,6 @@
             if (pill) pill.textContent = `Phase: ${lbl}`;
             const map = { development: "panel-development", implementation: "panel-implementation", verification: "panel-verification", repository: "panel-models" };
             if (map[e.target.value]) switchPanel(map[e.target.value]);
-        });
-
-        document.getElementById("wspSidebarToggle")?.addEventListener("click", () => {
-            document.body.classList.toggle("wsp-sidebar-collapsed");
         });
 
         document.querySelectorAll("[data-wsp-nav]").forEach((btn) => {

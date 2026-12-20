@@ -6,12 +6,18 @@
     const toggle = document.getElementById("qcaSidebarToggle");
     const closeButton = document.getElementById("qcaSidebarClose");
     const pageContent = document.getElementById("main-dashboard");
+    const mobileSidebar = window.matchMedia("(max-width: 760px)");
 
     if (!sidebar || !backdrop || !toggle || !closeButton) return;
 
-    function setOpen(open) {
+    function setOpen(open, returnFocus = true) {
+        if (!mobileSidebar.matches) {
+            syncViewport();
+            return;
+        }
         sidebar.classList.toggle("is-open", open);
         backdrop.hidden = !open;
+        backdrop.classList.toggle("is-visible", open);
         sidebar.setAttribute("aria-hidden", String(!open));
         sidebar.inert = !open;
         if (pageContent) pageContent.inert = open;
@@ -22,12 +28,31 @@
 
         if (open) {
             closeButton.focus();
-        } else {
+        } else if (returnFocus) {
             toggle.focus();
         }
     }
 
+    function syncViewport() {
+        if (mobileSidebar.matches) {
+            setOpen(false, false);
+            return;
+        }
+
+        sidebar.classList.remove("is-open");
+        backdrop.hidden = true;
+        backdrop.classList.remove("is-visible");
+        sidebar.setAttribute("aria-hidden", "false");
+        sidebar.inert = false;
+        if (pageContent) pageContent.inert = false;
+        toggle.setAttribute("aria-expanded", "false");
+        toggle.setAttribute("aria-label", "Open navigation");
+        toggle.setAttribute("title", "Open navigation");
+        document.body.classList.remove("qca-navigation-open");
+    }
+
     toggle.addEventListener("click", function () {
+        if (!mobileSidebar.matches) return;
         setOpen(toggle.getAttribute("aria-expanded") !== "true");
     });
     closeButton.addEventListener("click", function () {
@@ -37,10 +62,10 @@
         setOpen(false);
     });
     sidebar.addEventListener("click", function (event) {
-        if (event.target.closest("a")) setOpen(false);
+        if (mobileSidebar.matches && event.target.closest("a")) setOpen(false);
     });
     sidebar.addEventListener("keydown", function (event) {
-        if (event.key !== "Tab") return;
+        if (!mobileSidebar.matches || toggle.getAttribute("aria-expanded") !== "true" || event.key !== "Tab") return;
         const focusable = Array.from(
             sidebar.querySelectorAll('a[href], button:not([disabled])')
         ).filter((element) => !element.hidden);
@@ -57,8 +82,11 @@
         }
     });
     document.addEventListener("keydown", function (event) {
-        if (event.key === "Escape" && toggle.getAttribute("aria-expanded") === "true") {
+        if (mobileSidebar.matches && event.key === "Escape" && toggle.getAttribute("aria-expanded") === "true") {
             setOpen(false);
         }
     });
+
+    mobileSidebar.addEventListener("change", syncViewport);
+    syncViewport();
 })();

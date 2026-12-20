@@ -79,10 +79,72 @@ chemical-analysis
                     </div>
                 </div>
 
-                <nav class="ca-context-breadcrumbs" aria-label="Breadcrumb">
-                    <span class="ca-crumb-sep">/</span>
-                    <a href="{% url 'ca:dashboard' %}" class="ca-crumb-active">Command Center</a>
-                </nav>
+                <div class="ca-context-breadcrumbs ca-secretary-control">
+                    <span class="ca-crumb-sep" aria-hidden="true">/</span>
+                    {% if ca_can_manage_committee_secretary %}
+                    <details class="ca-secretary-dropdown">
+                        <summary class="ca-secretary-dropdown__summary">
+                            <span class="ca-secretary-dropdown__title" aria-label="Inspection Committee Secretary">
+                                <span>Inspection</span>
+                                <span>Committee</span>
+                                <span>Secretary</span>
+                            </span>
+                            <span class="ca-secretary-dropdown__current">
+                                {% if ca_current_committee_secretary %}
+                                    {{ ca_current_committee_secretary.user.get_full_name|default:ca_current_committee_secretary.user.get_username }}
+                                {% else %}
+                                    Select secretary
+                                {% endif %}
+                            </span>
+                            <i class="fa fa-chevron-down" aria-hidden="true"></i>
+                        </summary>
+                        <div class="ca-secretary-dropdown__panel">
+                            {% if plant_context.plant_id %}
+                                <p class="ca-secretary-dropdown__hint">Stores section committee members · {{ plant_context.plant_name }}</p>
+                                {% if ca_committee_secretary_candidates %}
+                                <form method="post" action="{% url 'ca:committee-secretary' %}" class="ca-secretary-dropdown__choices">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="plant_id" value="{{ plant_context.plant_id }}">
+                                    <input type="hidden" name="return_to" value="{{ request.get_full_path }}">
+                                    {% for member in ca_committee_secretary_candidates %}
+                                    <label class="ca-secretary-option">
+                                        <input
+                                            type="radio"
+                                            name="committee_member"
+                                            value="{{ member.pk }}"
+                                            {% if ca_current_committee_secretary.pk == member.pk %}checked{% endif %}
+                                            onchange="this.form.requestSubmit()"
+                                        >
+                                        <span class="ca-secretary-option__name">{{ member.user.get_full_name|default:member.user.get_username }}</span>
+                                        <span class="ca-secretary-option__section">{{ member.user.get_username }}</span>
+                                    </label>
+                                    {% endfor %}
+                                </form>
+                                {% else %}
+                                <p class="ca-secretary-dropdown__empty">No active Inspection Committee members are assigned to the Stores section at this treatment plant.</p>
+                                {% endif %}
+                            {% else %}
+                                <p class="ca-secretary-dropdown__empty">Select a treatment plant first to choose a secretary.</p>
+                            {% endif %}
+                        </div>
+                    </details>
+                    {% else %}
+                    <div class="ca-secretary-readonly" aria-label="Current Inspection Committee secretary">
+                        <span class="ca-secretary-dropdown__title" aria-label="Inspection Committee Secretary">
+                            <span>Inspection</span>
+                            <span>Committee</span>
+                            <span>Secretary</span>
+                        </span>
+                        <span class="ca-secretary-dropdown__current">
+                            {% if ca_current_committee_secretary %}
+                                {{ ca_current_committee_secretary.user.get_full_name|default:ca_current_committee_secretary.user.get_username }}
+                            {% else %}
+                                Not assigned
+                            {% endif %}
+                        </span>
+                    </div>
+                    {% endif %}
+                </div>
             </div>
 
             <div class="ca-context-topbar__right">

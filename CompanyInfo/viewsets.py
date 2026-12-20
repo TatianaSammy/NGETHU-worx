@@ -2,6 +2,7 @@
 from rest_framework import viewsets, filters
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.exceptions import MethodNotAllowed, ValidationError
 from django_filters.rest_framework import DjangoFilterBackend
 
 from .models import CompanyInfo, RegionalInfo, ZonalInfo, SubZonalInfo
@@ -37,10 +38,20 @@ class BaseViewSet(viewsets.ModelViewSet):
 
 # --- Company ViewSet ---
 class CompanyInfoViewSet(BaseViewSet):
-    queryset = CompanyInfo.objects.all()
+    queryset = CompanyInfo.objects.filter(singleton_key=1)
     serializer_class = CompanyInfoSerializer
     search_fields = ["name", "address", "location", "phone_number"]
     filterset_fields = ["name", "location"]
+
+    def perform_create(self, serializer):
+        if CompanyInfo.objects.exists():
+            raise ValidationError({
+                "detail": "Company Information already exists. Update the existing profile."
+            })
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        raise MethodNotAllowed("DELETE", detail="Company Information cannot be deleted.")
 
     @action(detail=True, methods=["get"])
     def regions(self, request, pk=None):

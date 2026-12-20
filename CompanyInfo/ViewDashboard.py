@@ -17,7 +17,7 @@ class DashboardView(WanjalaMixin, View):
         return render_domain_dashboard(request, self.template_name, self.app_label, self.get_context(request))
 
     def get_context(self, request):
-        companies = CompanyInfo.objects.all()
+        companies = CompanyInfo.objects.filter(singleton_key=1)
         regions = RegionalInfo.objects.select_related("company").annotate(zone_count=Count("zones", distinct=True))
         zones = ZonalInfo.objects.select_related("region", "region__company").annotate(subzone_count=Count("sub_zones", distinct=True))
         subzones = SubZonalInfo.objects.select_related("zone", "zone__region", "zone__region__company")
@@ -44,10 +44,10 @@ class DashboardView(WanjalaMixin, View):
         geocoded_regions = regions.exclude(coordinates__isnull=True).count()
         boundary_regions = regions.exclude(boundary__isnull=True).count()
         hierarchy_total = company_count + region_count + zone_count + subzone_count
-        model_specs = [("Companies", companies, "building", "Corporate identity"), ("Regions", regions, "earth-africa", "Geographic hierarchy"), ("Zones", zones, "map", "Geographic hierarchy"), ("Sub-zones", subzones, "location-dot", "Geographic hierarchy")]
+        model_specs = [("Company", companies, "building", "Corporate identity"), ("Regions", regions, "earth-africa", "Geographic hierarchy"), ("Zones", zones, "map", "Geographic hierarchy"), ("Sub-zones", subzones, "location-dot", "Geographic hierarchy")]
         model_rows = [{"label": label, "count": qs.count(), "url": model_list_url(self.app_label, qs.model._meta.model_name), "icon": icon, "group": group} for label, qs, icon, group in model_specs]
         kpis = [
-            {"label": "Company profiles", "value": company_count, "detail": "Corporate identity records", "icon": "building", "color": "cyan", "tab": "models"},
+            {"label": "Company profile", "value": company_count, "detail": "Project owner identity", "icon": "building", "color": "cyan", "tab": "models"},
             {"label": "Regions", "value": region_count, "detail": f"{geocoded_regions} with map coordinates", "icon": "earth-africa", "color": "blue", "tab": "analytics"},
             {"label": "Zones", "value": zone_count, "detail": "Linked to a parent region", "icon": "map", "color": "purple", "tab": "models"},
             {"label": "Sub-zones", "value": subzone_count, "detail": "Linked to a parent zone", "icon": "location-dot", "color": "emerald", "tab": "models"},
@@ -61,11 +61,11 @@ class DashboardView(WanjalaMixin, View):
             kicker="Organization intelligence",
             kpis=kpis,
             charts=[
-                {"id": "company-geography", "title": "Service-area hierarchy", "caption": "Actual geographic records at each level.", "type": "bar", "labels": ["Companies", "Regions", "Zones", "Sub-zones"], "values": [company_count, region_count, zone_count, subzone_count], "color": "cyan"},
+                {"id": "company-geography", "title": "Service-area hierarchy", "caption": "This company's geographic records at each level.", "type": "bar", "labels": ["Company", "Regions", "Zones", "Sub-zones"], "values": [company_count, region_count, zone_count, subzone_count], "color": "cyan"},
                 {"id": "company-geodata", "title": "Regional geospatial coverage", "caption": "Configured coordinate and boundary availability.", "type": "doughnut", "labels": ["Coordinates available", "Boundary available", "No coordinate", "No boundary"], "values": [geocoded_regions, boundary_regions, max(region_count - geocoded_regions, 0), max(region_count - boundary_regions, 0)], "colors": ["cyan", "emerald", "amber", "slate"]},
             ],
             signals=[
-                {"label": "Regions per company", "value": round(region_count / company_count, 1) if company_count else "—", "detail": "Average registered regions", "icon": "earth-africa", "color": "blue"},
+                {"label": "Regions for this company", "value": region_count, "detail": "Registered service regions", "icon": "earth-africa", "color": "blue"},
                 {"label": "Zones per region", "value": round(zone_count / region_count, 1) if region_count else "—", "detail": "Average registered zones", "icon": "map", "color": "purple"},
                 {"label": "Sub-zones per zone", "value": round(subzone_count / zone_count, 1) if zone_count else "—", "detail": "Average registered sub-zones", "icon": "location-dot", "color": "emerald"},
                 {"label": "Regions without geometry", "value": max(region_count - boundary_regions, 0), "detail": "No boundary JSON stored", "icon": "draw-polygon", "color": "amber"},
@@ -75,8 +75,8 @@ class DashboardView(WanjalaMixin, View):
             table_headings=["Level", "Name", "Parent", "Telephone", "Address / location", "Geospatial / identity", "Updated"],
             table_rows=table_rows,
             ranked_rows=[{"label": label, "detail": f"{count} registered records", "value": count, "percent": round(count * 100 / max(hierarchy_total, 1)), "color": color} for label, count, color in [("Regions", region_count, "blue"), ("Zones", zone_count, "purple"), ("Sub-zones", subzone_count, "emerald")]],
-            actions=[{"label": "Company registry", "url": "/CompanyInfo/", "icon": "building"}],
-            overview_caption="Organization and geography information is read from the company, region, zone, and sub-zone models.",
+            actions=[{"label": "Company information", "url": "/CompanyInfo/", "icon": "building"}],
+            overview_caption="Organization and geography information is read from this company and its region, zone, and sub-zone records.",
             model_count=len(model_specs),
         )
         return context

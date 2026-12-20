@@ -165,6 +165,7 @@ MIDDLEWARE = [
     "core.middleware.SuperuserAuthorizationContextMiddleware",
     "core.middleware.AnonymousForbiddenRedirectMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
+    "core.middleware.PermissionDeniedPopupMiddleware",
     "ca.middleware.CompletedWorkflowTaskRedirectMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "axes.middleware.AxesMiddleware",
@@ -198,6 +199,7 @@ TEMPLATES = [
                 "qc.context_processors.treatment_plant_context",
                 "weeklytasks.context_processors.water_treatment_chemical_analysis_context",
                 "core.context_processors.sidebar_context",
+                "core.context_processors.permission_popups",
                 "sc.context_processors.shift_context",
             ],
         },
@@ -355,10 +357,18 @@ PUBLIC_ORIGIN = env("PUBLIC_ORIGIN", "").strip().rstrip("/")
 
 
 # =========================================================
-# AXES (SECURITY)
+# AXES (SECURITY) - ACCOUNT-ONLY LOCKOUT (NEVER IP/WORKSTATION)
 # =========================================================
 AXES_FAILURE_LIMIT = env("AXES_FAILURE_LIMIT", 10, int)
 AXES_COOLOFF_TIME = env("AXES_COOLOFF_TIME", 1, int)
+# Strictly isolate lockouts to the attempted username so shared lab
+# workstations and proxy/ingress IPs are never blocked for other users.
+AXES_LOCKOUT_PARAMETERS = ["username"]
+AXES_RESET_ON_SUCCESS = True
+AXES_NEVER_LOCKOUT_GET = True
+AXES_ONLY_WHITELIST = False
+AXES_USERNAME_CALLABLE = "accounts.utils.axes_normalize_username"
+AXES_LOCKOUT_CALLABLE = "accounts.utils.lockout_response"
 
 # =========================================================
 # REDIS

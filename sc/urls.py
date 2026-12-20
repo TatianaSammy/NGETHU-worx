@@ -3,6 +3,8 @@ from .ViewDashboard import DashboardView
 from .dashboard_actions import (
     roster_assignment_action,
     roster_assignment_options,
+    public_holiday_action,
+    public_holiday_calendar,
     shift_supervisor_options,
     temporary_supervisor_options,
 )
@@ -16,6 +18,8 @@ from core.views import (NAMUBUYA,fields_schema,registry_router,)
 app_name = "sc"
 
 urlpatterns = [
+    path("public-holidays/", public_holiday_calendar, name="public-holiday-calendar"),
+    path("public-holidays/action/", public_holiday_action, name="public-holiday-action"),
     path("roster/assignment-options/", roster_assignment_options, name="roster-assignment-options"),
     path("roster/assignment-action/", roster_assignment_action, name="roster-assignment-action"),
     path("roster/supervisor-options/", shift_supervisor_options, name="roster-supervisor-options"),

@@ -571,7 +571,8 @@ class WeeklyDutyTask(TimestampedModel):
         """
         Validates if user can be assigned to this weekly duty task on assignment_date.
         Gated directly by plant scope, section, user active status, annual leave,
-        and rostered shift logic from sc.models.
+        and rostered shift logic from sc.models. Workflow-specific CA permissions
+        are checked by the chemical-analysis workflow, not by weekly scheduling.
         """
         if not user.is_active:
             return False, f"User '{user.get_username()}' is inactive."
@@ -728,6 +729,7 @@ class WeeklyDutyTask(TimestampedModel):
 
 
 class DailyTaskAssignment(TimestampedModel):
+    """Weekly task ownership with a roster date retained as a shift anchor."""
     task = models.ForeignKey(
         WeeklyDutyTask,
         on_delete=models.CASCADE,
@@ -884,6 +886,14 @@ class DailyTaskAssignment(TimestampedModel):
             task = self.task
             user = self.user
 
+            weekly_duplicate = DailyTaskAssignment.objects.filter(
+                task_id=self.task_id,
+                user_id=self.user_id,
+                date__range=(task.start_date, task.end_date),
+            ).exclude(pk=self.pk).exists()
+            if weekly_duplicate:
+                errors["user"] = "A staff member can only own a weekly task once during its week."
+
             if self.date and AnnualLeave.is_unavailable(user.pk, self.date):
                 errors["user"] = (
                     f"{user.get_full_name()} is marked on annual leave or off duty on {self.date} "
@@ -1011,7 +1021,7 @@ class DailyTaskAssignment(TimestampedModel):
     @classmethod
     def create_assignment(cls, *, task, user, date, shift=None, remarks="", created_by=None):
         """
-        Creates a new DailyTaskAssignment gated by weeklytasks and sc shift logic.
+        Stores one weekly task owner, anchored to a roster date for shift validation.
         """
         can_assign, reason = task.can_assign_user(user, date, shift=shift)
         if not can_assign:

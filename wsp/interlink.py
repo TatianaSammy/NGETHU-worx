@@ -16,7 +16,7 @@ from django.apps import apps
 from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 
-from .models_ops import WaterSafetyIncident
+from .models import WaterSafetyIncident
 from .services import evaluate_frc_ph_threshold
 
 logger = logging.getLogger(__name__)
@@ -293,7 +293,7 @@ def build_project_interlink_matrix() -> List[Dict[str, Any]]:
             "domain": "WSP Governance, Teams, Shifts & Audits",
             "wsp_panel": "panel-development",
             "apps": [
-                {"name": "Shift Work Roster (SC)", "url": _safe_reverse("sc:dashboard", "/sc/"), "icon": "fa-user-clock", "count": _safe_count("sc", "WeeklyShiftTeam")},
+                {"name": "Shift Work Roster (SC)", "url": _safe_reverse("sc:dashboard", "/sc/"), "icon": "fa-user-clock", "count": _safe_count("sc", "ShiftAssignment")},
                 {"name": "Weekly Tasks", "url": _safe_reverse("weeklytasks:dashboard", "/weeklytasks/"), "icon": "fa-calendar-check", "count": _safe_count("weeklytasks", "WeeklyDutyTask")},
                 {"name": "System Monitoring", "url": _safe_reverse("monitoring:dashboard", "/monitoring/"), "icon": "fa-heart-pulse", "count": None},
                 {"name": "Audit Logs", "url": _safe_reverse("audit_logs:dashboard", "/audit_logs/"), "icon": "fa-file-shield", "count": None},

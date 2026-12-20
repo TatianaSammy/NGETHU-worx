@@ -70,7 +70,7 @@ body.sidebar-collapsed .content-wrapper {
     width: var(--sidebar-width);
     height: var(--sidebar-height);
 
-    z-index: var(--z-sidebar);
+    z-index: var(--z-sidebar, 1000);
 
     overflow-y: auto;
     overflow-x: hidden;
@@ -79,24 +79,21 @@ body.sidebar-collapsed .content-wrapper {
     flex-direction: column;
 
     background:
-        var(--theme-depth),
-        var(--theme-surface-strong);
+        linear-gradient(180deg, var(--sidebar-bg, #eaf0f6) 0%, var(--sidebar-bg-end, var(--sidebar-bg, #f2f5f9)) 100%);
 
-    border-right: 1px solid var(--theme-border);
+    border-right: 1.5px solid color-mix(in srgb, var(--chrome-accent, var(--theme-accent)) 18%, var(--sidebar-border, var(--theme-border)));
 
-    backdrop-filter:
-        blur(var(--blur-lg))
-        saturate(180%);
-
-    -webkit-backdrop-filter:
-        blur(var(--blur-lg))
-        saturate(180%);
-
-    box-shadow: var(--shadow-lg);
+    box-shadow:
+        2px 0 18px -4px rgba(2, 10, 24, 0.14),
+        inset -1px 0 0 color-mix(in srgb, var(--chrome-accent, var(--theme-accent)) 10%, transparent);
 
     transition: var(--sidebar-transition);
 
     scrollbar-width: thin;
+}
+
+.sidebar.collapsed {
+    width: var(--sidebar-collapsed-width);
 }
 
 .sidebar::-webkit-scrollbar {
@@ -163,34 +160,56 @@ body.sidebar-collapsed .sidebar {
 
     text-decoration: none;
 
-    color: var(--theme-muted);
+    color: var(--chrome-text-secondary, var(--theme-text-secondary, #1e293b));
+    font-weight: 600;
 
     transition:
         color var(--t-fast),
         background-color var(--t-fast),
+        border-color var(--t-fast),
         transform var(--t-fast),
         box-shadow var(--t-fast);
 }
 
 .nav-link:hover {
-    background: var(--theme-accent-soft);
-    color: var(--theme-text);
-    transform: translateX(3px);
+    background: var(--chrome-item-hover, var(--theme-accent-soft));
+    color: var(--chrome-text, var(--theme-text));
+    transform: translateX(2px);
 }
 
-.sidebar-item.active > .nav-link {
-    color: var(--theme-text);
+.sidebar-item.active > .nav-link,
+.nav-link.active {
+    color: var(--chrome-text, var(--theme-text));
+    font-weight: 750;
 
     background:
         linear-gradient(
-            135deg,
-            var(--theme-accent-soft),
-            transparent
+            90deg,
+            var(--chrome-item-active, var(--theme-accent-soft)) 0%,
+            color-mix(in srgb, var(--chrome-item-hover, var(--theme-accent-soft)) 45%, transparent) 100%
         );
 
     box-shadow:
-        inset 0 0 0 1px var(--theme-border),
-        0 0 20px rgba(0,0,0,.06);
+        inset 0 0 0 1px color-mix(in srgb, var(--chrome-accent, var(--theme-accent)) 30%, var(--sidebar-border, var(--theme-border))),
+        0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.sidebar-item.active > .nav-link::before,
+.nav-link.active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 8px;
+    bottom: 8px;
+    width: 3.5px;
+    border-radius: 0 4px 4px 0;
+    background: var(--chrome-accent, var(--theme-accent));
+}
+
+.sidebar-item.active > .nav-link i,
+.nav-link.active i,
+.nav-link:hover i {
+    color: var(--chrome-accent, var(--theme-accent));
 }
 
 
@@ -299,25 +318,31 @@ body.sidebar-collapsed .sidebar {
    COLLAPSED MODE
 ========================================================= */
 
-body.sidebar-collapsed .sidebar-section-title,
-body.sidebar-collapsed .label,
-body.sidebar-collapsed .badge {
+body.sidebar-collapsed .sidebar .sidebar-section-title,
+body.sidebar-collapsed .sidebar .label,
+body.sidebar-collapsed .sidebar .badge,
+.sidebar.collapsed .sidebar-section-title,
+.sidebar.collapsed .label,
+.sidebar.collapsed .badge {
     display: none;
 }
 
-body.sidebar-collapsed .nav-link {
+body.sidebar-collapsed .sidebar .nav-link,
+.sidebar.collapsed .nav-link {
     justify-content: center;
     gap: 0;
     padding-inline: 0;
 }
 
-body.sidebar-collapsed .sidebar-icon,
-body.sidebar-collapsed .nav-link i {
+body.sidebar-collapsed .sidebar .sidebar-icon,
+.sidebar.collapsed .sidebar-icon,
+body.sidebar-collapsed .sidebar .nav-link i,
+.sidebar.collapsed .nav-link i {
     margin: 0;
     font-size: 1.15rem;
 }
 
-body.sidebar-collapsed .nav-link:hover {
+body.sidebar-collapsed .sidebar .nav-link:hover {
     transform: scale(1.04);
 }
 
@@ -351,15 +376,29 @@ body.sidebar-collapsed .nav-link:hover {
 @media (max-width: 768px) {
 
     .sidebar {
-        width: 280px;
+        width: min(280px, calc(100vw - 64px));
         transform: translateX(-100%);
     }
 
     body.sidebar-open .sidebar {
+        width: min(280px, calc(100vw - 64px));
         transform: translateX(0);
     }
 
+    body.sidebar-open::after {
+        position: fixed;
+        z-index: calc(var(--z-sidebar, 1000) - 1);
+        inset: var(--header-height, 62px) 0 0;
+        background: rgb(2 6 23 / .45);
+        content: "";
+    }
+
     .content-wrapper {
+        width: 100%;
+        margin-left: 0;
+    }
+
+    body.sidebar-collapsed .content-wrapper {
         width: 100%;
         margin-left: 0;
     }

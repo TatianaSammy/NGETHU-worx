@@ -28,6 +28,22 @@ from .models import (
     Response,
     ResponseHistory,
     DashboardWidgetLayout,
+    WSPAssessment,
+    WaterSafetyIncident,
+    ChemicalDosageWorkOrder,
+    ChemicalFlowLog,
+    WSPEquipmentStatus,
+    WSPChemicalStock,
+    CatchmentWQI,
+    ChemicalMSDS,
+    OSHIncident,
+    OSHBriefing,
+    DisinfectionCTRecord,
+    CCPTelemetryReading,
+    SanitarySurveyRecord,
+    ComplianceMonitoringRecord,
+    CustomerSurveyResponse,
+    WSPComplaint,
 )
 
 
@@ -574,29 +590,9 @@ class DashboardWidgetLayoutAdmin(admin.ModelAdmin):
         return f"{obj.width} × {obj.height}"
 
 
-# ==============================================================================
+# ============================================================================== 
 # WSP OPERATIONAL COMMAND SUITE ADMIN REGISTRATIONS
-# ==============================================================================
-from .models_ops import (
-    WSPAssessment,
-    WaterSafetyIncident,
-    ChemicalDosageWorkOrder,
-    ChemicalFlowLog,
-    WSPEquipmentStatus,
-    WSPChemicalStock,
-    CatchmentWQI,
-    ChemicalMSDS,
-    OSHIncident,
-    OSHBriefing,
-    DisinfectionCTRecord,
-    CCPTelemetryReading,
-    SanitarySurveyRecord,
-    ComplianceMonitoringRecord,
-    CustomerSurveyResponse,
-    WSPComplaint,
-)
-
-
+# ============================================================================== 
 @admin.register(WSPAssessment)
 class WSPAssessmentAdmin(admin.ModelAdmin):
     list_display = ("phase", "operational_unit_name", "department", "station_head_name", "total_score", "updated_at")

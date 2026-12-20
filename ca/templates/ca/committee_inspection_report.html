@@ -34,6 +34,31 @@
         .ca-committee-report__failure{margin:.55rem 0 0;padding-left:1.1rem;color:#ffb2ad;font-size:.72rem;line-height:1.6}.ca-committee-report__empty{color:#aac0d5;font-size:.75rem;line-height:1.55}
         @media(max-width:900px){.ca-committee-report__inspection,.ca-committee-report__checklist,.ca-committee-report__disposition,.ca-committee-report__committee{grid-column:span 12}.ca-committee-report__hero{flex-direction:column}.ca-committee-report__actions{justify-content:flex-start}}
         @media(max-width:600px){.ca-committee-report{padding:0 .65rem}.ca-committee-report__checklist-list{grid-template-columns:1fr}.ca-committee-report__actions{width:100%}.ca-committee-report__actions>*{flex:1}.ca-committee-report__button,.ca-committee-export summary{width:100%}}
+        /* Printable inspection report remains readable in every theme. */
+        .ca-committee-report{color:var(--theme-text)}
+        .ca-committee-report__hero,.ca-committee-report__card{border-color:var(--theme-border);background:var(--theme-surface);color:var(--theme-text);box-shadow:var(--shadow-sm,0 8px 24px rgb(15 23 42 / .08))}
+        .ca-committee-report__eyebrow,.ca-committee-report__card h2 i{color:var(--theme-accent)}
+        .ca-committee-report__hero h1,.ca-committee-report__card h2{color:var(--theme-text)}
+        .ca-committee-report__hero p:last-child,.ca-committee-report__fact span,.ca-committee-report th,.ca-committee-report__empty{color:var(--theme-text-secondary)}
+        .ca-committee-report__status{border-color:color-mix(in srgb,var(--color-danger) 40%,var(--theme-border));background:color-mix(in srgb,var(--color-danger) 12%,var(--theme-surface));color:var(--color-danger)}
+        .ca-committee-report__button,.ca-committee-export summary{border-color:var(--theme-border-strong);background:var(--theme-surface-muted);color:var(--theme-text)}
+        .ca-committee-report__button--primary{border-color:var(--theme-accent);background:var(--theme-accent);color:var(--theme-on-accent,#fff)}
+        .ca-committee-export__menu{border-color:var(--theme-border);background:var(--theme-surface);color:var(--theme-text);box-shadow:var(--shadow-lg)}
+        .ca-committee-export__menu a,.ca-committee-report__tabs a{color:var(--theme-text)}
+        .ca-committee-export__menu a:hover{background:var(--theme-accent-soft);color:var(--theme-text)}
+        .ca-committee-report__tabs{border-color:var(--theme-border);background:var(--theme-surface-muted)}
+        .ca-committee-report__tabs a[aria-selected=true]{background:var(--theme-accent);color:var(--theme-on-accent,#fff)}
+        .ca-committee-report__fact,.ca-committee-report__check{border-color:var(--theme-border);background:var(--theme-surface-muted);color:var(--theme-text)}
+        .ca-committee-report__fact strong,.ca-committee-report td{color:var(--theme-text)}
+        .ca-committee-report__check span:first-child{color:var(--theme-text)}
+        .ca-committee-report__table-wrap{border-color:var(--theme-border)}
+        .ca-committee-report th,.ca-committee-report td{border-color:var(--theme-border)}
+        .ca-committee-report th{background:var(--theme-surface-muted)}
+        .ca-committee-report__attachments a{border-color:var(--theme-border-strong);color:var(--theme-accent)}
+        .ca-committee-report__failure{color:var(--color-danger)}
+        .ca-committee-report .is-fail{color:var(--color-danger)}
+        .ca-committee-report .is-pass{color:var(--color-success)}
+        .ca-committee-report .is-na{color:var(--color-warning)}
     </style>
 {% endblock %}
 

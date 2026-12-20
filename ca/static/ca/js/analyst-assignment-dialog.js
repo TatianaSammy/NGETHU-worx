@@ -43,24 +43,6 @@
         if (errors) errors.replaceChildren();
     };
 
-    const filterAnalysts = (scope) => {
-        const search = scope.querySelector("[data-ca-analyst-search]");
-        const list = scope.querySelector(".ca-assignment-checklist ul");
-        if (!search || !list) return;
-        const items = Array.from(list.querySelectorAll("li"));
-        const term = search.value.trim().toLocaleLowerCase();
-        let visible = 0;
-        items.forEach((item) => {
-            const matches = !term || item.textContent.toLocaleLowerCase().includes(term);
-            item.hidden = !matches;
-            if (matches) visible += 1;
-        });
-        const count = scope.querySelector("[data-ca-analyst-visible-count]");
-        if (count) count.textContent = String(visible);
-        const noMatch = scope.querySelector("[data-ca-analyst-no-match]");
-        if (noMatch) noMatch.hidden = visible !== 0;
-    };
-
     const openDialogFor = async (href) => {
         const url = new URL(href, window.location.href);
         url.searchParams.set("dialog", "1");
@@ -88,7 +70,6 @@
             }
             content.innerHTML = await response.text();
             updateAssignmentButton(content);
-            filterAnalysts(content);
         } catch (error) {
             setMessage(error.message || "The analyst assignment form could not be loaded.", true);
         } finally {
@@ -136,12 +117,6 @@
         }
     });
 
-    dialog.addEventListener("input", (event) => {
-        if (event.target.matches("[data-ca-analyst-search]")) {
-            filterAnalysts(content);
-        }
-    });
-
     dialog.addEventListener("submit", async (event) => {
         const form = event.target.closest("form[data-ca-assignment-form]");
         if (!form) return;
@@ -185,7 +160,6 @@
             if (renderedForm) {
                 content.replaceChildren(renderedForm);
                 updateAssignmentButton(content);
-                filterAnalysts(content);
                 const firstError = content.querySelector('[role="alert"]');
                 if (firstError) firstError.setAttribute("tabindex", "-1");
                 firstError?.focus({ preventScroll: true });
@@ -198,7 +172,6 @@
             }
             content.innerHTML = html;
             updateAssignmentButton(content);
-            filterAnalysts(content);
         } catch (error) {
             showFormError(error.message || "The analyst assignment could not be saved. Please try again.");
             updateAssignmentButton(content);

@@ -1,8 +1,8 @@
 #CompanyInfo/models.py
-from django.db import models
+from django.db import models, transaction
+from django.core.cache import cache
 from django.utils.text import slugify
-
-
+from django.core.validators import EmailValidator
 class TimestampedModel(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -12,11 +12,13 @@ class TimestampedModel(models.Model):
 
 
 class CompanyInfo(TimestampedModel):
+    singleton_key = models.PositiveSmallIntegerField(default=1, unique=True, editable=False)
     name = models.CharField(max_length=255, default="Nairobi City Water & Sewerage Company")
     slug = models.SlugField(unique=True, blank=True)
     address = models.CharField(max_length=255)
     location = models.CharField(max_length=255)
     phone_number = models.CharField(max_length=50)
+    email = models.EmailField(unique=True,db_index=True,validators=[EmailValidator()],)
     telephone = models.CharField(max_length=50, blank=True)
     motto = models.CharField(max_length=255, blank=True)
     logo = models.ImageField(upload_to='company/logo/', null=True, blank=True)
@@ -24,9 +26,18 @@ class CompanyInfo(TimestampedModel):
     coordinates = models.JSONField(null=True, blank=True)
 
     def save(self, *args, **kwargs):
+        # The project has one owning company. A constant unique key enforces
+        # that rule in the database as well as through the application UI.
+        self.singleton_key = 1
         if not self.slug:
             self.slug = slugify(self.name)
         super().save(*args, **kwargs)
+        transaction.on_commit(lambda: cache.delete("global_company_info_context"))
+
+    @classmethod
+    def get_solo(cls):
+        """Return this project's company profile, if one has been configured."""
+        return cls.objects.order_by("pk").first()
 
     def to_geojson(self):
         return self.coordinates if self.coordinates else None
@@ -36,8 +47,14 @@ class CompanyInfo(TimestampedModel):
 
     class Meta:
         ordering = ['name']
-        verbose_name = "Company"
-        verbose_name_plural = "Companies"
+        verbose_name = "Company information"
+        verbose_name_plural = "Company information"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(singleton_key=1),
+                name="companyinfo_singleton_key_one",
+            ),
+        ]
 
 
 class RegionalInfo(TimestampedModel):

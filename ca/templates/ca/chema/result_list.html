@@ -85,7 +85,7 @@
                     <td>
                         {% if result.value != None %}
 
-                            {{ result.value }}
+                            {{ result.value|floatformat:2 }}
 
                             {% if result.parameter %}
                                 {% if result.parameter.unit %}

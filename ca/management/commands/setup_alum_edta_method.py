@@ -16,22 +16,52 @@ KS85_DESCRIPTION = (
     "Al2(SO4)3 in distilled water, make up to 1 L, pipette 50 mL into a 250 mL flask, "
     "add 20 mL EDTA, 15 mL ammonium acetate, and 2.5 mL NH4Cl/NH3 buffer, heat to "
     "60 C, cool to room temperature, add 1-2 drops eriochrome indicator (blue), and "
-    "titrate excess EDTA with ZnCl2 solution to reddish purple end point "
+    "titrate excess EDTA with ZnCl2 solution to the reddish-purple endpoint. Repeat the titration "
+    "three times on representative aliquots and use the arithmetic mean ZnCl2 volume in the calculation "
     "(1 mL EDTA = 5.1 mg Al2O3)."
 )
 KS85_INPUTS_STRUCTURE = [
     {
-        "name": "V",
-        "label": "Volume of Zinc Chloride Solution (V)",
+        "name": "V1",
+        "label": "Zinc chloride titre 1 (v₁)",
         "type": "decimal",
         "unit": "mL",
         "required": True,
         "min_value": "0",
         "max_value": "20",
         "help_text": (
-            "Volume in mL of zinc chloride solution used to titrate excess EDTA "
-            "(blue to reddish purple end point)."
+            "First replicate: zinc chloride volume used to titrate excess EDTA to the reddish-purple endpoint."
         ),
+    },
+    {
+        "name": "V2",
+        "label": "Zinc chloride titre 2 (v₂)",
+        "type": "decimal",
+        "unit": "mL",
+        "required": True,
+        "min_value": "0",
+        "max_value": "20",
+        "help_text": "Second replicate zinc chloride titre; the calculation uses the mean of all three titres.",
+    },
+    {
+        "name": "V3",
+        "label": "Zinc chloride titre 3 (v₃)",
+        "type": "decimal",
+        "unit": "mL",
+        "required": True,
+        "min_value": "0",
+        "max_value": "20",
+        "help_text": "Third replicate zinc chloride titre; the calculation uses the mean of all three titres.",
+    },
+    {
+        "name": "V",
+        "label": "Average zinc chloride volume (V)",
+        "type": "decimal",
+        "unit": "mL",
+        "required": False,
+        "min_value": "0",
+        "max_value": "20",
+        "help_text": "Automatically calculated as (V₁ + V₂ + V₃) / 3.",
     },
     {
         "name": "E",
@@ -108,6 +138,28 @@ class Command(BaseCommand):
                 f"with {inputs_count} ChemicalAnalysisInput rows."
             )
         )
+
+        # Existing versions can have stale related input rows (for example a
+        # single V field), so keep them aligned with this formula definition.
+        for position, definition in enumerate(KS85_INPUTS_STRUCTURE):
+            ChemicalAnalysisInput.objects.update_or_create(
+                method=method,
+                name=definition["name"],
+                defaults={
+                    "label": definition["label"],
+                    "input_type": definition.get("type", "decimal"),
+                    "unit": definition.get("unit", ""),
+                    "help_text": definition.get("help_text", ""),
+                    "required": definition.get("required", True),
+                    "min_value": definition.get("min_value"),
+                    "max_value": definition.get("max_value"),
+                    "uses_standardization": definition.get("uses_standardization", False),
+                    "standardization_value": definition.get("standardization_value", ""),
+                    "position": position,
+                },
+            )
+        configured_names = [item["name"] for item in KS85_INPUTS_STRUCTURE]
+        ChemicalAnalysisInput.objects.filter(method=method).exclude(name__in=configured_names).delete()
 
         # Ensure N1 input has uses_standardization=True in the DB
         n1_input = ChemicalAnalysisInput.objects.filter(method=method, name="N1").first()

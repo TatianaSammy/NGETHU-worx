@@ -39,11 +39,11 @@
     ====================================================== -->
     <div class="d-flex gap-2 flex-wrap">
 
-        <button class="btn btn-sm btn-primary js-action"
+        {% if ui_permissions.can_create %}<button class="btn btn-sm btn-primary js-action"
                 data-action="create"
                 data-model="{{ meta.key }}">
             ➕ Add
-        </button>
+        </button>{% endif %}
 
         {% if object %}
 
@@ -54,19 +54,19 @@
             👁 View
         </button>
 
-        <button class="btn btn-sm btn-outline-warning js-action"
+        {% if ui_permissions.can_update %}<button class="btn btn-sm btn-outline-warning js-action"
                 data-action="update"
                 data-id="{{ object.pk }}"
                 data-model="{{ meta.key }}">
             ✏ Edit
-        </button>
+        </button>{% endif %}
 
-        <button class="btn btn-sm btn-outline-danger js-action"
+        {% if ui_permissions.can_delete %}<button class="btn btn-sm btn-outline-danger js-action"
                 data-action="delete"
                 data-id="{{ object.pk }}"
                 data-model="{{ meta.key }}">
             🗑 Delete
-        </button>
+        </button>{% endif %}
 
         {% endif %}
 
@@ -75,7 +75,7 @@
             🖨
         </button>
 
-        {% if export_enabled %}
+        {% if export_enabled and ui_permissions.can_export %}
         <button class="btn btn-sm btn-success js-action"
                 data-action="export"
                 data-id="{{ object.pk }}"
@@ -106,12 +106,12 @@
     <div class="card-header d-flex justify-content-between align-items-center">
         <span>Main Fields</span>
 
-        <button type="button"
+        {% if ui_permissions.can_update %}<button type="button"
                 class="btn btn-sm btn-primary js-action"
                 data-action="save-all"
                 data-model="{{ meta.key }}">
             💾 Save
-        </button>
+        </button>{% endif %}
     </div>
 
     <div class="table-responsive">

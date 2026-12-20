@@ -28,36 +28,20 @@
     padding-inline: var(--space-6);
 
     background:
-        linear-gradient(
-            180deg,
-            rgba(255, 255, 255, 0.04) 0%,
-            transparent 100%
-        ),
-        var(--topbar-bg, var(--sidebar-bg, var(--theme-surface-strong)));
+        linear-gradient(135deg, var(--topbar-bg, #e8eef5) 0%, var(--topbar-bg-end, var(--topbar-bg, #f0f4f9)) 100%);
 
-    border-bottom: 1px solid var(--theme-border);
-
-    backdrop-filter:
-        blur(20px)
-        saturate(180%);
-
-    -webkit-backdrop-filter:
-        blur(20px)
-        saturate(180%);
+    border-bottom: 1.5px solid color-mix(in srgb, var(--chrome-accent, var(--theme-accent)) 22%, var(--topbar-border, var(--theme-border)));
 
     box-shadow:
-        0 4px 24px -2px rgba(0, 0, 0, 0.28),
-        inset 0 1px 0 rgba(255, 255, 255, 0.06);
+        0 4px 16px -4px rgba(2, 10, 24, 0.16),
+        inset 0 -1px 0 color-mix(in srgb, var(--chrome-accent, var(--theme-accent)) 14%, transparent);
 
     isolation: isolate;
 
     overflow: hidden;
 
-    transform: translateZ(0);
-
     transition:
         height var(--t-med) var(--ease-fluid),
-        backdrop-filter var(--t-med) var(--ease-fluid),
         box-shadow var(--t-med) var(--ease-fluid);
 }
 
@@ -80,23 +64,14 @@ body.sidebar-open .topbar {
 .topbar.scrolled {
     height: 54px;
 
-    backdrop-filter:
-        blur(28px)
-        saturate(220%)
-        brightness(1.08);
-
-    -webkit-backdrop-filter:
-        blur(28px)
-        saturate(220%)
-        brightness(1.08);
-
     box-shadow:
-        0 16px 48px rgba(0,0,0,.26);
+        0 10px 28px -6px rgba(2, 10, 24, 0.24),
+        inset 0 -1px 0 color-mix(in srgb, var(--chrome-accent, var(--theme-accent)) 28%, transparent);
 }
 
 /* =========================================================
-   VISUAL FX
-========================================================= */
+   VISUAL FX (LIGHTWEIGHT & COMPOSITOR-SAFE)
+   ========================================================= */
 
 .topbar::before {
     content: "";
@@ -108,26 +83,15 @@ body.sidebar-open .topbar {
 
     background:
         radial-gradient(
-            circle at 15% 40%,
-            var(--nebula-1),
-            transparent 45%
+            520px circle at 10% 0%,
+            color-mix(in srgb, var(--chrome-accent, var(--theme-accent)) 12%, transparent),
+            transparent 62%
         ),
-
         radial-gradient(
-            circle at 82% 30%,
-            var(--nebula-2),
-            transparent 45%
-        ),
-
-        radial-gradient(
-            circle at 60% 90%,
-            var(--nebula-3),
-            transparent 55%
+            420px circle at 92% 100%,
+            color-mix(in srgb, var(--chrome-accent, var(--theme-accent)) 8%, transparent),
+            transparent 60%
         );
-
-    filter: blur(20px);
-
-    opacity: .55;
 
     z-index: 0;
 }
@@ -136,40 +100,21 @@ body.sidebar-open .topbar {
     content: "";
 
     position: absolute;
-    inset: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
 
     pointer-events: none;
 
-    background:
-        linear-gradient(
-            110deg,
-            transparent 25%,
-            var(--theme-accent-soft),
-            transparent 75%
-        );
+    background: linear-gradient(
+        90deg,
+        color-mix(in srgb, var(--chrome-accent, var(--theme-accent)) 65%, transparent) 0%,
+        color-mix(in srgb, var(--chrome-accent, var(--theme-accent)) 18%, transparent) 55%,
+        transparent 100%
+    );
 
-    transform: translateX(-120%);
-
-    animation: headerSweep 22s linear infinite;
-
-    z-index: 0;
-}
-
-@keyframes headerSweep {
-
-    0% {
-        transform: translateX(-120%);
-        opacity: 0;
-    }
-
-    40% {
-        opacity: .25;
-    }
-
-    100% {
-        transform: translateX(120%);
-        opacity: 0;
-    }
+    z-index: 1;
 }
 
 /* =========================================================

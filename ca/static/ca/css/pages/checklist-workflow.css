@@ -1,0 +1,290 @@
+/* Compact the batch receipt checklist without changing other workflow forms. */
+.ca-workflow-task--checklist {
+    gap: 6px;
+}
+
+.ca-workflow-task--checklist .ca-form-hero {
+    gap: 6px 14px;
+    margin: 0;
+    padding: 8px 12px 7px;
+    border-radius: 12px;
+}
+
+.ca-workflow-task--checklist .ca-form-hero__identity {
+    gap: 10px;
+}
+
+.ca-workflow-task--checklist .ca-form-orbit {
+    width: 34px;
+    height: 34px;
+    flex-basis: 34px;
+    border-radius: 10px;
+    font-size: .9rem;
+}
+
+.ca-workflow-task--checklist .ca-form-eyebrow {
+    margin-bottom: 2px;
+    font-size: .58rem;
+}
+
+.ca-workflow-task--checklist .ca-form-hero h1 {
+    font-size: clamp(1.05rem, 1.45vw, 1.35rem);
+}
+
+.ca-workflow-task--checklist .ca-form-subtitle {
+    margin-top: 2px;
+    font-size: .68rem;
+}
+
+.ca-workflow-task--checklist .ca-form-utility {
+    padding: 6px 9px;
+    font-size: .68rem;
+}
+
+.ca-workflow-task--checklist .ca-form-context {
+    gap: 4px;
+    padding-top: 5px;
+}
+
+.ca-workflow-task--checklist .ca-context-chip {
+    min-height: 22px;
+    padding: 2px 7px;
+    font-size: .61rem;
+}
+
+.ca-workflow-task--checklist .ca-advanced-form-panel__header {
+    gap: 9px;
+    padding: 7px 12px;
+}
+
+.ca-workflow-task--checklist .ca-advanced-form-panel__mark {
+    width: 30px;
+    height: 30px;
+    flex-basis: 30px;
+    border-radius: 9px;
+}
+
+.ca-workflow-task--checklist .ca-advanced-form-panel__header .ca-form-eyebrow {
+    margin-bottom: 1px;
+}
+
+.ca-workflow-task--checklist .ca-advanced-form-panel__header h2 {
+    font-size: .9rem;
+}
+
+.ca-workflow-task--checklist .ca-advanced-form-panel__header p:last-child {
+    margin-top: 2px;
+    font-size: .66rem;
+    line-height: 1.25;
+}
+
+.ca-workflow-task--checklist .ca-advanced-form-panel > .ca-form-context {
+    gap: 4px;
+    padding: 5px 10px;
+    border-top: 0;
+}
+
+.ca-workflow-task--checklist .ca-advanced-form {
+    padding: 5px 10px 0;
+}
+
+.ca-workflow-task--checklist .ca-form-sections {
+    gap: 5px;
+}
+
+.ca-workflow-task--checklist .ca-form-section__heading {
+    gap: 8px;
+    padding: 5px 9px;
+}
+
+.ca-workflow-task--checklist .ca-form-section__icon {
+    width: 24px;
+    height: 24px;
+    flex-basis: 24px;
+    border-radius: 7px;
+    font-size: .68rem;
+}
+
+.ca-workflow-task--checklist .ca-form-section__heading h3 {
+    font-size: .74rem;
+}
+
+.ca-workflow-task--checklist .ca-form-section__heading p {
+    margin-top: 1px;
+    font-size: .62rem;
+    line-height: 1.25;
+}
+
+.ca-workflow-task--checklist .ca-recv-checklist {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 6px;
+    margin: 0;
+    padding: 5px;
+}
+
+.ca-workflow-task--checklist .ca-recv-check-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px;
+    min-height: 46px;
+    padding: 5px 7px;
+    border-radius: 9px;
+}
+
+.ca-workflow-task--checklist .ca-recv-check-main {
+    align-items: center;
+    gap: 7px;
+}
+
+.ca-workflow-task--checklist .ca-recv-check-num {
+    width: 23px;
+    height: 23px;
+    flex-basis: 23px;
+    border-radius: 7px;
+    font-size: .66rem;
+}
+
+.ca-workflow-task--checklist .ca-recv-check-label {
+    font-size: .7rem;
+    line-height: 1.22;
+}
+
+.ca-workflow-task--checklist .ca-recv-check-options {
+    gap: 4px;
+    padding: 0;
+    border: 0;
+}
+
+.ca-workflow-task--checklist .ca-recv-check-pill {
+    gap: 5px;
+    padding: 4px 6px;
+    border-radius: 7px;
+    font-size: .67rem;
+}
+
+.ca-workflow-task--checklist .ca-recv-check-box {
+    width: 14px;
+    height: 14px;
+    font-size: .61rem;
+}
+
+.ca-workflow-task--checklist .ca-advanced-form__footer {
+    gap: 8px;
+    margin-top: 5px;
+    padding: 6px 2px 7px;
+}
+
+.ca-workflow-task--checklist .ca-advanced-form__footer > span {
+    font-size: .6rem;
+}
+
+.ca-workflow-task--checklist .ca-form-actions {
+    gap: 5px;
+}
+
+.ca-workflow-task--checklist .ca-form-button {
+    min-height: 31px;
+    gap: 5px;
+    padding: 5px 9px;
+    border-radius: 8px;
+    font-size: .66rem;
+}
+
+@media (max-width: 920px) {
+    .ca-workflow-task--checklist .ca-recv-checklist {
+        grid-template-columns: 1fr;
+    }
+
+    .ca-workflow-task--checklist .ca-recv-check-row {
+        min-height: 44px;
+    }
+}
+
+@media (max-width: 620px) {
+    .ca-workflow-task--checklist .ca-form-hero {
+        grid-template-columns: minmax(0, 1fr) auto;
+        padding: 7px 9px;
+    }
+
+    .ca-workflow-task--checklist .ca-form-utility {
+        grid-column: 2;
+        grid-row: 1;
+    }
+
+    .ca-workflow-task--checklist .ca-form-context {
+        grid-column: 1 / -1;
+    }
+
+    .ca-workflow-task--checklist .ca-recv-check-row {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 5px;
+    }
+
+    .ca-workflow-task--checklist .ca-recv-check-options {
+        justify-content: flex-start;
+    }
+
+    .ca-workflow-task--checklist .ca-advanced-form__footer {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .ca-workflow-task--checklist .ca-form-actions {
+        width: 100%;
+    }
+
+    .ca-workflow-task--checklist .ca-form-actions > * {
+        flex: 1;
+    }
+}
+
+@media (min-width: 921px) and (max-height: 800px) {
+    .ca-workflow-task--checklist .ca-form-hero {
+        gap: 4px 10px;
+        padding: 5px 10px;
+    }
+
+    .ca-workflow-task--checklist .ca-form-orbit {
+        width: 29px;
+        height: 29px;
+        flex-basis: 29px;
+    }
+
+    .ca-workflow-task--checklist .ca-advanced-form-panel__header {
+        padding: 5px 10px;
+    }
+
+    .ca-workflow-task--checklist .ca-advanced-form-panel__mark {
+        width: 26px;
+        height: 26px;
+        flex-basis: 26px;
+    }
+
+    .ca-workflow-task--checklist .ca-advanced-form-panel > .ca-form-context {
+        padding: 3px 8px;
+    }
+
+    .ca-workflow-task--checklist .ca-advanced-form {
+        padding: 3px 8px 0;
+    }
+
+    .ca-workflow-task--checklist .ca-form-section__heading {
+        padding: 3px 8px;
+    }
+
+    .ca-workflow-task--checklist .ca-recv-checklist {
+        gap: 3px 5px;
+        padding: 4px;
+    }
+
+    .ca-workflow-task--checklist .ca-recv-check-row {
+        min-height: 42px;
+        padding: 4px 6px;
+    }
+
+    .ca-workflow-task--checklist .ca-advanced-form__footer {
+        margin-top: 3px;
+        padding: 4px 1px 5px;
+    }
+}

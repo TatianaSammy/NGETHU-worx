@@ -27,10 +27,10 @@
             engine_mode: "offline_espeak",
             language: "en-gb",
             voice_gender: "female",
-            voice_variant: "f3",
+            voice_variant: "f5",
             browser_voice_name: "",
-            speech_rate: 0.88,
-            speech_pitch: 0.96,
+            speech_rate: 0.94,
+            speech_pitch: 1.2,
             volume: 1.0,
             play_chime: true,
             speech_prefix: ""
@@ -152,12 +152,13 @@
                 const urgency = ["expired", "almost-expiring", "average", "new"].includes(alert.urgency) ? alert.urgency : "average";
                 const url = this.safeUrl(alert.url);
                 const canAck = Boolean(alert.can_acknowledge) && !alert.acknowledged;
+                const canOpen = alert.can_open !== false && Boolean(url);
                 const ack = canAck
-                    ? `<button type="button" class="notification-ack" data-notification-ack="${this.escape(alert.id)}" data-notification-open="${this.escape(url)}">Acknowledge</button>`
+                    ? `<button type="button" class="notification-ack" data-notification-ack="${this.escape(alert.id)}" data-notification-open="${this.escape(canOpen ? url : "")}">Acknowledge</button>`
                     : "";
-                const open = url && !canAck
+                const open = canOpen && (!canAck || alert.workflow_alert_type === "ca_analysis_assignment")
                     ? `<a class="notification-open" href="${this.escape(url)}">${alert.type === "ca_assignment_pending" ? "Assign analyst" : "Open"}</a>`
-                    : "";
+                    : (alert.can_open === false ? `<span class="notification-readonly-badge" style="font-size:11px;font-weight:600;color:#64748b;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:4px;padding:3px 7px;">Assigned analyst only</span>` : "");
                 const voiceUrl = alert.voice_url || "";
                 const profile = alert.voice_profile
                     ? `<span class="notification-voice-profile">VoiceOver · ${this.escape(alert.voice_profile)}</span>`

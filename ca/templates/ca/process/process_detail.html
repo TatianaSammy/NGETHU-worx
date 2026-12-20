@@ -408,7 +408,7 @@
 
                     <td>
                         {% if result.value is not None %}
-                            {{ result.value }}
+                            {{ result.value|floatformat:2 }}
                         {% elif result.textual_result %}
                             {{ result.textual_result }}
                         {% else %}

@@ -289,8 +289,8 @@ class ChemicalAlertsService:
                         "type": "ca_assignment_pending",
                         "title": "Analysis request needs an analyst",
                         "message": (
-                            f"Assign an analyst to {batch.chemical.name} "
-                            f"batch {batch.batch_number}."
+                            f"Assign an eligible Laboratory analyst rostered on the active "
+                            f"Shift Control shift to {batch.chemical.name} batch {batch.batch_number}."
                         ),
                         "priority": "medium",
                         "severity": "medium",
@@ -383,7 +383,7 @@ class ChemicalAlertsService:
                     "db_id": test.pk,
                     "type": "ca_out_of_spec",
                     "title": f"Test Failed: {chem_name} ({batch_no})",
-                    "message": f"Parameter out-of-spec: value={test.value or test.textual_result}. Auto remark: {test.auto_remark or 'Nonconformity'}",
+                    "message": f"Parameter out-of-spec: value={test.display_value}. Auto remark: {test.auto_remark or 'Nonconformity'}",
                     "priority": "high",
                     "severity": "high",
                     "timestamp": test.tested_at or now,
@@ -442,7 +442,6 @@ class ChemicalAlertsService:
             ).exclude(
                 Q(
                     alert_type__in=(
-                        "ca_analysis_assignment",
                         "ca_assignment_pending",
                         "ca_assignment_escalation",
                     ),
@@ -469,17 +468,37 @@ class ChemicalAlertsService:
 
             for item in workflow_qs[:limit]:
                 batch = item.batch
-                if not is_superuser and batch and batch.treatment_plant_id != getattr(plant, "pk", None):
+                if not is_superuser and batch and (
+                    batch.treatment_plant_id != getattr(plant, "pk", None)
+                    or batch.treatment_plant_id != getattr(user, "assigned_treatment_plant_id", None)
+                ):
                     continue
-                assigned_analyst_ack = bool(
-                    item.alert_type == "ca_analysis_assignment"
-                    and item.analysis_request_id
-                    and item.analysis_request.is_assigned_analyst(user)
-                )
-                can_acknowledge = assigned_analyst_ack or bool(
-                    item.alert_type == "ca_inspection_committee_receipt"
-                    and is_committee_member
-                )
+                if item.alert_type == "ca_analysis_assignment":
+                    if (
+                        not item.analysis_request_id
+                        or item.analysis_request.status in {
+                            ChemicalAnalysisRequest.Status.COMPLETED,
+                            ChemicalAnalysisRequest.Status.CANCELLED,
+                        }
+                    ):
+                        continue
+                    is_assigned_analyst = bool(
+                        item.analysis_request.is_assigned_analyst(user)
+                    )
+                    can_acknowledge = is_assigned_analyst
+                    can_open = is_assigned_analyst
+                    item_url = (
+                        item.url or f"/ca/notifications/workflow/{item.pk}/open/"
+                        if can_open
+                        else ""
+                    )
+                else:
+                    can_acknowledge = bool(
+                        item.alert_type == "ca_inspection_committee_receipt"
+                        and is_committee_member
+                    )
+                    can_open = True
+                    item_url = item.url
                 alerts_list.append({
                     "id": f"ca_workflow_alert_{item.pk}",
                     "db_id": item.pk,
@@ -493,8 +512,9 @@ class ChemicalAlertsService:
                     "time_ago": ChemicalAlertsService._time_ago(item.created_at, now),
                     "acknowledged": False,
                     "can_acknowledge": can_acknowledge,
+                    "can_open": can_open,
                     "source": "ca_workflow",
-                    "url": item.url,
+                    "url": item_url,
                 })
         except Exception as e:
             logger.warning("Error querying persistent CA workflow notifications: %s", e)
@@ -706,21 +726,23 @@ class ChemicalAlertsService:
                     if item.batch_id and item.batch.treatment_plant_id != getattr(user, "assigned_treatment_plant_id", None):
                         return {"success": False, "error": "Notification not found."}
                 if item.alert_type == "ca_analysis_assignment":
-                    request = item.analysis_request
-                    if request is None or not request.is_assigned_analyst(user):
-                        return {"success": False, "error": "Notification not found."}
+                    analysis_request = item.analysis_request
+                    if analysis_request is None or not analysis_request.is_assigned_analyst(user):
+                        return {"success": False, "error": "Only the assigned or reassigned analyst may open or acknowledge this notification."}
                     assignment_alerts = ChemicalWorkflowAlert.objects.filter(
-                        analysis_request=request,
+                        analysis_request=analysis_request,
                         alert_type="ca_analysis_assignment",
                         dedupe_key=item.dedupe_key,
                         acknowledged_at__isnull=True,
                     )
                     for assignment_alert in assignment_alerts.iterator():
                         assignment_alert.acknowledge(actor=user)
+                    from ca.services.workflow_notifications import analyst_target_url_for_request
+
                     return {
                         "success": True,
                         "message": "Assignment acknowledged.",
-                        "redirect_url": item.url,
+                        "redirect_url": analyst_target_url_for_request(analysis_request, user=user),
                     }
                 item.acknowledge(actor=user, request=request)
                 return {"success": True, "message": "Workflow notification acknowledged."}

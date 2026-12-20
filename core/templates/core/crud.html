@@ -3,9 +3,9 @@
 
 {% block title %}
 {% if view_type == 'list' %}
-    {{ model._meta.verbose_name_plural }}
+    {{ model_label_plural|default:"Records" }}
 {% elif view_type == 'form' %}
-    {% if obj %}Edit {{ model._meta.verbose_name }}{% else %}Add {{ model._meta.verbose_name }}{% endif %}
+    {% if obj %}Edit {{ model_label|default:"Record" }}{% else %}Add {{ model_label|default:"Record" }}{% endif %}
 {% elif view_type == 'detail' %}
     {{ obj }} Details
 {% elif view_type == 'delete' %}
@@ -32,9 +32,9 @@ tr:hover { background-color:#f1f1f1; }
 {% block content %}
 {% if view_type == 'list' %}
 <div class="sticky-action-bar d-flex justify-content-between align-items-center p-2">
-    <input type="text" id="search-input" class="form-control form-control-sm" placeholder="🔍 Search {{ model._meta.verbose_name_plural|lower }}">
+    <input type="text" id="search-input" class="form-control form-control-sm" placeholder="🔍 Search {{ model_label_plural|default:'records'|lower }}">
     <div class="d-flex align-items-center gap-1">
-        {% if bulk_actions %}
+        {% if bulk_actions and ui_permissions.can_delete %}
         <div class="btn-group">
             <button class="btn btn-sm btn-secondary dropdown-toggle" data-bs-toggle="dropdown">Bulk Actions</button>
             <ul class="dropdown-menu dropdown-menu-end shadow-sm">
@@ -50,7 +50,7 @@ tr:hover { background-color:#f1f1f1; }
             </ul>
         </div>
         {% endif %}
-        <div class="btn-group">
+        {% if ui_permissions.can_export %}<div class="btn-group">
             <button class="btn btn-sm btn-dark dropdown-toggle" data-bs-toggle="dropdown">Export</button>
             <ul class="dropdown-menu dropdown-menu-end shadow-sm">
                 <li><a class="dropdown-item export-link" data-type="csv" href="#">📄 CSV</a></li>
@@ -58,8 +58,8 @@ tr:hover { background-color:#f1f1f1; }
                 <li><a class="dropdown-item export-link" data-type="docx" href="#">📝 Word</a></li>
                 <li><a class="dropdown-item export-link" data-type="pdf" href="#">📕 PDF</a></li>
             </ul>
-        </div>
-        <button id="add-btn" class="btn btn-primary fw-bold p-1 ms-2">+</button>
+        </div>{% endif %}
+        {% if ui_permissions.can_create %}<button id="add-btn" class="btn btn-primary fw-bold p-1 ms-2">+</button>{% endif %}
         <button id="print-btn" class="btn btn-sm btn-outline-dark ms-1">🖨 Print</button>
     </div>
 </div>
@@ -70,7 +70,7 @@ tr:hover { background-color:#f1f1f1; }
 </form>
 
 <div class="table-container">
-    {% with fields=table_fields|default:model._meta.fields %}
+    {% with fields=table_fields|default:fields %}
     <table id="dynamic-table" class="table table-striped table-hover">
         <thead>
             <tr>
@@ -91,7 +91,7 @@ tr:hover { background-color:#f1f1f1; }
                 <td class="drill-toggle" data-parent="{{ obj.pk }}"></td>
                 {% for field in fields %}
                     <td class="editable"
-                        {% if enable_inline_edit %}
+                        {% if enable_inline_edit and ui_permissions.can_update %}
                         contenteditable="true"
                         hx-post="{% url 'inline_edit' obj.pk %}"
                         hx-trigger="blur"
@@ -103,21 +103,21 @@ tr:hover { background-color:#f1f1f1; }
                     </td>
                 {% endfor %}
                 <td class="text-end">
-                    <button class="btn btn-sm btn-primary"
+                    {% if ui_permissions.can_update %}<button class="btn btn-sm btn-primary"
                             hx-get="{% url edit_url_name obj.pk %}"
                             hx-target="#crud-modal-body"
                             hx-trigger="click"
                             hx-swap="innerHTML">
                         Edit
-                    </button>
-                    <button class="btn btn-sm btn-danger"
+                    </button>{% endif %}
+                    {% if ui_permissions.can_delete %}<button class="btn btn-sm btn-danger"
                             hx-post="{% url delete_url_name obj.pk %}"
                             hx-trigger="click"
                             hx-confirm="Delete this item?"
                             hx-swap="none"
                             hx-on="htmx:afterRequest: this.closest('tr').remove()">
                         Delete
-                    </button>
+                    </button>{% endif %}
                     <button class="btn btn-sm btn-outline-primary"
                             hx-get="{% url detail_url_name obj.pk %}"
                             hx-target="#crud-modal-body"

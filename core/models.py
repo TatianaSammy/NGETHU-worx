@@ -332,15 +332,23 @@ def audit_delete(sender, instance, **kwargs):
 @receiver(user_logged_in)
 def track_login(sender, request, user, **kwargs):
     # Track each login for administration without imposing a device/session cap.
+    session = getattr(request, "session", None)
+    session_key = getattr(session, "session_key", None)
+    if not session_key:
+        return
     UserSession.objects.update_or_create(
-        session_key=request.session.session_key,
+        session_key=session_key,
         defaults={"user": user, "terminated": False},
     )
 
 
 @receiver(user_logged_out)
 def track_logout(sender, request, user, **kwargs):
-    UserSession.objects.filter(user=user, session_key=request.session.session_key).update(terminated=True)
+    session = getattr(request, "session", None)
+    session_key = getattr(session, "session_key", None)
+    if not session_key:
+        return
+    UserSession.objects.filter(user=user, session_key=session_key).update(terminated=True)
 
 
 # -------------------------------

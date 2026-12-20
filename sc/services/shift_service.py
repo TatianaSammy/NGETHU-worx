@@ -83,6 +83,42 @@ def ensure_default_shifts(plant: TreatmentPlant) -> List[Shift]:
     return created_shifts
 
 
+def get_active_shift_for_plant(treatment_plant_id, *, section_id=None, now=None):
+    """Resolve the real active SC shift for a plant and optional section.
+
+    Dashboard presentation may fall back to a configured shift when the
+    schedule has a gap. Assignment decisions use only a shift active now.
+    """
+    if not treatment_plant_id:
+        return None
+
+    now = now or timezone.now()
+    if timezone.is_naive(now):
+        now = timezone.make_aware(now)
+    now = timezone.localtime(now)
+    shifts = Shift.objects.filter(
+        treatment_plant_id=treatment_plant_id,
+        is_deleted=False,
+    )
+    if section_id:
+        # Restrict before resolving by time. Plants can have overlapping or
+        # plant-wide shifts; selecting the first plant shift and checking its
+        # section afterward can hide the active Laboratory shift entirely.
+        shifts = shifts.filter(
+            section_requirements__section_id=section_id,
+            section_requirements__section__is_active=True,
+        ).distinct()
+
+    current_time = now.time()
+    for shift in shifts.order_by("start_time", "pk"):
+        if shift.is_overnight:
+            if current_time >= shift.start_time or current_time < shift.end_time:
+                return shift
+        elif shift.start_time <= current_time < shift.end_time:
+            return shift
+    return None
+
+
 def get_next_shift(current_shift: Shift, plant: TreatmentPlant, section_id=None) -> Optional[Shift]:
     """
     Finds the next shift following the current shift in rotation.
@@ -155,6 +191,7 @@ def get_current_shift_data(user, request=None) -> Dict[str, Any]:
         return {
             "plant": None,
             "current_shift": None,
+            "active_shift": None,
             "next_shift": None,
             "supervisor": None,
             "is_handover_window_active": False,
@@ -173,9 +210,12 @@ def get_current_shift_data(user, request=None) -> Dict[str, Any]:
 
     # 3. Get current shift
     now = timezone.localtime()
-    current_shift = Shift.get_shift_for_time(now, treatment_plant=plant)
-    if not is_superuser and current_shift not in shifts:
-        current_shift = None
+    active_shift = get_active_shift_for_plant(
+        plant.pk,
+        section_id=None if is_superuser else section_id,
+        now=now,
+    )
+    current_shift = active_shift
     if not current_shift and shifts:
         current_shift = shifts[0]
 
@@ -248,6 +288,7 @@ def get_current_shift_data(user, request=None) -> Dict[str, Any]:
     return {
         "plant": plant,
         "current_shift": current_shift,
+        "active_shift": active_shift,
         "next_shift": next_shift,
         "supervisor": supervisor,
         "is_handover_window_active": is_window_active,

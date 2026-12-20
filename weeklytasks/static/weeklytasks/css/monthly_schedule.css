@@ -66,9 +66,47 @@ body:has(.weekly-schedule-dashboard) .app-content {
 .weekly-schedule-dashboard .sc-assignment-filters {
   display: flex;
   flex-wrap: wrap;
-  align-items: end;
+  align-items: flex-end;
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.weekly-schedule-dashboard .weekly-filter-toggle {
+  display: inline-flex;
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--weekly-line);
+  border-radius: 7px;
+  background: var(--weekly-panel);
+  color: var(--weekly-accent);
+  font-size: .72rem;
+  cursor: pointer;
+  transition: background .15s ease, color .15s ease, transform .15s ease;
+}
+
+.weekly-schedule-dashboard .weekly-filter-toggle:hover,
+.weekly-schedule-dashboard .weekly-filter-toggle[aria-expanded="true"] {
+  border-color: var(--weekly-accent);
+  background: var(--weekly-accent);
+  color: var(--theme-on-accent, #fff);
+}
+
+.weekly-schedule-dashboard .weekly-filter-controls {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: flex-end;
   justify-content: flex-end;
   gap: 6px;
+  min-width: 0;
+}
+
+.weekly-schedule-dashboard .weekly-filter-controls[hidden] {
+  display: none !important;
 }
 
 .weekly-schedule-dashboard .sc-assignment-filters label {
@@ -507,9 +545,9 @@ body:has(.weekly-schedule-dashboard) .app-content {
 .weekly-analytics-row .ops-chart-box{height:235px}
 .weekly-analytics-row .ops-panel{border-radius:15px}
 
-.weekly-assignment-dialog { width: min(460px,calc(100vw - 28px)); padding: 0; border: 1px solid var(--weekly-line); border-radius: 16px; background: var(--weekly-panel); color: var(--weekly-ink); box-shadow: 0 25px 80px rgba(4,18,31,.28); }
+.weekly-assignment-dialog { box-sizing: border-box; width: min(460px,calc(100vw - 28px)); height: min(680px,calc(100dvh - 40px)); max-height: calc(100dvh - 40px); overflow: hidden; padding: 0; border: 1px solid var(--weekly-line); border-radius: 16px; background: var(--weekly-panel); color: var(--weekly-ink); box-shadow: 0 25px 80px rgba(4,18,31,.28); }
 .weekly-assignment-dialog::backdrop { background: rgba(5,17,29,.55); backdrop-filter: blur(4px); }
-.weekly-assignment-dialog form { display: grid; gap: 13px; padding: 20px; }
+.weekly-assignment-dialog form { box-sizing: border-box; display: grid; grid-template-rows: auto auto minmax(0,1fr) auto auto; gap: 13px; width: 100%; height: 100%; min-height: 0; overflow: hidden; padding: 20px; }
 .weekly-assignment-dialog header { display: flex; justify-content: space-between; gap: 18px; padding-bottom: 12px; border-bottom: 1px solid var(--weekly-line); }
 .weekly-assignment-dialog h2 { margin: 5px 0; color: var(--weekly-ink); font-size: 1.1rem; }
 .weekly-assignment-dialog p,.weekly-assignment-dialog label { color: var(--weekly-muted); font-size: .74rem; }
@@ -518,9 +556,24 @@ body:has(.weekly-schedule-dashboard) .app-content {
 .weekly-assignment-dialog header button,.weekly-assignment-dialog footer button { min-height: 36px; padding: 0 12px; border: 1px solid var(--weekly-line); border-radius: 8px; background: var(--weekly-soft); color: var(--weekly-ink); cursor: pointer; }
 .weekly-assignment-dialog footer { display: flex; justify-content: flex-end; gap: 8px; }
 .weekly-assignment-dialog footer button[type="submit"] { border-color: var(--weekly-accent); background: var(--weekly-accent); color: var(--theme-on-accent,#fff); }
+.weekly-assignment-window { display: grid; gap: 4px; padding: 12px; border: 1px solid var(--weekly-line); border-radius: 10px; background: var(--weekly-soft); }
+.weekly-assignment-window > span { color: var(--weekly-muted); font-size: .68rem; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.weekly-assignment-window > strong { color: var(--weekly-ink); font-size: .9rem; }
+.weekly-assignment-window > small { color: var(--weekly-muted); font-size: .7rem; line-height: 1.45; }
+.weekly-assignment-people { display: grid; grid-template-rows: auto minmax(0,1fr); gap: 8px; min-height: 0; overflow: hidden; }
+.weekly-assignment-people-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--weekly-ink); font-size: .75rem; }
+.weekly-assignment-people-heading span { color: var(--weekly-muted); font-size: .67rem; font-weight: 700; }
+.weekly-assignment-people-list { display: grid; align-content: start; gap: 6px; min-height: 0; max-height: none; overflow-x: hidden; overflow-y: auto; padding: 2px; scrollbar-width: thin; }
+.weekly-assignment-person { display: grid; grid-template-columns: 18px minmax(0, 1fr) minmax(130px, 180px); align-items: center; gap: 9px; min-height: 42px; padding: 6px 9px; border: 1px solid var(--weekly-line); border-radius: 9px; background: var(--weekly-soft); cursor: pointer; }
+.weekly-assignment-person.is-selected { border-color: var(--weekly-accent); background: color-mix(in srgb, var(--weekly-accent) 9%, var(--weekly-panel)); }
+.weekly-assignment-person > input { width: 16px; height: 16px; margin: 0; accent-color: var(--weekly-accent); }
+.weekly-assignment-person-name { overflow: hidden; color: var(--weekly-ink); font-size: .75rem; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
+.weekly-assignment-person select { min-width: 0; min-height: 32px; padding: 0 7px; font-size: .68rem; }
+.weekly-assignment-empty { margin: 0; padding: 12px; border: 1px dashed var(--weekly-line); border-radius: 8px; color: var(--weekly-muted); font-size: .73rem; }
 .weekly-action-toast { position: fixed; z-index: 1200; right: 22px; bottom: 22px; max-width: min(420px,calc(100vw - 32px)); padding: 12px 16px; border: 1px solid var(--weekly-line); border-radius: 11px; background: var(--weekly-panel); color: var(--weekly-ink); box-shadow: 0 14px 38px rgba(7,22,36,.2); opacity: 0; pointer-events: none; transform: translateY(12px); transition: .2s ease; }
 .weekly-action-toast.is-visible { opacity: 1; transform: translateY(0); }
 .weekly-action-toast[data-state="success"] { border-color: #71caa8; }
 .weekly-action-toast[data-state="error"] { border-color: #e38a8a; color: #b42318; }
 .weekly-schedule-dashboard.is-compact .weekly-schedule-matrix th,.weekly-schedule-dashboard.is-compact .weekly-schedule-matrix td { padding-top: 5px; padding-bottom: 5px; }
 .weekly-schedule-dashboard :is(button,select,input,a,.weekly-assignee):focus-visible { outline: 2px solid var(--weekly-accent); outline-offset: 2px; }
+@media (max-width: 520px) { .weekly-assignment-person { grid-template-columns: 18px minmax(0,1fr); } .weekly-assignment-person select { grid-column: 2; width: 100%; } }

@@ -39,7 +39,7 @@ class DashboardView(WanjalaMixin, View):
         entries = self.get_entries()
 
         return {
-            "app_groups": registry.sidebar(self.app_label),
+            "app_groups": registry.sidebar(self.app_label, request=self.request),
             "app": {
                 "name": self.app_label,
                 "label": "Dashboard",

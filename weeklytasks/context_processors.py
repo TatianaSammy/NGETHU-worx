@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from django.utils import timezone
 
-from .models import DailyTaskAssignment, WeeklyDutyTask
-
-
-WATER_TREATMENT_CHEMICAL_ANALYSIS = "Water Treatment Chemical Analysis"
+from .models import WeeklyDutyTask
+from .services.chemical_analysis import (
+    WATER_TREATMENT_CHEMICAL_ANALYSIS,
+    current_chemical_analysis_task_assignments,
+)
 
 
 def water_treatment_chemical_analysis_context(request):
@@ -25,22 +26,25 @@ def water_treatment_chemical_analysis_context(request):
         "assigned_treatment_plant_id",
         None,
     )
-    section_id = getattr(
-        user,
-        "section_id",
-        None,
-    )
-
-    if not treatment_plant_id or not section_id:
+    if not treatment_plant_id:
         return context
+
+    from ca.analyst_eligibility import current_laboratory_roster_context
+
+    now = timezone.localtime()
+    laboratory_section, active_shift, roster_date = current_laboratory_roster_context(
+        treatment_plant_id=treatment_plant_id,
+        now=now,
+    )
+    if laboratory_section is None or active_shift is None or roster_date is None:
+        return context
+    section_id = laboratory_section.pk
 
     from django.core.cache import cache
 
-    now = timezone.localtime()
-    current_date = now.date()
-    current_time = now.time()
+    current_date = roster_date
 
-    cache_key = f"wt_chem_analysis:{user.id}:{current_date}:{now.hour}"
+    cache_key = f"wt_chem_analysis:{user.id}:{current_date}:{active_shift.pk}:{now.hour}"
     cached_result = cache.get(cache_key)
     if cached_result is not None:
         return cached_result
@@ -61,6 +65,9 @@ def water_treatment_chemical_analysis_context(request):
             section_id=section_id,
             week__start_date__lte=current_date,
             week__end_date__gte=current_date,
+            week__schedule__treatment_plant_id=treatment_plant_id,
+            week__schedule__section_id=section_id,
+            section__is_active=True,
         )
         .order_by(
             "-week__start_date",
@@ -73,39 +80,19 @@ def water_treatment_chemical_analysis_context(request):
         cache.set(cache_key, context, 60)
         return context
 
-    assignments = (
-        DailyTaskAssignment.objects
-        .select_related(
-            "user",
-            "user__section",
-            "user__assigned_treatment_plant",
-            "shift",
-        )
-        .filter(
-            task=task,
-            date=current_date,
-            user__is_active=True,
-            user__assigned_treatment_plant_id=treatment_plant_id,
-            user__section_id=section_id,
-            shift__is_deleted=False,
-        )
-        .order_by(
-            "user__last_name",
-            "user__first_name",
-            "user__username",
-        )
+    assignments = current_chemical_analysis_task_assignments(
+        treatment_plant_id=treatment_plant_id,
+        section_id=section_id,
+        now=now,
+        task=task,
     )
+    from ca.analyst_eligibility import eligible_chemical_analysts
 
-    analysts = []
-
-    for assignment in assignments:
-        shift = assignment.shift
-
-        if not shift:
-            continue
-
-        if shift.start_time <= current_time < shift.end_time:
-            analysts.append(assignment.user)
+    eligible_user_ids = eligible_chemical_analysts(
+        treatment_plant_id=treatment_plant_id,
+    ).values("pk")
+    assignments = assignments.filter(user_id__in=eligible_user_ids)
+    analysts = [assignment.user for assignment in assignments]
 
     context["water_treatment_chemical_analysis"] = {
         "task": task,

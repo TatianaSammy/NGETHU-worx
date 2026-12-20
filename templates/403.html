@@ -1,0 +1,22 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en" data-theme="day">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ permission_title|default:"Authorization Required" }}</title>
+    <script src="{% static 'core/js/theme.js' %}?v=20261123-cyber-executive-v1"></script>
+    <link rel="stylesheet" href="{% static 'core/css/permission_popup.css' %}?v=20261208-perm-popup-5s-center">
+</head>
+<body class="qad-error-shell">
+    <main class="qad-error-shell__panel">
+        <div id="qad-permission-popup-stack" class="qad-perm-popup-stack" aria-live="assertive" aria-atomic="true"></div>
+        <div class="qad-error-shell__actions">
+            <button type="button" class="qad-error-shell__btn" onclick="if (window.history.length > 1) { window.history.back(); } else { window.location.href = '{{ fallback_url|default:"/"|escapejs }}'; }">Go Back</button>
+            <a class="qad-error-shell__btn qad-error-shell__btn--primary" href="{{ fallback_url|default:"/" }}">Return to Workspace</a>
+        </div>
+    </main>
+    {{ qad_permission_popups|json_script:"qad-permission-popups-data" }}
+    <script src="{% static 'core/js/permission_popup.js' %}?v=20261208-perm-popup-5s-center" defer></script>
+</body>
+</html>

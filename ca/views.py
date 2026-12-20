@@ -7,7 +7,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Count, Prefetch, Q
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
@@ -33,6 +33,14 @@ from .forms import (
     TestResultFilterForm,
 )
 from .mixins import CaWanjalaMixin
+from .services.committee_approval import pending_present_committee_report_reviews
+from .services.policies import (
+    assigned_analyst_consult_message,
+    assigned_analysts_display_names,
+    authorized_cert_approver_names,
+    format_user_full_name,
+    validate_chemist_cert_approver,
+)
 from .models import (
     BatchTestResult,
     Chemical,
@@ -41,7 +49,9 @@ from .models import (
     ChemicalAnalysisProcess,
     ChemicalAnalysisRequest,
     ChemicalBatch,
+    ChemicalInspectionReportVote,
     ChemicalInventoryMovement,
+    ChemicalWorkflowAlert,
     ChemicalWorkflowEvent,
     BatchTestResultRevision,
     ChemicalCoA,
@@ -51,9 +61,26 @@ from .models import (
     ChecklistForWaterTreatmentChemicalAnalysis,
     Supplier,
 )
-from .workflow_ui import WORKFLOW_STAGES, next_stage_key, stage_for_task_name
+from .workflow_ui import (
+    WORKFLOW_STAGES,
+    next_stage_key,
+    proceed_label_for_task,
+    stage_for_task_name,
+)
 
 logger = logging.getLogger(__name__)
+
+ANALYST_EXECUTION_NODES = frozenset({
+    "checklist",
+    "complete_checklist",
+    "start_analysis",
+    "record_result",
+    "record_input",
+    "complete_analysis",
+    "retest",
+    "retest_result",
+    "complete_retest",
+})
 
 
 CHEMICAL_PERMISSIONS = {
@@ -113,7 +140,7 @@ def _scope_queryset(queryset, user, field="treatment_plant_id", plant_id=None):
     assigned = getattr(user, "assigned_treatment_plant_id", None)
     if assigned is None:
         raise PermissionDenied(
-            "Your account is not assigned to a treatment plant."
+            "Access restricted: Your account has no assigned treatment plant scope."
         )
     return queryset.filter(**{field: assigned})
 
@@ -878,16 +905,16 @@ class ChemicalBatchWorkflowActionView(CaWanjalaMixin, View):
                 or not analysis_request.is_assigned_analyst(user)
                 or not process.is_authorized_analyst(user)
             ):
-                raise PermissionDenied("Only an assigned, authorized analyst may run this batch task.")
+                raise PermissionDenied(assigned_analyst_consult_message(process))
             permission = self.task_permissions[node_name]
             if not user.is_superuser and not user.has_perm(permission):
-                raise PermissionDenied("You do not have permission to run this workflow task.")
+                raise PermissionDenied("Access restricted: Insufficient privileges for this workflow operation.")
 
             if not batch.inspections.filter(
                 status="PASS",
                 report_approval_status__in=("APPROVED", "NOT_REQUIRED"),
             ).exists():
-                raise PermissionDenied("Committee report approval is required before analyst workflow tasks can proceed.")
+                raise PermissionDenied("Prerequisite pending: Committee report approval is required before analyst execution.")
 
             if node_name == "checklist":
                 if analysis_request.checklists.filter(completed=True).exists() or process.status not in {
@@ -897,8 +924,7 @@ class ChemicalBatchWorkflowActionView(CaWanjalaMixin, View):
                     ChemicalAnalysisProcess.WorkflowStatus.CHECKLIST,
                 }:
                     messages.info(request, "The receiving checklist has already been completed for this batch.")
-                    stage = next_stage_key(process)
-                    return redirect(f"{reverse('ca:batch-detail', kwargs={'pk': batch.pk})}?stage={stage}")
+                    return redirect("ca:batch-detail", pk=batch.pk)
             elif node_name == "start_analysis":
                 if process.status == ChemicalAnalysisProcess.WorkflowStatus.ANALYSIS:
                     return redirect(
@@ -911,9 +937,9 @@ class ChemicalBatchWorkflowActionView(CaWanjalaMixin, View):
                     ChemicalAnalysisProcess.WorkflowStatus.ASSIGNED,
                     ChemicalAnalysisProcess.WorkflowStatus.CHECKLIST,
                 } or not process.analysis_ready:
-                    raise PermissionDenied("The batch is not ready to start analysis.")
+                    raise PermissionDenied("Workflow state restriction: Batch is not cleared to initiate analysis.")
             elif process.status != ChemicalAnalysisProcess.WorkflowStatus.ANALYSIS:
-                raise PermissionDenied("The batch is not currently accepting analysis results.")
+                raise PermissionDenied("Workflow state restriction: Batch is not accepting analytical results.")
 
             active_statuses = {"NEW", "ASSIGNED", "STARTED"}
             task = None
@@ -923,14 +949,13 @@ class ChemicalBatchWorkflowActionView(CaWanjalaMixin, View):
                     task = candidate
                     break
             if task is None:
-                stage = next_stage_key(process)
                 messages.info(request, "That workflow task is not currently pending.")
-                return redirect(f"{reverse('ca:batch-detail', kwargs={'pk': batch.pk})}?stage={stage}")
+                return redirect("ca:batch-detail", pk=batch.pk)
 
             activation = task.flow_task.activation_class(task)
             if task.status == "NEW":
                 if not task.flow_task.can_assign(user, task):
-                    raise PermissionDenied("You cannot claim this workflow task.")
+                    raise PermissionDenied("Access restricted: You are not eligible to claim this workflow task.")
                 activation.assign(user)
             elif task.status == "ASSIGNED" and task.owner_id != user.pk:
                 previous_owner_id = task.owner_id
@@ -946,7 +971,8 @@ class ChemicalBatchWorkflowActionView(CaWanjalaMixin, View):
                     details={"task_id": task.pk, "previous_owner_id": previous_owner_id},
                 )
             elif task.status == "STARTED" and task.owner_id != user.pk:
-                raise PermissionDenied("This task is already being completed by another analyst.")
+                owner_name = format_user_full_name(task.owner) if task.owner_id else "another analyst"
+                raise PermissionDenied(f"Task locked: Analysis execution is currently underway under {owner_name}.")
 
             if task.status != "STARTED":
                 activation.start(request)
@@ -972,6 +998,7 @@ class ChemicalBatchTaskClaimView(CaWanjalaMixin, View):
 
     def _claim_and_redirect(self, request, batch_id, task_pk):
         from viewflow.workflow.models import Task
+        from core.middleware import PermissionDeniedPopupMiddleware
         from .chemical_flow import ChemicalAnalysisFlow
         from .services.workflow_enhancements import record_workflow_event
 
@@ -1000,23 +1027,27 @@ class ChemicalBatchTaskClaimView(CaWanjalaMixin, View):
             node_name = getattr(node, "name", "")
 
             if not ChemicalBatchDetailView._task_permission_ok(user, task):
-                raise PermissionDenied("You do not have permission to claim this task.")
+                raise PermissionDenied("Access restricted: Insufficient privileges to claim this task.")
+
+            if node_name in ANALYST_EXECUTION_NODES:
+                process.refresh_assigned_analysts()
+                if node_name == "checklist":
+                    if not user.is_superuser and not process.is_authorized_analyst(user):
+                        raise PermissionDenied(assigned_analyst_consult_message(process))
+                elif not process.is_authorized_analyst(user):
+                    raise PermissionDenied(assigned_analyst_consult_message(process))
 
             if node_name == "approval" and not process.is_independent_approver(user):
-                raise PermissionDenied("Legacy batch approval must be performed by someone independent of analysis and chemist review.")
+                raise PermissionDenied("Segregation of duties: Batch approval requires independence from analysis and QA review.")
 
-            if node_name == "qa_review" and process.is_analysis_performer(user):
-                raise PermissionDenied("The analyst who performed this batch cannot claim its chemist review.")
-
-            if node_name == "approve_coa":
-                if (
-                    user.pk in process.performing_analyst_ids
-                    or user.pk == process.qa_officer_id
-                    or user.pk == process.approver_id
-                ):
-                    raise PermissionDenied("CoA approval must be independent of analysis and chemist batch review.")
+            if node_name in {"qa_review", "approve_coa", "generate_coa"}:
+                validate_chemist_cert_approver(user, process)
 
             if task.status not in {"NEW", "ASSIGNED", "STARTED"}:
+                if PermissionDeniedPopupMiddleware._wants_json(request):
+                    return JsonResponse(
+                        {"success": False, "redirect_url": reverse("ca:batch-detail", kwargs={"pk": batch.pk})},
+                    )
                 messages.warning(request, "This task is not available to claim.")
                 return redirect("ca:batch-detail", pk=batch.pk)
 
@@ -1038,11 +1069,13 @@ class ChemicalBatchTaskClaimView(CaWanjalaMixin, View):
                         details={"task_id": task.pk, "previous_owner_id": previous_owner_id},
                     )
 
-            return redirect(
+            target_url = reverse(
                 f"ca:chemicalanalysis:{node_name}:execute",
-                process_pk=process.pk,
-                task_pk=task.pk,
+                kwargs={"process_pk": process.pk, "task_pk": task.pk},
             )
+            if PermissionDeniedPopupMiddleware._wants_json(request):
+                return JsonResponse({"success": True, "redirect_url": target_url})
+            return redirect(target_url)
 
 
 class ChemicalBatchDetailView(
@@ -1108,9 +1141,12 @@ class ChemicalBatchDetailView(
     @staticmethod
     def _task_permission_ok(user, task):
         if getattr(getattr(task, "flow_task", None), "name", "") == "inspection_committee":
-            from .services.inspection_committee import can_access_committee_inspection_form
+            from .services.inspection_committee import (
+                batch_for_inspection_task,
+                can_access_committee_inspection_form,
+            )
 
-            batch = getattr(getattr(task, "process", None), "batch", None)
+            batch = batch_for_inspection_task(task)
             return bool(batch and can_access_committee_inspection_form(user, batch))
         if user.is_superuser:
             return True
@@ -1167,33 +1203,26 @@ class ChemicalBatchDetailView(
                             "ca:batch-workflow-action",
                             kwargs={"pk": process.batch_id, "node_name": node_name},
                         ),
-                        {
-                            "checklist": "Complete receiving checklist",
-                            "start_analysis": "Start analysis",
-                            "record_result": "Enter next result",
-                        }[node_name],
+                        proceed_label_for_task(node_name, stage_key, process=process, task=task),
                     )
                 continue
 
             if not self._task_permission_ok(user, task):
                 continue
 
-            if node_name == "qa_review" and process.is_analysis_performer(user):
-                continue
+            if node_name in {"qa_review", "approve_coa", "generate_coa"}:
+                try:
+                    validate_chemist_cert_approver(user, process)
+                except PermissionDenied:
+                    continue
 
             if node_name == "approval" and not process.is_independent_approver(user):
-                continue
-            if node_name == "approve_coa" and (
-                user.pk in process.performing_analyst_ids
-                or user.pk == process.qa_officer_id
-                or user.pk == process.approver_id
-            ):
                 continue
 
             try:
                 if task.owner_id == user.pk and node.can_execute(user, task):
                     action = "execute"
-                    label = "Start Committee Inspection" if node_name == "inspection_committee" else "Open current step"
+                    label = proceed_label_for_task(node_name, stage_key, process=process, task=task)
                     return (
                         reverse(
                             f"ca:chemicalanalysis:{node_name}:{action}",
@@ -1207,7 +1236,7 @@ class ChemicalBatchDetailView(
                             "ca:batch-task-claim",
                             kwargs={"pk": process.batch_id, "task_pk": task.pk},
                         ),
-                        "Commence Committee Inspection" if node_name == "inspection_committee" else "Claim this step",
+                        proceed_label_for_task(node_name, stage_key, process=process, task=task),
                     )
                 else:
                     continue
@@ -1233,57 +1262,89 @@ class ChemicalBatchDetailView(
                 (t for t in stage_tasks if getattr(t.flow_task, "name", "") == "supply_chain_review"),
                 None,
             )
-            target = "Supply Chain reviewer" if review_task else "Inspection Committee member"
-            task = review_task or next(iter(stage_tasks), None)
+            if review_task:
+                if review_task.owner:
+                    owner_name = review_task.owner.get_full_name().strip() or review_task.owner.get_username()
+                    return f"Waiting for Supply Chain reviewer ({owner_name})"
+                return "Waiting for Supply Chain reviewer"
+
+            if batch:
+                from .services.inspection_committee import (
+                    committee_attendance_status,
+                    eligible_stores_committee_members,
+                )
+
+                attendance = committee_attendance_status(batch)
+                if attendance["network_configured"] and attendance["quorum_met"]:
+                    from .models import ChemicalInspectionCommitteeMember
+
+                    secretary = (
+                        eligible_stores_committee_members(batch.treatment_plant_id)
+                        .filter(role=ChemicalInspectionCommitteeMember.Role.SECRETARY)
+                        .select_related("user")
+                        .first()
+                    )
+                    if secretary:
+                        secretary_name = (
+                            secretary.user.get_full_name().strip()
+                            or secretary.user.get_username()
+                        )
+                        return f"Waiting for Inspection Committee Secretary ({secretary_name})"
+                    return "Waiting for Inspection Committee Secretary"
+
+            task = next(iter(stage_tasks), None)
             if task and task.owner:
                 owner_name = task.owner.get_full_name().strip() or task.owner.get_username()
-                return f"Waiting for {target} ({owner_name})"
-            return f"Waiting for {target}"
+                return f"Waiting for Inspection Committee member ({owner_name})"
+            return "Waiting for Inspection Committee member"
 
-        # 1. Check if an active task for this stage has an assigned owner
-        for t in stage_tasks:
-            if t.owner:
-                if stage_key == "quality" and process and process.is_analysis_performer(t.owner):
-                    continue
-                actor_name = t.owner.get_full_name().strip() or t.owner.get_username()
-                break
+        # 1. For analyst stages, resolve the assigned / authorized analyst first
+        if stage_key in {"assignment", "checklist", "analysis"}:
+            actor_name = assigned_analysts_display_names(analysis_request or process) or None
 
-        # 2. If no task owner, resolve from process / request data
+        # 2. Otherwise inspect active task owners while excluding unauthorized or conflicted owners
+        if not actor_name:
+            for t in stage_tasks:
+                node_name = getattr(t.flow_task, "name", "")
+                if stage_key == "quality" and node_name in ANALYST_EXECUTION_NODES:
+                    actor_name = assigned_analysts_display_names(analysis_request or process) or None
+                    if actor_name:
+                        break
+                if t.owner:
+                    if stage_key == "quality" and process and process.is_analysis_performer(t.owner):
+                        continue
+                    if (
+                        node_name in ANALYST_EXECUTION_NODES
+                        and process is not None
+                        and not process.is_authorized_analyst(t.owner)
+                    ):
+                        continue
+                    actor_name = t.owner.get_full_name().strip() or t.owner.get_username()
+                    break
+
+        # 3. If no valid task owner, resolve from process / request data
         if not actor_name:
             if stage_key in {"assignment", "checklist", "analysis"}:
-                if process and process.assigned_analyst:
-                    actor_name = process.assigned_analyst.get_full_name().strip() or process.assigned_analyst.get_username()
-                elif analysis_request and analysis_request.assigned_analysts.exists():
-                    analysts = list(analysis_request.assigned_analysts.all())
-                    actor_name = ", ".join(
-                        a.get_full_name().strip() or a.get_username() for a in analysts
-                    )
+                actor_name = assigned_analysts_display_names(analysis_request or process) or None
             elif stage_key == "quality":
-                if process and process.qa_officer:
-                    actor_name = process.qa_officer.get_full_name().strip() or process.qa_officer.get_username()
-            elif stage_key == "certificate":
                 coa = getattr(batch, "coa", None) if batch else None
                 if coa and coa.approved_by:
-                    actor_name = coa.approved_by.get_full_name().strip() or coa.approved_by.get_username()
-                elif process and process.assigned_analyst:
-                    actor_name = process.assigned_analyst.get_full_name().strip() or process.assigned_analyst.get_username()
+                    actor_name = format_user_full_name(coa.approved_by)
+                elif process and process.qa_officer:
+                    actor_name = format_user_full_name(process.qa_officer)
+                else:
+                    actor_name = authorized_cert_approver_names(process) or None
 
-        # 3. Fallback to process assigned analyst or analysis request assigned analysts
-        if not actor_name:
-            if stage_key != "quality" and process and process.assigned_analyst:
-                actor_name = process.assigned_analyst.get_full_name().strip() or process.assigned_analyst.get_username()
-            elif stage_key != "quality" and analysis_request and analysis_request.assigned_analysts.exists():
-                analysts = list(analysis_request.assigned_analysts.all())
-                actor_name = ", ".join(
-                    a.get_full_name().strip() or a.get_username() for a in analysts
-                )
+        # 4. Fallback to assigned analyst(s) for non-QA stages
+        if not actor_name and stage_key != "quality":
+            actor_name = assigned_analysts_display_names(analysis_request or process) or None
 
         if actor_name:
             if stage_key == "quality":
-                return f"Waiting for the independent chemist reviewer ({actor_name})"
+                return f"Waiting for the authorized Chemist & Cert Approver ({actor_name})"
             return f"Waiting for the authorized Analyst ({actor_name})"
         if stage_key == "quality":
-            return "Waiting for an independent chemist reviewer"
+            return "Waiting for an authorized Chemist & Cert Approver"
         return "Waiting for the authorized Analyst"
 
     def _workflow_stage_context(self, batch, process, analysis_request, checklist, coa):
@@ -1311,20 +1372,11 @@ class ChemicalBatchDetailView(
             "assignment": bool(analysis_request and analysis_request.has_assigned_analysts),
             "checklist": bool(process and process.analysis_ready),
             "analysis": bool(process and process.is_analysis_complete and status != ChemicalAnalysisProcess.WorkflowStatus.ANALYSIS),
-            "quality": status in {
-                ChemicalAnalysisProcess.WorkflowStatus.APPROVED,
-                ChemicalAnalysisProcess.WorkflowStatus.REJECTED,
-                ChemicalAnalysisProcess.WorkflowStatus.UTILIZED,
-                ChemicalAnalysisProcess.WorkflowStatus.RETURNED,
-                ChemicalAnalysisProcess.WorkflowStatus.COMPLETED,
-            },
-            "certificate": bool(coa and coa.is_approved),
+            "quality": bool(coa and coa.is_approved) or rejected,
             "disposition": terminal,
             "complete": terminal or bool(process and process.completed_at),
         }
-        skipped = {
-            "certificate": rejected,
-        }
+        skipped = {}
         stage_indexes = {stage["key"]: index for index, stage in enumerate(WORKFLOW_STAGES)}
         current_index = stage_indexes.get(current_key, 0)
         stages = []
@@ -1386,10 +1438,7 @@ class ChemicalBatchDetailView(
                             f"{attendance['quorum_present_count']} of {attendance['quorum_member_count']} quorum members present "
                             f"(secretary excluded); {attendance['required_count']} required."
                         )
-                    elif not any(
-                        member.role == member.Role.SECRETARY
-                        for member in attendance["present_members"]
-                    ):
+                    elif not attendance["secretary_present"]:
                         summary = "Quorum is met. The appointed secretary must acknowledge the inspection notification."
                     else:
                         summary = "Quorum is met. The appointed secretary can complete the 10% sample and inspection checklist."
@@ -1402,9 +1451,15 @@ class ChemicalBatchDetailView(
                 progress = process.analysis_progress if process else 0
                 summary = f"{progress:g}% of required analytical parameters recorded." if process else "Analysis process has not been created."
             elif key == "quality":
-                summary = "Chemist review and any required corrective work are complete." if completed[key] else "Results are routed to chemist review, retest or corrective action as required."
-            elif key == "certificate":
-                summary = "Certificate generated and approved." if completed[key] else ("Certificate is not required for a rejected batch." if is_skipped else "Generate and approve the Certificate of Analysis.")
+                if rejected:
+                    if coa and coa.has_failed_results and coa.pdf_file and coa.qr_code:
+                        summary = "Batch rejected and routed to supplier return. A non-conforming Certificate of Analysis is available for record keeping only."
+                    else:
+                        summary = "Batch rejected during Chemist Review and routed to supplier return."
+                elif completed[key]:
+                    summary = "Chemist review accepted and signed/stamped Certificate of Analysis issued."
+                else:
+                    summary = "Awaiting Chemist Review & automated Certificate of Analysis issuance."
             elif key == "disposition":
                 if batch.supplier_collection_due_at and not batch.supplier_collected_at:
                     summary = (
@@ -1557,6 +1612,25 @@ class ChemicalBatchDetailView(
                 "results": results,
                 "test_results": results,
                 "coa": coa,
+                "can_generate_nonconforming_coa": bool(
+                    process
+                    and analysis_request
+                    and process.status in {
+                        ChemicalAnalysisProcess.WorkflowStatus.REJECTED,
+                        ChemicalAnalysisProcess.WorkflowStatus.RETURNED,
+                        ChemicalAnalysisProcess.WorkflowStatus.COMPLETED,
+                    }
+                    and batch.status in {
+                        ChemicalBatch.Status.REJECTED,
+                        ChemicalBatch.Status.RETURNED,
+                    }
+                    and process.is_analysis_complete
+                    and not process.has_pending_tests
+                    and process.failed_tests.exists()
+                    and self.user_has_ca_permission(CHEMICAL_PERMISSIONS["generate_coa"], user)
+                    and not (coa and coa.is_approved)
+                    and not (coa and coa.pdf_file and coa.pdf_file.name and coa.qr_code and coa.qr_code.name)
+                ),
                 "workflow_stages": workflow_stages,
                 "selected_workflow_stage": selected_stage,
                 "current_workflow_stage": current_stage,
@@ -1577,6 +1651,41 @@ class ChemicalBatchDetailView(
         )
 
         return context
+
+
+class GenerateNonconformingChemicalCoAView(CaWanjalaMixin, View):
+    permission_required_view = CHEMICAL_PERMISSIONS["generate_coa"]
+
+    def post(self, request, *args, **kwargs):
+        batch = _get_batch_or_404(
+            request.user,
+            kwargs["pk"],
+            plant_id=self.get_scope_plant_id(),
+        )
+        process = (
+            _process_display_queryset(request.user, plant_id=self.get_scope_plant_id())
+            .filter(batch=batch)
+            .first()
+        )
+        if process is None:
+            raise Http404("The chemical analysis process was not found.")
+
+        try:
+            from .services.coa_generation import generate_nonconforming_coa_report
+
+            generate_nonconforming_coa_report(process=process, actor=request.user)
+        except ValidationError as exc:
+            messages.error(request, "; ".join(exc.messages))
+        except DatabaseError:
+            logger.exception("Unable to generate non-conforming Certificate of Analysis for batch %s", batch.pk)
+            messages.error(request, "The non-conforming Certificate of Analysis could not be generated. Please retry or contact laboratory support.")
+        else:
+            messages.success(
+                request,
+                "The non-conforming Certificate of Analysis was generated for record keeping. It is not approved and does not authorize use of the batch.",
+            )
+
+        return redirect("ca:batch-detail", pk=batch.pk)
 
 
 class ChemicalBatchCreateView(
@@ -1660,7 +1769,7 @@ class ChemicalBatchCreateView(
             )
             if form.instance.treatment_plant_id is None:
                 raise PermissionDenied(
-                    "Your account is not assigned to a treatment plant."
+                    "Access restricted: Your account has no assigned treatment plant scope."
                 )
         elif not form.instance.treatment_plant_id and getattr(user, "assigned_treatment_plant_id", None):
             form.instance.treatment_plant_id = user.assigned_treatment_plant_id
@@ -1841,7 +1950,7 @@ class ChemicalBatchDeleteView(CaWanjalaMixin, TemplateView):
 
     def _require_superuser(self):
         if not self.is_ca_superuser():
-            raise PermissionDenied("Only a superuser can delete chemical batches.")
+            raise PermissionDenied("Access restricted: Administrator privileges are required to delete chemical batches.")
 
     def _get_batch(self):
         return _get_batch_or_404(
@@ -1901,12 +2010,12 @@ class ChemicalBatchUpdateView(
 
             if plant_id is None:
                 raise PermissionDenied(
-                    "Your account is not assigned to a treatment plant."
+                    "Access restricted: Your account has no assigned treatment plant scope."
                 )
 
             if form.instance.treatment_plant_id != plant_id:
                 raise PermissionDenied(
-                    "The chemical batch belongs to another treatment plant."
+                    "Access restricted: This record belongs to another treatment plant."
                 )
 
         return super().form_valid(form)
@@ -2215,11 +2324,7 @@ class ChemicalAnalysisRequestAssignAnalystView(CaWanjalaMixin, FormView):
             return self.form_invalid(form)
         messages.success(self.request, "Analyst assignment or reassignment saved successfully.")
         if analysis_request.batch_id:
-            stage = next_stage_key(process) if process else "assignment"
-            success_url = (
-                f"{reverse('ca:batch-detail', kwargs={'pk': analysis_request.batch_id})}"
-                f"?stage={stage}"
-            )
+            success_url = reverse("ca:batch-detail", kwargs={"pk": analysis_request.batch_id})
         else:
             success_url = (
                 f"{reverse('ca:request-detail', kwargs={'pk': analysis_request.pk})}"
@@ -2717,8 +2822,10 @@ class RecalculateAnalysisInputView(
         try:
             if method is None or not method.formula:
                 raise ValidationError("This result has no formula-backed method to recalculate.")
-            calculated = method.evaluate(result.method_inputs or {})
-            if calculated != result.value:
+            from .models import quantize_test_result_value
+
+            calculated = quantize_test_result_value(method.evaluate(result.method_inputs or {}))
+            if calculated != quantize_test_result_value(result.value):
                 raise ValidationError("The saved method inputs do not reproduce the recorded result.")
         except ValidationError as exc:
             messages.error(
@@ -3185,6 +3292,18 @@ class ChemicalCoADetailView(
             self._build_traceability(coa)
         )
 
+        from CompanyInfo.models import CompanyInfo
+        from ca.utils.coa_pdf import _get_approver_laboratory_name, _get_chemical_metadata
+
+        context["company_info"] = CompanyInfo.get_solo()
+        context["laboratory_name"] = _get_approver_laboratory_name(coa)
+        context["chemical_metadata"] = _get_chemical_metadata(coa)
+        context["approver_cert"] = (
+            getattr(coa.approved_by, "chemicalcertapprover", None)
+            if getattr(coa, "approved_by", None)
+            else None
+        )
+
         return context
 
     @staticmethod
@@ -3240,8 +3359,9 @@ class ChemicalCoADetailView(
 
     @staticmethod
     def _certificate_number(coa):
-        if coa.pk:
-            return f"COA-{coa.pk:06d}"
+        certificate_number = getattr(coa, "certificate_number", None)
+        if certificate_number:
+            return certificate_number
 
         sample_id = getattr(
             coa,
@@ -3250,9 +3370,9 @@ class ChemicalCoADetailView(
         )
 
         if sample_id:
-            return f"COA-{sample_id}"
+            return f"CERTIFICATE NUMBER PENDING · {sample_id}"
 
-        return "COA-DRAFT"
+        return "CERTIFICATE NUMBER PENDING"
 
     @staticmethod
     def _build_traceability(coa):
@@ -3840,6 +3960,15 @@ class MyChemicalTasksView(
     permission_required_view = None
     paginate_by = None
 
+    def has_ca_module_access(self, user=None):
+        user = user if user is not None else self.request.user
+        if super().has_ca_module_access(user):
+            return True
+        return pending_present_committee_report_reviews(
+            user,
+            plant_id=getattr(user, "assigned_treatment_plant_id", None),
+        ).exists()
+
     def get_queryset(self):
         user = self.request.user
         from viewflow.workflow.models import Task
@@ -3867,6 +3996,46 @@ class MyChemicalTasksView(
             )
         )
 
+    ANALYST_EXECUTION_NODES = ANALYST_EXECUTION_NODES
+
+    @classmethod
+    def _task_execution_denied_message(cls, node, task, process, user):
+        """Return an executive denial message if executing this task would fail authorization."""
+        node_name = getattr(node, "name", "") or ""
+        if node_name in cls.ANALYST_EXECUTION_NODES:
+            process.refresh_assigned_analysts()
+            if node_name == "checklist":
+                if not user.is_superuser and not process.is_authorized_analyst(user):
+                    return assigned_analyst_consult_message(process)
+            elif not process.is_authorized_analyst(user):
+                return assigned_analyst_consult_message(process)
+            if node_name == "record_input":
+                data = task.data if isinstance(task.data, dict) else {}
+                result_id = data.get("result_id")
+                if result_id not in (None, ""):
+                    try:
+                        result = BatchTestResult.objects.select_related("analyst").filter(pk=int(result_id), batch=process.batch).first()
+                    except (TypeError, ValueError):
+                        result = None
+                    if result is not None and result.analyst_id and result.analyst_id != user.pk:
+                        originator = format_user_full_name(result.analyst)
+                        return f"Action restricted: Result modifications are limited to {originator}."
+        if node_name == "approval" and not process.is_independent_approver(user):
+            return "Segregation of duties: Batch approval requires independence from analysis and QA review."
+        if node_name in {"qa_review", "approve_coa", "generate_coa"}:
+            try:
+                validate_chemist_cert_approver(user, process)
+            except PermissionDenied as exc:
+                return str(exc)
+        if (
+            not user.is_superuser
+            and process.batch_id
+            and process.batch.treatment_plant_id
+            and process.batch.treatment_plant_id != getattr(user, "assigned_treatment_plant_id", None)
+        ):
+            return "Access restricted: This record belongs to another treatment plant."
+        return ""
+
     def _task_access(self, node, task, process, user):
         """Return whether the user may execute or claim this active task."""
         try:
@@ -3875,14 +4044,11 @@ class MyChemicalTasksView(
 
             if node.name == "approval" and not process.is_independent_approver(user):
                 return False, False
-            if node.name == "qa_review" and process.is_analysis_performer(user):
-                return False, False
-            if node.name == "approve_coa" and (
-                user.pk in process.performing_analyst_ids
-                or user.pk == process.qa_officer_id
-                or user.pk == process.approver_id
-            ):
-                return False, False
+            if node.name in {"qa_review", "approve_coa", "generate_coa"}:
+                try:
+                    validate_chemist_cert_approver(user, process)
+                except PermissionDenied:
+                    return False, False
 
             if task.owner_id == user.pk:
                 return bool(node.can_execute(user, task)), False
@@ -3948,15 +4114,29 @@ class MyChemicalTasksView(
                 stage_key = "analysis"
                 if node.name in {"receive", "inspection_committee", "supply_chain_review", "create_request", "assign_analysts", "checklist", "complete_checklist"}:
                     stage_key = "intake"
-                elif node.name in {"qa_review", "capa", "retest", "retest_result", "retest_input", "complete_retest", "qa_decision", "qa_capa_decision", "qa_reject_decision"}:
+                elif node.name in {"qa_review", "capa", "retest", "retest_result", "retest_input", "complete_retest", "qa_decision", "qa_capa_decision", "qa_reject_decision", "approval", "reject", "generate_coa", "approve_coa"}:
                     stage_key = "quality"
-                elif node.name in {"approval", "reject", "generate_coa", "approve_coa", "batch_disposition", "utilize", "return", "return_to_supplier", "return_rejected", "supplier_collection"}:
+                elif node.name in {"batch_disposition", "utilize", "return", "return_to_supplier", "return_rejected", "supplier_collection"}:
                     stage_key = "release"
                 batch = process.batch if process.batch_id else None
-                assignee = (
-                    task.owner.get_full_name().strip() or task.owner.get_username()
-                    if task.owner_id else "Unassigned"
+                denied_message = self._task_execution_denied_message(node, task, process, user)
+                assigned_names = (
+                    assigned_analysts_display_names(process)
+                    if node.name in self.ANALYST_EXECUTION_NODES
+                    else ""
                 )
+                if assigned_names:
+                    assignee = assigned_names
+                elif task.owner_id:
+                    assignee = task.owner.get_full_name().strip() or task.owner.get_username()
+                else:
+                    assignee = "Unassigned"
+                if denied_message:
+                    ownership_label = "Assigned analyst only"
+                elif is_claimable:
+                    ownership_label = "Available to claim"
+                else:
+                    ownership_label = "Assigned to you"
                 task_rows.append({
                     "task": task,
                     "process": process,
@@ -3965,9 +4145,15 @@ class MyChemicalTasksView(
                     "stage": stage_key,
                     "stage_label": stage_key.replace("_", " ").title(),
                     "action_url": action_url,
-                    "action_label": "Claim & execute" if is_claimable else "Continue task",
+                    "action_label": proceed_label_for_task(
+                        node.name,
+                        process=process,
+                        chemical=batch.chemical if batch and batch.chemical_id else None,
+                        task=task,
+                    ),
+                    "denied_message": denied_message,
                     "is_claimable": is_claimable,
-                    "ownership_label": "Available to claim" if is_claimable else "Assigned to you",
+                    "ownership_label": ownership_label,
                     "deadline": deadline,
                     "overdue": overdue,
                     "due_soon": due_soon,
@@ -3981,6 +4167,62 @@ class MyChemicalTasksView(
                     "task_name": node.name,
                 })
 
+        review_inspections = pending_present_committee_report_reviews(
+            user,
+            plant_id=self.get_scope_plant_id(),
+        ).select_related(
+            "batch", "batch__chemical", "batch__treatment_plant", "batch__supplier",
+        ).prefetch_related(
+            "committee_members",
+            Prefetch(
+                "report_votes",
+                queryset=ChemicalInspectionReportVote.objects.all(),
+                to_attr="review_votes",
+            ),
+        )
+        for inspection in review_inspections:
+            batch = inspection.batch
+            report_votes = inspection.review_votes
+            vote = next((item for item in report_votes if item.member_id == user.pk), None)
+            threshold = inspection.approval_threshold
+            approvals = sum(
+                item.decision == ChemicalInspectionReportVote.Decision.APPROVE
+                for item in report_votes
+            )
+            progress = min(100, round(approvals * 100 / threshold)) if threshold else 0
+            review_url = reverse(
+                "ca:inspection-report-review",
+                kwargs={"pk": batch.pk, "inspection_pk": inspection.pk},
+            )
+            task_rows.append({
+                "task": None,
+                "process": None,
+                "created_at": inspection.completed_at or inspection.updated_at,
+                "title": f"Review inspection report · {batch.sample_id}",
+                "stage": "intake",
+                "stage_label": "Inspection review",
+                "action_url": review_url,
+                "action_label": "Continue review" if vote else "Review report",
+                "action_hint": "The committee report is awaiting present-member votes.",
+                "is_claimable": False,
+                "ownership_label": "Present committee member",
+                "deadline": None,
+                "overdue": False,
+                "due_soon": False,
+                "progress": progress,
+                "progress_label": "Approval progress",
+                "status_label": (
+                    f"Your vote: {vote.get_decision_display()}"
+                    if vote else "Awaiting your review"
+                ),
+                "batch_label": batch.sample_id,
+                "chemical": str(batch.chemical) if batch.chemical_id else "Chemical batch",
+                "sample_id": batch.sample_id,
+                "plant": str(batch.treatment_plant) if batch.treatment_plant_id else "Treatment plant not set",
+                "assignee": user.get_full_name().strip() or user.get_username(),
+                "task_name": "inspection_report_review",
+            })
+
         task_rows.sort(key=lambda row: (
             not row["overdue"],
             row["deadline"] is None,
@@ -3988,6 +4230,8 @@ class MyChemicalTasksView(
             row["created_at"],
         ))
         context["tasks"] = task_rows
+        if any(row["task_name"] == "inspection_report_review" for row in task_rows):
+            context["can_view_my_tasks"] = True
         context["now"] = now
         context["task_count"] = len(task_rows)
         context["assigned_task_count"] = sum(not row["is_claimable"] for row in task_rows)
@@ -4102,3 +4346,64 @@ class PendingCoAApprovalView(
             .distinct()
             .order_by("-updated_at", "-pk")
         )
+
+
+class ChemicalWorkflowAlertOpenView(
+    CaWanjalaMixin,
+    View,
+):
+    """Open a persistent CA workflow notification after checking plant & analyst scope."""
+
+    def get(self, request, pk, *args, **kwargs):
+        return self._open_alert(request, pk)
+
+    def post(self, request, pk, *args, **kwargs):
+        return self._open_alert(request, pk)
+
+    def _open_alert(self, request, pk):
+        user = request.user
+        alert = (
+            ChemicalWorkflowAlert.objects
+            .select_related("batch", "analysis_request", "analysis_request__batch")
+            .filter(pk=pk)
+            .first()
+        )
+        if alert is None:
+            raise Http404("Notification not found.")
+
+        batch = alert.batch or (alert.analysis_request.batch if alert.analysis_request_id else None)
+        plant_id = getattr(batch, "treatment_plant_id", None)
+        scope_plant_id = self.get_scope_plant_id()
+        if not self.is_ca_superuser(user):
+            if plant_id is None or plant_id != getattr(user, "assigned_treatment_plant_id", None):
+                raise Http404("Notification not found.")
+        elif scope_plant_id is not None and plant_id is not None and plant_id != scope_plant_id:
+            raise Http404("Notification not found.")
+
+        if alert.alert_type == "ca_analysis_assignment":
+            analysis_request = alert.analysis_request
+            if analysis_request is None or not analysis_request.is_assigned_analyst(user):
+                raise PermissionDenied(assigned_analyst_consult_message(analysis_request))
+            if alert.recipient_id != user.pk:
+                raise Http404("Notification not found.")
+            with transaction.atomic():
+                open_alerts = ChemicalWorkflowAlert.objects.filter(
+                    analysis_request=analysis_request,
+                    alert_type="ca_analysis_assignment",
+                    dedupe_key=alert.dedupe_key,
+                    acknowledged_at__isnull=True,
+                )
+                for assignment_alert in open_alerts.iterator():
+                    assignment_alert.acknowledge(actor=user)
+
+            from .services.workflow_notifications import analyst_target_url_for_request
+
+            return redirect(analyst_target_url_for_request(analysis_request, user=user))
+
+        if alert.recipient_id != user.pk and not self.is_ca_superuser(user):
+            raise Http404("Notification not found.")
+        if alert.url and not alert.url.startswith(f"/ca/notifications/workflow/{alert.pk}/open/"):
+            return redirect(alert.url)
+        if batch is not None:
+            return redirect("ca:batch-detail", pk=batch.pk)
+        return redirect("ca:dashboard")

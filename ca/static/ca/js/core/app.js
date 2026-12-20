@@ -10,10 +10,10 @@
     window.CA = window.CA || {};
     window.CA.state = window.CA.state || {};
 
-    const storageKey = "ca.sidebar.state";
-
     const isMobile = () =>
         window.matchMedia("(max-width: 1024px)").matches;
+    const isWideDesktop = () =>
+        window.matchMedia("(min-width: 1440px)").matches;
 
     const setDesktopState = (expanded) => {
         if (isMobile()) {
@@ -66,28 +66,28 @@
 
         const expanded = shell.classList.contains("is-sidebar-expanded");
         setDesktopState(!expanded);
-
-        try {
-            localStorage.setItem(
-                storageKey,
-                expanded ? "collapsed" : "expanded"
-            );
-        } catch (_) {}
     };
 
     const restoreSidebarState = () => {
         if (isMobile()) {
+            shell.classList.remove("is-sidebar-hover");
+            document.getElementById("ca-sidebar")?.classList.remove("is-hover-expanded");
             setMobileState(false);
             return;
         }
 
-        let state = shell.dataset.sidebarState || "collapsed";
-
-        try {
-            state = localStorage.getItem(storageKey) || state;
-        } catch (_) {}
-
-        setDesktopState(state !== "collapsed");
+        setDesktopState(isWideDesktop());
+        const sidebar = document.getElementById("ca-sidebar");
+        shell.classList.remove("is-sidebar-hover");
+        sidebar?.classList.remove("is-hover-expanded");
+        if (sidebar && !isWideDesktop() && (
+            sidebar.matches(":hover") ||
+            sidebar.matches(":focus-visible") ||
+            sidebar.querySelector(":focus-visible")
+        )) {
+            shell.classList.add("is-sidebar-hover");
+            sidebar.classList.add("is-hover-expanded");
+        }
     };
 
     const bindSidebar = () => {
@@ -100,9 +100,6 @@
                 event.preventDefault();
                 if (trigger.dataset.action === "collapse-sidebar" && !isMobile()) {
                     setDesktopState(false);
-                    try {
-                        localStorage.setItem(storageKey, "collapsed");
-                    } catch (_) {}
                     return;
                 }
                 toggleSidebar();
@@ -140,6 +137,7 @@
             sidebar.addEventListener("mouseleave", () => {
                 if (isMobile()) return;
                 hoverTimer = setTimeout(() => {
+                    if (sidebar.matches(":hover") || sidebar.matches(":focus-visible") || sidebar.querySelector(":focus-visible")) return;
                     shell.classList.remove("is-sidebar-hover");
                     sidebar.classList.remove("is-hover-expanded");
                 }, 120);
@@ -155,14 +153,15 @@
             sidebar.addEventListener("focusout", () => {
                 if (isMobile()) return;
                 hoverTimer = setTimeout(() => {
-                    if (sidebar.contains(document.activeElement)) return;
+                    if (sidebar.matches(":hover") || sidebar.matches(":focus-visible") || sidebar.querySelector(":focus-visible")) return;
                     shell.classList.remove("is-sidebar-hover");
                     sidebar.classList.remove("is-hover-expanded");
                 }, 120);
             });
         }
 
-        window.addEventListener("resize", restoreSidebarState, { passive: true });
+        window.matchMedia("(max-width: 1024px)").addEventListener("change", restoreSidebarState);
+        window.matchMedia("(min-width: 1440px)").addEventListener("change", restoreSidebarState);
     };
 
     const init = () => {

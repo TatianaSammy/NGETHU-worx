@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="{% static 'core/css/operations_dashboard.css' %}?v=20261028-operations">
 <link rel="stylesheet" href="{% static 'sc/css/duty_roster.css' %}?v=20261116-compact-roster">
 <link rel="stylesheet" href="{% static 'sc/css/shift_assignment_table.css' %}?v=20261116-compact-roster">
-<link rel="stylesheet" href="{% static 'weeklytasks/css/monthly_schedule.css' %}?v=20261116-compact-tasks">
+<link rel="stylesheet" href="{% static 'weeklytasks/css/monthly_schedule.css' %}?v=20261221-dialog-inner-scroll">
 {% endblock %}
 
 {% block sidebar %}{% endblock %}
@@ -17,11 +17,13 @@
     <div class="sc-assignment-title-block">
       <span class="sc-assignment-eyebrow"><i class="fas fa-list-check" aria-hidden="true"></i> Weekly Tasks · Laboratory Routine Workplan</span>
       <h1 id="sc-assignment-title">Task schedule for {{ month_label }}</h1>
-      <p>{% if selected_plant %}{{ selected_plant.name }}{% elif show_plant_selector %}All treatment plants{% else %}Plant assignment unavailable{% endif %}{% if selected_filter_section %} · {{ selected_filter_section.name }}{% endif %} <span aria-hidden="true">·</span> {{ total_task_plans }} task plans <span aria-hidden="true">·</span> {{ daily_assignment_count }} daily assignments</p>
+      <p>{% if selected_plant %}{{ selected_plant.name }}{% elif show_plant_selector %}All treatment plants{% else %}Plant assignment unavailable{% endif %}{% if selected_filter_section %} · {{ selected_filter_section.name }}{% endif %} <span aria-hidden="true">·</span> {{ total_task_plans }} task plans <span aria-hidden="true">·</span> {{ weekly_assignment_count }} weekly task owners</p>
     </div>
     <div class="sc-assignment-header-tools">
       <form method="get" class="sc-assignment-filters" data-cascade-section="{{ show_plant_selector|yesno:'true,false' }}" aria-label="Filter weekly task schedule">
         {% if selected_plant and not show_plant_selector %}<input type="hidden" name="plant" value="{{ selected_plant.pk }}">{% endif %}
+        <button type="button" class="weekly-filter-toggle" id="weekly-filter-toggle" aria-label="Show filters" aria-expanded="false" aria-controls="weekly-filter-controls" title="Show filters"><i class="fas fa-plus" aria-hidden="true"></i></button>
+        <div class="weekly-filter-controls" id="weekly-filter-controls" hidden>
         <a class="sc-assignment-period-link sc-nav-switch-btn" href="{% url 'sc:dashboard' %}?month={{ month }}&year={{ year }}{% if selected_plant %}&plant={{ selected_plant.pk }}{% endif %}{% if selected_filter_section %}&filter_section={{ selected_filter_section.pk }}{% endif %}" title="Navigate to monthly shift duty roster"><i class="fas fa-calendar-check" aria-hidden="true"></i> Monthly Duty Roster</a>
         <label><span>Month</span><select name="month">{% for value, label in month_choices %}<option value="{{ value }}" {% if month == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
         <label><span>Year</span><select name="year">{% for value in year_choices %}<option value="{{ value }}" {% if year == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></label>
@@ -62,6 +64,7 @@
         <a class="sc-assignment-period-link" href="{{ previous_period_url }}" aria-label="Previous month"><i class="fas fa-chevron-left" aria-hidden="true"></i> Previous</a>
         <a class="sc-assignment-period-link" href="{{ next_period_url }}" aria-label="Next month">Next <i class="fas fa-chevron-right" aria-hidden="true"></i></a>
         <details class="sc-assignment-export"><summary><i class="fas fa-arrow-up-from-bracket" aria-hidden="true"></i> Export <i class="fas fa-chevron-down" aria-hidden="true"></i></summary><div class="sc-assignment-export-menu"><a href="{{ export_urls.csv }}"><i class="fas fa-file-csv" aria-hidden="true"></i> CSV spreadsheet</a><a href="{{ export_urls.xlsx }}"><i class="fas fa-file-excel" aria-hidden="true"></i> Excel workbook</a><a href="{{ export_urls.pdf }}"><i class="fas fa-file-pdf" aria-hidden="true"></i> PDF report</a><a href="{{ export_urls.docx }}"><i class="fas fa-file-word" aria-hidden="true"></i> Word document</a></div></details>
+        </div>
       </form>
     </div>
   </header>
@@ -105,7 +108,6 @@
                 data-plant-id="{{ row.plant.pk }}"
                 data-start-date="{{ row.start_date|date:'Y-m-d' }}"
                 data-end-date="{{ row.end_date|date:'Y-m-d' }}"
-                data-destination-date="{{ row.start_date|date:'Y-m-d' }}"
                 data-task-id="{{ cell.task_records.0.id|default:'' }}"
                 data-section-id="{{ cell.task_records.0.section_id|default:'' }}"
                 data-section-name="{{ cell.task_records.0.section_name|default:'' }}"
@@ -123,9 +125,8 @@
                         data-user-id="{{ assignment.user_id }}"
                         data-section-id="{{ record.section_id }}"
                         data-plant-id="{{ row.plant.pk }}"
-                        data-date="{{ assignment.date|date:'Y-m-d' }}"
                         data-shift-id="{{ assignment.shift_id|default:'' }}">
-                    <span class="sc-staff-name">{{ assignment.name }}</span><small class="sc-staff-date">({{ assignment.date|date:'D d' }})</small>{% if not forloop.last %}<span class="sc-staff-comma">, </span>{% endif %}
+                    <span class="sc-staff-name">{{ assignment.name }}</span>{% if not forloop.last %}<span class="sc-staff-comma">, </span>{% endif %}
                   </span>
                   {% endfor %}
                 {% endfor %}
@@ -152,12 +153,12 @@
     {% endif %}
   </section>
 
-  {% if can_add_task_assignments %}<dialog class="weekly-assignment-dialog" id="weekly-assignment-dialog" aria-labelledby="weekly-assignment-title"><form id="weekly-assignment-form"><header><div><span class="ops-eyebrow">SCOPED TASK ASSIGNMENT</span><h2 id="weekly-assignment-title">Add staff to task</h2><p id="weekly-assignment-subtitle">Choose a date, eligible staff member, and rostered shift.</p></div><button type="button" data-close-weekly-dialog aria-label="Close">×</button></header><label><span>Task date</span><select id="weekly-dialog-date" required></select></label><label><span>Staff member</span><select id="weekly-dialog-user" required></select></label><label><span>Shift</span><select id="weekly-dialog-shift"></select></label><p id="weekly-dialog-status" role="status"></p><footer><button type="button" data-close-weekly-dialog>Cancel</button><button type="submit"><i class="fas fa-user-plus"></i> Assign staff</button></footer><input type="hidden" id="weekly-dialog-task"></form></dialog>{% endif %}
+  {% if can_add_task_assignments %}<dialog class="weekly-assignment-dialog" id="weekly-assignment-dialog" aria-labelledby="weekly-assignment-title"><form id="weekly-assignment-form"><header><div><span class="ops-eyebrow">SHIFT-AWARE WEEKLY ASSIGNMENT</span><h2 id="weekly-assignment-title">Assign staff for the week</h2><p id="weekly-assignment-subtitle">Select one or more staff members and each person’s rostered shift.</p></div><button type="button" data-close-weekly-dialog aria-label="Close">×</button></header><div class="weekly-assignment-window"><span>Assignment window</span><strong id="weekly-dialog-week-window">Loading week…</strong><small>Each selected staff member owns this task for the complete week.</small></div><section class="weekly-assignment-people" aria-labelledby="weekly-dialog-people-title"><div class="weekly-assignment-people-heading"><strong id="weekly-dialog-people-title">Available rostered staff</strong><span id="weekly-dialog-selected-count">0 selected</span></div><div id="weekly-dialog-users" class="weekly-assignment-people-list" role="group" aria-labelledby="weekly-dialog-people-title"></div></section><p id="weekly-dialog-status" role="status"></p><footer><button type="button" data-close-weekly-dialog>Cancel</button><button type="submit"><i class="fas fa-user-plus"></i> Assign selected</button></footer><input type="hidden" id="weekly-dialog-task"></form></dialog>{% endif %}
   <div class="weekly-action-toast" id="weekly-action-toast" role="status" aria-live="polite"></div>
 </main>
 {% endblock %}
 
 {% block extra_scripts %}
 {{ block.super }}
-<script src="{% static 'weeklytasks/js/dashboard.js' %}?v=20261116-weekly-dialog-date"></script>
+<script src="{% static 'weeklytasks/js/dashboard.js' %}?v=20261220-filter-toggle"></script>
 {% endblock %}

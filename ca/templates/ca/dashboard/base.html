@@ -64,16 +64,16 @@
 <link rel="stylesheet" href="{% static 'css/font_awesome/all.min.css' %}">
 
 <!-- Platform Core Framework Styles -->
-<link rel="stylesheet" href="{% static 'core/css/base.css' %}">
-<link rel="stylesheet" href="{% static 'core/css/theme.css' %}?v=20261123-cyber-executive-v1">
-<link rel="stylesheet" href="{% static 'core/css/header.css' %}?v=20261023-standard-alert-center">
-<link rel="stylesheet" href="{% static 'core/css/dropdown.css' %}">
-<link rel="stylesheet" href="{% static 'core/css/sidebar.css' %}">
+<link rel="stylesheet" href="{% static 'core/css/base.css' %}?v=20261217-chrome-shell-v1">
+<link rel="stylesheet" href="{% static 'core/css/theme.css' %}?v=20261217-chrome-shell-v1">
+<link rel="stylesheet" href="{% static 'core/css/header.css' %}?v=20261217-responsive-auto-sidebar-v3">
+<link rel="stylesheet" href="{% static 'core/css/dropdown.css' %}?v=20261210-single-user-caret">
+<link rel="stylesheet" href="{% static 'core/css/sidebar.css' %}?v=20261217-responsive-auto-sidebar-v3">
 
 <!-- CA Design System Tokens & Base -->
 <link rel="stylesheet" href="{% static 'ca/css/base/tokens.css' %}?v=20261114-ca-theme-v2">
 <link rel="stylesheet" href="{% static 'ca/css/base/base.css' %}?v=20261114-ca-theme-v2">
-<link rel="stylesheet" href="{% static 'ca/css/ca_unified.css' %}?v=20261117-analysis-topbar-actions">
+<link rel="stylesheet" href="{% static 'ca/css/ca_unified.css' %}?v=20261217-chrome-shell-v1">
 
 <link
     rel="stylesheet"
@@ -87,7 +87,7 @@
 
 <link
     rel="stylesheet"
-    href="{% static 'ca/css/layout/sidebar.css' %}?v=20261114-ca-theme-v2"
+    href="{% static 'ca/css/layout/sidebar.css' %}?v=20261217-chrome-shell-v1"
 >
 
 <link
@@ -154,10 +154,10 @@
 {% block styles %}{% endblock %}
 {% block extra_css %}{% endblock %}
 {% block head %}{% endblock %}
-<link rel="stylesheet" href="{% static 'core/css/ca-theme-bridge.css' %}?v=20261114-ca-theme-v2">
+<link rel="stylesheet" href="{% static 'core/css/ca-theme-bridge.css' %}?v=20261217-chrome-shell-v1">
 <link rel="stylesheet" href="{% static 'ca/css/components/advanced-forms.css' %}?v=20261114-ca-theme-v2">
-<link rel="stylesheet" href="{% static 'ca/css/components/analyst_assignment_dialog.css' %}?v=20261023-assignment-dialog-v2">
-<link rel="stylesheet" href="{% static 'ca/css/theme-aware.css' %}?v=20261114-ca-theme-v2">
+<link rel="stylesheet" href="{% static 'ca/css/components/analyst_assignment_dialog.css' %}?v=20261210-compact-assignment-v2">
+<link rel="stylesheet" href="{% static 'ca/css/theme-aware.css' %}?v=20261217-chrome-shell-v1">
 
 </head>
 
@@ -178,6 +178,7 @@
 {% include "ca/dashboard/partials/_receive_batch_modal.html" %}
 {% include "ca/dashboard/dialogs/drawer.html" %}
 {% include "ca/dashboard/dialogs/toast.html" %}
+{% include "core/partials/permission_popup.html" %}
 {% include "ca/dashboard/dialogs/loading.html" %}
 
 <div
@@ -239,21 +240,10 @@
             "mobile-closed"
         ];
 
-        const storedSidebarState = (() => {
-            try {
-                return localStorage.getItem(
-                    "ca.sidebar.state"
-                );
-            } catch (error) {
-                return null;
-            }
-        })();
-
         const requestedSidebarState =
             shellData.sidebarState ||
-            storedSidebarState ||
             existing.dashboard?.sidebarState ||
-            "expanded";
+            "collapsed";
 
         const sidebarState =
             sidebarStates.includes(
@@ -541,13 +531,6 @@
                     );
                 }
 
-                try {
-                    localStorage.setItem(
-                        "ca.sidebar.state",
-                        state
-                    );
-                } catch (error) {
-                }
             }
         };
 
@@ -581,7 +564,7 @@
 </script>
 
 <script
-    src="{% static 'ca/js/core/app.js' %}"
+    src="{% static 'ca/js/core/app.js' %}?v=20261217-responsive-auto-sidebar-v3"
     defer
 ></script>
 <script src="{% static 'core/js/header.js' %}?v=20261023-standard-alert-center"></script>
@@ -616,6 +599,7 @@
 
 <script src="{% static 'ca/js/analyst-assignment-dialog.js' %}?v=20261023-assignment-dialog-v2" defer></script>
 <script src="{% static 'core/js/notification_updates.js' %}?v=20261023-event-notifications" defer></script>
+<script src="{% static 'core/js/form_completeness.js' %}?v=20261217-contrast-gate-v1" defer></script>
 
 <noscript>
     <div

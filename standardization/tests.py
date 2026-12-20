@@ -111,18 +111,19 @@ class WorkflowStandardizationFormTests(TestCase):
             self.assertTrue(form.fields["standardization"].required)
 
             missing_std = FormulaDrivenChemicalAnalysisForm(
-                data={"V": "10.0", "E": "10.0", "N1": "0.1"},
+                data={"V1": "9.5", "V2": "10.0", "V3": "10.5", "E": "10.0", "N1": "0.1"},
                 parameter=alum_spec,
             )
             self.assertFalse(missing_std.is_valid())
             self.assertIn("standardization", missing_std.errors)
 
             ok_form = FormulaDrivenChemicalAnalysisForm(
-                data={"standardization": str(std_alum.pk), "V": "10.0", "E": "10.0"},
+                data={"standardization": str(std_alum.pk), "V1": "9.5", "V2": "10.0", "V3": "10.5", "E": "10.0"},
                 parameter=alum_spec,
             )
             self.assertTrue(ok_form.is_valid(), ok_form.errors)
             self.assertEqual(ok_form.cleaned_data["N1"], Decimal("0.1000"))
+            self.assertEqual(ok_form.cleaned_data["V"], Decimal("10.00000000"))
 
         pac_spec = ChemicalSpecification.objects.filter(
             is_active=True,

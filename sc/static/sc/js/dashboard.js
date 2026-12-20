@@ -28,6 +28,27 @@
   function cascadeFilters() {
     var form = document.querySelector(".sc-assignment-filters");
     if (!form) return;
+    var toggle = document.getElementById("sc-filter-toggle");
+    if (toggle) {
+      function setFiltersExpanded(expanded) {
+        form.hidden = !expanded;
+        toggle.setAttribute("aria-expanded", String(expanded));
+        toggle.setAttribute("aria-label", expanded ? "Hide roster filters" : "Show roster filters");
+        toggle.title = expanded ? "Hide roster filters" : "Show roster filters";
+        var icon = toggle.querySelector("i");
+        if (icon) icon.className = expanded ? "fas fa-minus" : "fas fa-plus";
+      }
+      try {
+        setFiltersExpanded(window.sessionStorage.getItem("sc-roster-filters-expanded") === "true");
+      } catch (error) {
+        setFiltersExpanded(false);
+      }
+      toggle.addEventListener("click", function () {
+        var expanded = toggle.getAttribute("aria-expanded") !== "true";
+        setFiltersExpanded(expanded);
+        try { window.sessionStorage.setItem("sc-roster-filters-expanded", String(expanded)); } catch (error) { /* Browser storage is optional. */ }
+      });
+    }
     var plant = form.querySelector('[name="plant"]');
     var section = form.querySelector('[name="filter_section"]');
     var shift = form.querySelector('[name="shift"]');
@@ -74,6 +95,7 @@
     var canManageSupervisors = root.dataset.canManageSupervisors === "true";
     var canManageTempSupervisors = root.dataset.canManageTempSupervisors === "true";
     var canManageAvailability = root.dataset.canManageAvailability === "true";
+    var canAddRoster = root.dataset.canAddRoster === "true";
     var canEditRoster = root.dataset.canEditRoster === "true";
     var messageTimer;
     var addOptionsRequestId = 0;
@@ -88,7 +110,7 @@
     }
 
     function crewScopeKey(chip) {
-      return [chip.dataset.plantId, chip.dataset.sectionId, chip.dataset.weekStart, chip.dataset.weekEnd].join(":");
+      return [chip.dataset.plantId, chip.dataset.sectionId, chip.dataset.shiftId, chip.dataset.date].join(":");
     }
 
     function clearCrewSelection() {
@@ -168,13 +190,7 @@
       var staffSelect = document.getElementById("sc-roster-dialog-staff");
       var staff = section ? section.users.map(function (person) { return { id: person.id, name: person.name }; }) : [];
       setOptions(staffSelect, staff, staff.length ? "Choose a staff member" : "No available staff");
-      var sectionCapacityByDate = slots.map(function (weekSlot) {
-        var weekSection = weekSlot.sections.find(function (item) { return String(item.id) === sectionId; });
-        return weekSection ? Number(weekSection.max_selectable) : 0;
-      });
-      maxSelectableStaff = sectionCapacityByDate.length
-        ? Math.max(0, Math.min(staff.length, Math.min.apply(Math, sectionCapacityByDate)))
-        : 0;
+      maxSelectableStaff = section ? Math.max(0, Math.min(staff.length, Number(section.max_selectable) || 0)) : 0;
       renderStaffPicker();
       var dateMatches = dateMatchesCategory(dateInput.value);
       dateInput.setCustomValidity(dateMatches ? "" : "Choose a date that matches this shift category.");
@@ -629,6 +645,48 @@
       var trigger = event.target.closest("[data-open-roster-add]");
       if (trigger) openAdd(trigger.closest("[data-roster-dropzone]"));
     });
+    root.addEventListener("click", function (event) {
+      var openPicker = event.target.closest("[data-open-off-shift-picker]");
+      if (openPicker) {
+        var group = openPicker.closest("[data-off-shift-group]");
+        var picker = group && group.querySelector("[data-off-shift-picker]");
+        if (picker && !picker.open) picker.showModal();
+        return;
+      }
+      var closePicker = event.target.closest("[data-close-off-shift-picker]");
+      if (closePicker) {
+        var pickerDialog = closePicker.closest("dialog");
+        if (pickerDialog) pickerDialog.close();
+      }
+    });
+    root.addEventListener("click", async function (event) {
+      var button = event.target.closest("[data-mark-off-shift]");
+      if (!button) return;
+      if (!canEditRoster) return notify("You do not have permission to move staff onto an off day.", true);
+      var card = button.closest("[data-off-shift-group]");
+      var staffId = button.dataset.staffId;
+      var dutyDate = button.dataset.date;
+      if (!card || !staffId || !dutyDate) return notify("Choose a rostered person and duty date.", true);
+      button.disabled = true;
+      try {
+        var result = await postAction({
+          action: "off_shift",
+          staff_id: staffId,
+          date: dutyDate,
+          plant_id: button.dataset.plantId,
+          section_id: button.dataset.sectionId,
+          week_start: card.dataset.weekStart,
+          week_end: card.dataset.weekEnd
+        });
+        var picker = card.querySelector("[data-off-shift-picker]");
+        if (picker && picker.open) picker.close();
+        notify(result.message || "Staff moved to the off day. Refreshing the roster…", false);
+        window.setTimeout(function () { window.location.reload(); }, 350);
+      } catch (error) {
+        notify(error.message, true);
+        button.disabled = false;
+      }
+    });
     root.addEventListener("click", async function (event) {
       var openPicker = event.target.closest("[data-open-supervisor-picker]");
       if (openPicker) {
@@ -662,6 +720,7 @@
           action: "supervisor",
           user_id: supervisorOption.value,
           assignment_id: supervisorOption.dataset.assignmentId,
+          date: (cell.querySelector("[data-supervisor-date]") || {}).value || "",
           shift_id: cell.dataset.shiftId,
           section_id: cell.dataset.sectionId,
           plant_id: cell.dataset.plantId,
@@ -726,17 +785,20 @@
     });
 
     root.addEventListener("dragstart", function (event) {
-      var chip = event.target.closest("[data-assignment-id]");
+      var chip = event.target.closest("[data-assignment-id], [data-off-day-staff]");
       if (!chip || chip.getAttribute("draggable") !== "true") return;
       var sourceZone = chip.closest("[data-roster-dropzone]");
-      var staffIds = selectedCrewStaffIds(chip);
+      var offShiftZone = chip.closest("[data-off-shift-dropzone]");
+      var fromOffDay = chip.dataset.offDayStaff === "true";
+      var staffIds = fromOffDay ? [chip.dataset.staffId] : selectedCrewStaffIds(chip);
       dragged = {
         id: chip.dataset.assignmentId,
+        fromOffDay: fromOffDay,
         staffId: chip.dataset.staffId,
         staffName: chip.querySelector(".sc-staff-name")?.textContent.trim() || "Staff member",
         staffIds: staffIds,
         sourceShiftIds: selectedCrewSourceShiftIds(chip, staffIds),
-        date: chip.dataset.date,
+        date: chip.dataset.date || (offShiftZone ? offShiftZone.dataset.date : ""),
         shiftId: chip.dataset.shiftId || (sourceZone ? sourceZone.dataset.shiftId : ""),
         plantId: chip.dataset.plantId || (sourceZone ? sourceZone.dataset.plantId : ""),
         sectionId: chip.dataset.sectionId || (sourceZone ? sourceZone.dataset.sectionId : ""),
@@ -748,33 +810,61 @@
       };
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData("text/plain", JSON.stringify({ staff_ids: staffIds }));
-      root.querySelectorAll("[data-assignment-id]").forEach(function (candidate) {
-        if (staffIds.indexOf(candidate.dataset.staffId) >= 0 && crewScopeKey(candidate) === crewScopeKey(chip)) {
+      root.querySelectorAll("[data-assignment-id], [data-off-day-staff]").forEach(function (candidate) {
+        if (staffIds.indexOf(candidate.dataset.staffId) >= 0 && (!sourceZone || crewScopeKey(candidate) === crewScopeKey(chip))) {
           candidate.classList.add("is-dragging");
         }
       });
     });
     root.addEventListener("dragend", function (event) {
-      root.querySelectorAll("[data-assignment-id].is-dragging").forEach(function (chip) { chip.classList.remove("is-dragging"); });
+      root.querySelectorAll("[data-assignment-id].is-dragging, [data-off-day-staff].is-dragging").forEach(function (chip) { chip.classList.remove("is-dragging"); });
       root.querySelectorAll(".is-drop-target").forEach(function (item) { item.classList.remove("is-drop-target"); });
       dragged = null;
       clearCrewSelection();
     });
     root.addEventListener("dragover", function (event) {
-      var zone = event.target.closest("[data-roster-dropzone], [data-supervisor-dropzone], [data-leave-dropzone]");
+      var zone = event.target.closest("[data-roster-dropzone], [data-supervisor-dropzone], [data-leave-dropzone], [data-off-shift-dropzone]");
       if (!zone || !dragged || (zone.matches("[data-roster-dropzone]") && zone.dataset.hasDates === "false")) return;
       if (zone.matches("[data-supervisor-dropzone]") && !canManageSupervisors) return;
       if (zone.matches("[data-leave-dropzone]") && !canManageAvailability) return;
+      if (zone.matches("[data-off-shift-dropzone]") && (!canEditRoster || dragged.fromOffDay)) return;
+      if (zone.matches("[data-roster-dropzone]") && dragged.fromOffDay && !canAddRoster) return;
       event.preventDefault();
       zone.classList.add("is-drop-target");
     });
     root.addEventListener("dragleave", function (event) {
-      var zone = event.target.closest("[data-roster-dropzone], [data-supervisor-dropzone], [data-leave-dropzone]");
+      var zone = event.target.closest("[data-roster-dropzone], [data-supervisor-dropzone], [data-leave-dropzone], [data-off-shift-dropzone]");
       if (zone && !zone.contains(event.relatedTarget)) zone.classList.remove("is-drop-target");
     });
     root.addEventListener("drop", async function (event) {
-      var zone = event.target.closest("[data-roster-dropzone], [data-supervisor-dropzone], [data-leave-dropzone]");
+      var zone = event.target.closest("[data-roster-dropzone], [data-supervisor-dropzone], [data-leave-dropzone], [data-off-shift-dropzone]");
       if (!zone || !dragged) return;
+
+      if (zone.matches("[data-off-shift-dropzone]")) {
+        event.preventDefault();
+        zone.classList.remove("is-drop-target");
+        if (!canEditRoster) return notify("You do not have permission to move staff onto an off day.", true);
+        if (dragged.fromOffDay) return;
+        if (dragged.staffIds.length > 1) return notify("Move one person at a time onto an off day.", true);
+        if (dragged.plantId !== zone.dataset.plantId || dragged.sectionId !== zone.dataset.sectionId) {
+          return notify("Keep off-day changes within the same plant and section.", true);
+        }
+        if (dragged.date !== zone.dataset.date) return notify("Drop the staff member onto the same date as their assignment.", true);
+        try {
+          var offResult = await postAction({
+            action: "off_shift",
+            staff_id: dragged.staffId,
+            date: zone.dataset.date,
+            plant_id: zone.dataset.plantId,
+            section_id: zone.dataset.sectionId,
+            week_start: zone.dataset.weekStart,
+            week_end: zone.dataset.weekEnd
+          });
+          notify(offResult.message || "Staff moved to the off day. Refreshing the roster…", false);
+          window.setTimeout(function () { window.location.reload(); }, 350);
+        } catch (error) { notify(error.message, true); }
+        return;
+      }
 
       if (zone.matches("[data-leave-dropzone]")) {
         event.preventDefault();
@@ -798,11 +888,43 @@
         return;
       }
 
+      if (zone.matches("[data-roster-dropzone]") && dragged.fromOffDay) {
+        event.preventDefault();
+        zone.classList.remove("is-drop-target");
+        if (!canAddRoster) return notify("You do not have permission to add staff to the duty roster.", true);
+        if (dragged.plantId !== zone.dataset.plantId || dragged.sectionId !== zone.dataset.sectionId) {
+          return notify("Keep staff within the same treatment plant and section.", true);
+        }
+        var offDayDate = dragged.date;
+        var targetDates = (zone.dataset.categoryDates || "").split(",").filter(Boolean);
+        if (!targetDates.includes(offDayDate)) {
+          return notify("This off-day can only be added to a matching weekend or public holiday roster cell.", true);
+        }
+        try {
+          var addedResult = await postAction({
+            action: "add",
+            single_date: true,
+            staff_ids: [dragged.staffId],
+            date: offDayDate,
+            shift_id: zone.dataset.shiftId,
+            plant_id: zone.dataset.plantId,
+            section_id: zone.dataset.sectionId,
+            day_type: zone.dataset.dayType,
+            week_start: zone.dataset.weekStart,
+            week_end: zone.dataset.weekEnd
+          });
+          notify(addedResult.message || "Staff added to the selected duty date. Refreshing the roster…", false);
+          window.setTimeout(function () { window.location.reload(); }, 350);
+        } catch (error) { notify(error.message, true); }
+        return;
+      }
+
       if (zone.matches("[data-supervisor-dropzone]")) {
         event.preventDefault();
         zone.classList.remove("is-drop-target");
         if (dragged.staffIds.length > 1) return notify("Assign one supervisor at a time. Drag a selected group to a duty shift cell.", true);
         if (!canManageSupervisors) return notify("You do not have permission to assign a weekly shift supervisor.", true);
+        if (!dragged.supervisorEligible) return notify("Only designated shift supervisors can be assigned here.", true);
         if (dragged.plantId !== zone.dataset.plantId) return notify("Supervisors must remain within the same treatment plant.", true);
         if (dragged.sectionId !== zone.dataset.sectionId) return notify("Supervisors must remain within the same section.", true);
         if (dragged.weekStart !== zone.dataset.weekStart || dragged.weekEnd !== zone.dataset.weekEnd) return notify("Choose a user assigned during this roster week.", true);
@@ -811,13 +933,14 @@
             action: "supervisor",
             user_id: dragged.staffId,
             assignment_id: dragged.id || "",
+            date: dragged.date,
             shift_id: zone.dataset.shiftId,
             section_id: zone.dataset.sectionId,
             plant_id: zone.dataset.plantId,
             week_start: zone.dataset.weekStart,
             week_end: zone.dataset.weekEnd
           });
-          notify("Weekly shift supervisor assigned. Refreshing the roster…", false);
+          notify("Shift supervisor assigned. Refreshing the roster…", false);
           window.setTimeout(function () { window.location.reload(); }, 500);
         } catch (error) { notify(error.message, true); }
         return;
@@ -834,6 +957,7 @@
         dragged.weekStart === zone.dataset.weekStart &&
         dragged.weekEnd === zone.dataset.weekEnd &&
         dragged.dayType === zone.dataset.dayType &&
+        dragged.date === zone.dataset.date &&
         dragged.staffIds.length === 1
       ) {
         return notify("Staff member is already assigned to this shift and category.", false);
@@ -875,7 +999,7 @@
           moveResult = await postAction(Object.assign({}, movePayload, { swap_staff_ids: swapStaffIds }));
           swapped = true;
         }
-        notify(swapped ? "Weekly crews swapped. Refreshing the roster…" : (moveResult.message || movedStaffCount + " selected staff moved. Refreshing the roster…"), false);
+        notify(swapped ? "Duty assignments swapped. Refreshing the roster…" : (moveResult.message || movedStaffCount + " selected staff moved. Refreshing the roster…"), false);
         window.setTimeout(function () { window.location.reload(); }, 500);
       } catch (error) { notify(error.message, true); }
     });
@@ -918,6 +1042,7 @@
         try {
           var result = await postAction({
             action: "add",
+            single_date: true,
             date: document.getElementById("sc-roster-dialog-date").value,
             shift_id: document.getElementById("sc-roster-dialog-shift").value,
             plant_id: document.getElementById("sc-roster-dialog-plant-id").value,
@@ -927,14 +1052,9 @@
             section_id: document.getElementById("sc-roster-dialog-section").value,
             staff_ids: staffIds
           });
-          var applied = applyAddedAssignments(result);
           dialog.close();
-          if (!applied && result.assignments && result.assignments.length) {
-            notify("Weekly shift team updated. Reloading the roster view…", false);
-            window.setTimeout(function () { window.location.reload(); }, 350);
-          } else {
-            notify(result.message || "Weekly shift team updated for " + staffIds.length + " selected staff.", false);
-          }
+          notify(result.message || "Duty assignments updated.", false);
+          window.setTimeout(function () { window.location.reload(); }, 350);
         } catch (error) {
           document.getElementById("sc-roster-dialog-status").textContent = error.message;
         } finally {

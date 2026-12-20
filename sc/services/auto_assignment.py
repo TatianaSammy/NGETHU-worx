@@ -34,11 +34,10 @@ def assign_roster(roster_id, section_id=None, start_date=None):
         ).exists():
             continue
         try:
-            MonthlyDutyRoster.assign_monthly_shifts_bulk(
-                roster,
-                section,
-                start_date=start_date,
-            )
+            result = MonthlyDutyRoster.assign_monthly_shifts_bulk(roster, section, start_date=start_date)
+            missing = sum(item["missing"] for item in result["shortages"])
+            if missing:
+                logger.warning("Roster %s section %s has %s unfilled staff slots", roster.pk, section.pk, missing)
             assigned += 1
         except Exception:
             logger.exception(

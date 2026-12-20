@@ -5,11 +5,16 @@
 
 {% block extra_css %}
     {{ block.super }}
-    <link rel="stylesheet" href="{% static 'ca/css/pages/batch-workbench.css' %}?v=20261120-inspection-outcome-v1">
+    <link rel="stylesheet" href="{% static 'ca/css/pages/batch-workbench.css' %}?v=20261210-failed-coa-report-v1">
 {% endblock %}
 
 {% block content %}
 <main class="ca-batch-workbench" aria-labelledby="batch-workbench-title" data-workbench>
+    {% if request.GET.analysis_complete == "1" %}
+        <div class="sr-only" role="status" aria-live="assertive" data-ca-analysis-complete-voice>
+            Chemical analysis is complete for {{ batch.chemical.name }} batch {{ batch.sample_id }}. All required parameters have been recorded.
+        </div>
+    {% endif %}
     {% for message in messages %}
         {% if "committee-inspection-success" in message.tags or "committee-inspection-review" in message.tags %}
             <dialog class="ca-inspection-outcome{% if "committee-inspection-review" in message.tags %} ca-inspection-outcome--review{% endif %}" data-ca-inspection-outcome aria-labelledby="ca-inspection-outcome-title" aria-describedby="ca-inspection-outcome-message">
@@ -189,7 +194,7 @@
                 {% elif stage.key == "checklist" %}
                     <div class="ca-workflow-checklist-state{% if checklist and checklist.completed %} is-complete{% endif %}">
                         <span class="ca-workflow-checklist-state__icon"><i class="fa-solid {% if checklist and checklist.completed %}fa-clipboard-check{% else %}fa-clipboard-list{% endif %}" aria-hidden="true"></i></span>
-                        <div><strong>{% if checklist and checklist.completed %}Receiving checklist confirmed{% else %}Receiving checklist required{% endif %}</strong><p>{% if checklist and checklist.completed %}Completed {{ checklist.completed_at|date:"d M Y H:i" }}{% if checklist.completed_by %} by {{ checklist.completed_by.get_full_name|default:checklist.completed_by.get_username }}{% endif %}{% else %}Verify product identity, batch condition and safety information before starting the assay.{% endif %}</p></div>
+                        <div><strong>{% if checklist and checklist.completed %}Receiving checklist confirmed{% else %}Receiving checklist required{% endif %}</strong><p>{% if checklist and checklist.completed %}Completed {{ checklist.completed_at|date:"d M Y H:i" }}{% if checklist.completed_by %} by {{ checklist.completed_by.get_full_name|default:checklist.completed_by.get_username }}{% endif %}{% else %}Verify chemical homogeneity, stability, reactivity hazards, and COA/SDS analytical baselines prior to testing.{% endif %}</p></div>
                     </div>
                 {% elif stage.key == "analysis" %}
                     <div class="ca-analysis-progress">
@@ -201,35 +206,43 @@
                         <div class="ca-workbench-results">
                             <div class="ca-workbench-results__heading"><strong>Recorded assay results</strong><span>{{ test_results|length }} parameter{{ test_results|length|pluralize }}</span></div>
                             <div class="table-responsive"><table class="table"><thead><tr><th>Parameter</th><th>Result</th><th>Evaluation</th><th>Analyst</th></tr></thead><tbody>
-                                {% for result in test_results %}<tr><td>{{ result.parameter|default:"—" }}</td><td>{% if result.value is not None %}{{ result.value }}{% else %}{{ result.textual_result|default:"—" }}{% endif %} {{ result.parameter.unit|default:"" }}</td><td><span class="ca-result-state ca-result-state--{{ result.status|lower|default:'pending' }}">{{ result.get_status_display|default:result.status|default:"Pending" }}</span></td><td>{{ result.analyst|default:"—" }}</td></tr>{% endfor %}
+                                {% for result in test_results %}<tr><td>{{ result.parameter|default:"—" }}</td><td>{% if result.value is not None %}{{ result.value|floatformat:2 }}{% else %}{{ result.textual_result|default:"—" }}{% endif %} {{ result.parameter.unit|default:"" }}</td><td><span class="ca-result-state ca-result-state--{{ result.status|lower|default:'pending' }}">{{ result.get_status_display|default:result.status|default:"Pending" }}</span></td><td>{{ result.analyst|default:"—" }}</td></tr>{% endfor %}
                             </tbody></table></div>
                         </div>
                     {% endif %}
                 {% elif stage.key == "quality" %}
                     <div class="ca-workflow-facts">
-                        <div><span>Chemist reviewer</span><strong>{{ process.qa_officer|default:"Not assigned" }}</strong></div>
-                        <div><span>Review recorded</span><strong>{{ process.qa_reviewed_at|date:"d M Y H:i"|default:"Pending" }}</strong></div>
-                        <div><span>Retest cycles</span><strong>{{ process.rework_count|default:0 }}</strong></div>
-                        <div><span>Failed results</span><strong>{{ process.failed_tests.count|default:0 }}</strong></div>
+                        <div><span>Chemist &amp; Cert Approver</span><strong>{% if coa and coa.is_approved and coa.approved_by %}{{ coa.approved_by.get_full_name|default:coa.approved_by.get_username }}{% elif process.qa_officer %}{{ process.qa_officer.get_full_name|default:process.qa_officer.get_username }}{% else %}Pending cert approval{% endif %}</strong></div>
+                        <div><span>Review &amp; Certification</span><strong>{% if coa and coa.approved_on %}{{ coa.approved_on|date:"d M Y H:i" }}{% else %}{{ process.qa_reviewed_at|date:"d M Y H:i"|default:"Pending" }}{% endif %}</strong></div>
+                        <div><span>Certificate Status</span><strong>{% if coa and coa.has_failed_results %}{% if coa.pdf_file and coa.qr_code %}Non-conforming Certificate issued · not approved{% else %}Non-conforming Certificate pending generation{% endif %}{% else %}{{ coa.generation_status|default:"Awaiting review" }}{% endif %}</strong></div>
+                        <div><span>Failed Results</span><strong>{{ process.failed_tests.count|default:0 }}</strong></div>
+                        {% if coa and coa.sample_id %}
+                            <div><span>Certificate Reference</span><strong>{{ coa.sample_id }}</strong></div>
+                        {% endif %}
+                        {% if coa and coa.verified_hash %}
+                            <div><span>Verification SHA-256</span><strong><code>{{ coa.verified_hash|slice:":16" }}…</code></strong></div>
+                        {% endif %}
                     </div>
-                    {% if corrective_actions %}<div class="ca-workbench-results__heading"><strong>Corrective actions</strong><span>{{ corrective_actions|length }} record{{ corrective_actions|length|pluralize }}</span></div>{% endif %}
-                    
-                      {% if process.oos_investigations.exists %}
-                          <div class="ca-workbench-results">
-                              <div class="ca-workbench-results__heading"><strong>Out-of-specification investigations</strong><span>{{ process.oos_investigations.count }} linked investigation{{ process.oos_investigations.count|pluralize }}</span></div>
-                              <div class="table-responsive"><table class="table"><thead><tr><th>Parameter</th><th>Initial result</th><th>Assignable cause</th><th>Corrective action</th><th>Disposition</th><th>Status</th></tr></thead><tbody>
-                                  {% for investigation in process.oos_investigations.all %}<tr><td>{{ investigation.parameter.parameter_name }}</td><td>{{ investigation.initial_result_snapshot.value|default:investigation.initial_result_snapshot.textual_result }} · {{ investigation.initial_result_snapshot.status }}</td><td>{{ investigation.assignable_cause }}</td><td>{{ investigation.corrective_action|default:"—" }}</td><td>{{ investigation.final_disposition|default:"Under investigation" }}</td><td>{{ investigation.get_status_display }}</td></tr>{% endfor %}
-                              </tbody></table></div>
-                          </div>
-                      {% endif %}
-                {% elif stage.key == "certificate" %}
-                    <div class="ca-workflow-facts">
-                        <div><span>Sample reference</span><strong>{{ coa.sample_id|default:"Not generated" }}</strong></div>
-                        <div><span>Certificate status</span><strong>{{ coa.generation_status|default:"Pending" }}</strong></div>
-                        <div><span>Generated</span><strong>{{ coa.date_of_report|date:"d M Y H:i"|default:"—" }}</strong></div>
-                        <div><span>Approved</span><strong>{{ coa.approved_on|date:"d M Y H:i"|default:"Pending" }}</strong></div>
-                    </div>
-                    {% if coa and coa.pdf_file %}<a class="ca-workbench-document-link" href="{% url 'ca:coa-download' coa.pk %}"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i> Download Certificate of Analysis</a>{% endif %}
+                    {% if coa and coa.pdf_file %}
+                        <a class="ca-workbench-document-link" href="{% url 'ca:coa-download' coa.pk %}"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i> {% if coa.has_failed_results %}Download Non-Conforming Certificate of Analysis · Not Approved{% elif coa.is_approved %}Download Signed &amp; Stamped Certificate of Analysis{% else %}Download CoA Draft{% endif %}</a>
+                    {% endif %}
+                    {% if can_generate_nonconforming_coa %}
+                        <div class="ca-nonconforming-coa-action">
+                            <p>A non-conforming Certificate of Analysis records the failed results. It remains unapproved and does not authorize use of the batch.</p>
+                            <form method="post" action="{% url 'ca:batch-generate-nonconforming-coa' batch.pk %}">
+                                {% csrf_token %}
+                                <button type="submit" class="ca-workflow-primary-action"><i class="fa-solid fa-file-circle-exclamation" aria-hidden="true"></i> Generate Non-Conforming Certificate of Analysis</button>
+                            </form>
+                        </div>
+                    {% endif %}
+                    {% if process.oos_investigations.exists %}
+                        <div class="ca-workbench-results">
+                            <div class="ca-workbench-results__heading"><strong>Recorded out-of-specification reviews</strong><span>{{ process.oos_investigations.count }} record{{ process.oos_investigations.count|pluralize }}</span></div>
+                            <div class="table-responsive"><table class="table"><thead><tr><th>Parameter</th><th>Initial result</th><th>Disposition</th><th>Status</th></tr></thead><tbody>
+                                {% for investigation in process.oos_investigations.all %}<tr><td>{{ investigation.parameter.parameter_name }}</td><td>{% if investigation.initial_result_snapshot.value != None %}{{ investigation.initial_result_snapshot.value|floatformat:2 }}{% else %}{{ investigation.initial_result_snapshot.textual_result|default:"—" }}{% endif %} · {{ investigation.initial_result_snapshot.status }}</td><td>{{ investigation.final_disposition|default:"Closed" }}</td><td>{{ investigation.get_status_display }}</td></tr>{% endfor %}
+                            </tbody></table></div>
+                        </div>
+                    {% endif %}
                 {% elif stage.key == "disposition" %}
                     <div class="ca-workflow-facts">
                         <div><span>Available stock</span><strong>{{ batch.available_quantity }} {{ batch.unit }}</strong></div>
@@ -263,6 +276,29 @@
     {{ block.super }}
     <script src="{% static 'ca/js/batch-workbench.js' %}?v=20261023-workflow-theater" defer></script>
     <script>
+        (() => {
+            const alertNode = document.querySelector("[data-ca-analysis-complete-voice]");
+            if (!alertNode) return;
+            const message = alertNode.textContent.replace(/\s+/g, " ").trim();
+            const pageUrl = new URL(window.location.href);
+            pageUrl.searchParams.delete("analysis_complete");
+            window.history.replaceState({}, "", pageUrl.toString());
+            window.setTimeout(() => {
+                if (!message || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
+                const utterance = new SpeechSynthesisUtterance(message);
+                const settings = window.GlobalNotifications?.voiceSettings || {};
+                utterance.lang = settings.language || "en-GB";
+                utterance.rate = Number.isFinite(Number(settings.speech_rate))
+                    ? Math.max(0.5, Math.min(2, Number(settings.speech_rate))) : 1;
+                utterance.pitch = Number.isFinite(Number(settings.speech_pitch))
+                    ? Math.max(0.1, Math.min(2, Number(settings.speech_pitch))) : 1;
+                utterance.volume = Number.isFinite(Number(settings.volume))
+                    ? Math.max(0, Math.min(1, Number(settings.volume))) : 1;
+                window.speechSynthesis.cancel();
+                window.speechSynthesis.speak(utterance);
+            }, 350);
+        })();
+
         document.querySelectorAll("[data-ca-inspection-outcome]").forEach((dialog) => {
             if (typeof dialog.showModal === "function") dialog.showModal();
             else dialog.setAttribute("open", "");

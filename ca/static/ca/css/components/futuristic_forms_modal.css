@@ -621,8 +621,8 @@
 }
 
 .ca-compact-select option {
-    background: #0d1e38;
-    color: #ffffff;
+    background: var(--theme-surface-strong, #1a2a40);
+    color: var(--theme-text, #f8fafc);
     padding: 8px;
 }
 

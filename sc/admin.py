@@ -26,11 +26,20 @@ from .models import (
     ShiftSupervisor,
     ShiftAssignment,
     MonthlyDutyRoster,
-    WeeklyShiftTeam,
+    PublicHoliday,
     ShiftHandover,
     Apparatus,
     ApparatusCondition,
 )
+
+
+@admin.register(PublicHoliday)
+class PublicHolidayAdmin(admin.ModelAdmin):
+    list_display = ("date", "name", "declared_by", "updated_at")
+    list_filter = ("date",)
+    search_fields = ("name", "notes", "declared_by__username")
+    ordering = ("date",)
+    readonly_fields = ("created_at", "updated_at")
 
 
 # =============================================================================
@@ -777,45 +786,6 @@ class MonthlyDutyRosterAdmin(SCScopedAdminMixin, admin.ModelAdmin):
 
     assignment_total.short_description = "Assignments"
 
-
-@admin.register(WeeklyShiftTeam)
-class WeeklyShiftTeamAdmin(SCScopedAdminMixin, ReadOnlyAdmin):
-    list_display = (
-        "week_start",
-        "week_end",
-        "shift",
-        "section",
-        "treatment_plant_name",
-        "supervisor",
-        "member_count",
-        "is_reconciled",
-    )
-    list_filter = ("is_reconciled", "shift__treatment_plant", "section", "week_start")
-    search_fields = ("shift__name", "section__name", "duty_roster__treatment_plant__name", "supervisor__username")
-    readonly_fields = (
-        "duty_roster", "shift", "section", "week_start", "week_end",
-        "supervisor", "supervisor_designated_by", "members_list", "is_reconciled", "updated_at",
-    )
-
-    def get_queryset(self, request):
-        return super().get_queryset(request).select_related(
-            "duty_roster__treatment_plant", "shift", "section", "supervisor", "supervisor_designated_by"
-        ).prefetch_related("members")
-
-    def treatment_plant_name(self, obj):
-        return obj.duty_roster.treatment_plant.name
-
-    def member_count(self, obj):
-        return len(obj.members.all())
-
-    def members_list(self, obj):
-        return ", ".join(
-            member.get_full_name() or member.get_username()
-            for member in obj.members.all()
-        ) or "No team members"
-
-    def has_change_permission(self, request, obj=None):
-        return False
 
 
 # =============================================================================

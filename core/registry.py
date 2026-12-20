@@ -181,6 +181,13 @@ class ModelRegistry:
             "meta": entry.meta,
             "config": entry.config,
             "custom_actions": entry.custom_actions,
+            "ui_permissions": {
+                "can_view": self.user_can_registry_action(request, "list", entry),
+                "can_create": self.user_can_registry_action(request, "create", entry),
+                "can_update": self.user_can_registry_action(request, "update", entry),
+                "can_delete": self.user_can_registry_action(request, "delete", entry),
+                "can_export": self.user_can_registry_action(request, "export", entry),
+            },
         })
         if request.headers.get("HX-Request"):
             mode = "partial"
@@ -1016,17 +1023,27 @@ class ModelRegistry:
     def clear_runtime(self, key: str):
         self._runtime.pop(key, None)
     def check_policy(self, request, action: str, entry: RegistryEntry):
-        if (
-            getattr(request.user, "is_active", False)
-            and getattr(request.user, "is_superuser", False)
-        ):
+        from core.engine.super_user import SuperUserEngine
+
+        if not self.registry_action_enabled(action, entry):
+            from django.core.exceptions import PermissionDenied
+
+            raise PermissionDenied(f"Registry action '{action}' is disabled for {entry.meta['key']}.")
+
+        if SuperUserEngine.is_superuser(request.user):
             return True
         if entry.policy:
-            return entry.policy(request, action, entry)
-        perm = f"{entry.meta['app_label']}.{action}_{entry.meta['model_name']}"
-        if not request.user.has_perm(perm):
+            allowed = entry.policy(request, action, entry)
+            if not allowed:
+                from django.core.exceptions import PermissionDenied
+
+                raise PermissionDenied(f"Registry policy denied '{action}' for {entry.meta['key']}.")
+            return True
+        if not self.user_can_action(request.user, entry.model, action):
             from django.core.exceptions import PermissionDenied
-            raise PermissionDenied(perm)
+            raise PermissionDenied(
+                f"Permission denied for '{action}' on {entry.meta['key']}."
+            )
         return True
     def resolve_queryset(self, model, request, config):
         if config.get("queryset_factory"):
@@ -1250,11 +1267,101 @@ class ModelRegistry:
 
         return DynamicForm
 
-    def sidebar(self, app_label: Optional[str] = None):
+    @staticmethod
+    def user_can_action(user, model, action: str) -> bool:
+        """Check the standard model permission required by a registry action."""
+        from core.engine.super_user import SuperUserEngine
+
+        if not getattr(user, "is_authenticated", False):
+            return False
+        if SuperUserEngine.is_superuser(user):
+            return True
+
+        opts = model._meta
+        permission_action = {
+            "list": "view",
+            "detail": "view",
+            "view": "view",
+            "history": "view",
+            "schema": "view",
+            "create": "add",
+            "update": "change",
+            "inline_edit": "change",
+            "patch": "change",
+            "delete": "delete",
+            "bulk_delete": "delete",
+            "export": "export",
+        }.get(action, action)
+        permission = f"{opts.app_label}.{permission_action}_{opts.model_name}"
+        if action == "export" and permission_action not in {
+            codename for codename, _ in opts.permissions
+        }:
+            # Django does not create export permissions by default, so exports
+            # follow view access unless the model declares a dedicated rule.
+            permission = f"{opts.app_label}.view_{opts.model_name}"
+        return bool(user.has_perm(permission))
+
+    def user_can_registry_action(self, request, action: str, entry: RegistryEntry) -> bool:
+        from core.engine.super_user import SuperUserEngine
+
+        if not self.registry_action_enabled(action, entry):
+            return False
+
+        if SuperUserEngine.is_superuser(request.user):
+            return True
+        if entry.policy:
+            try:
+                return bool(entry.policy(request, action, entry))
+            except Exception:
+                return False
+        return self.user_can_action(request.user, entry.model, action)
+
+    @staticmethod
+    def registry_action_enabled(action: str, entry: RegistryEntry) -> bool:
+        capability = {
+            "create": "has_create",
+            "delete": "has_delete",
+            "bulk_delete": "has_bulk_delete",
+        }.get(action)
+        return capability is None or bool(entry.meta.get(capability, True))
+
+    def sidebar(self, app_label: Optional[str] = None, request=None):
+        if app_label is not None and not isinstance(app_label, str):
+            # Compatibility for consumers that passed the request positionally.
+            request, app_label = app_label, None
         grouped = defaultdict(list)
         entries = self.for_app(app_label) if app_label else self.all()
         for e in entries:
             m = e.meta
+            if not m.get("show_in_sidebar", True):
+                continue
+
+            action_capabilities = {
+                "view": True,
+                "create": bool(m.get("has_create")),
+                "update": bool(m.get("has_update")),
+                "delete": bool(m.get("has_delete")),
+                "export": bool(m.get("has_export")),
+            }
+            if request is not None:
+                def policy_or_permission(action):
+                    if e.policy:
+                        try:
+                            return bool(e.policy(request, action, e))
+                        except Exception:
+                            return False
+                    return self.user_can_action(request.user, e.model, action)
+
+                view_allowed = policy_or_permission("list")
+                if not e.policy:
+                    view_allowed = self.user_can_action(request.user, e.model, "view")
+                if not view_allowed:
+                    continue
+                for action, enabled in tuple(action_capabilities.items()):
+                    permission_action = "list" if action == "view" else action
+                    action_capabilities[action] = bool(
+                        enabled and policy_or_permission(permission_action)
+                    )
             grouped[m["app_label"]].append({
                 "key": m["key"],
                 "label": m.get("label_plural") or m.get("label") or m["model_name"],
@@ -1266,8 +1373,7 @@ class ModelRegistry:
                     "export": self.url(m["model_name"], "export", m["app_label"]),
                 },
                 "capabilities": {
-                    "create": m["has_create"],
-                    "export": m["has_export"],
+                    **action_capabilities,
                     "inline": m["has_inline"],
                 },
                 "actions": list(e.custom_actions.keys()),

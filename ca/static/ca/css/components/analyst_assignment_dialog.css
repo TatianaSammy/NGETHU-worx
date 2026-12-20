@@ -15,15 +15,31 @@
     backdrop-filter: blur(7px);
 }
 
+body:has(.ca-analyst-assignment-dialog[open]),
+body:has(.ca-assignment-page-overlay) {
+    overflow: hidden;
+}
+
 .ca-assignment-dialog-shell,
 .ca-assignment-page-dialog {
-    overflow: auto;
+    overflow: hidden;
     max-height: min(90dvh, 48rem);
     color: var(--ca-text-primary, #122b42);
     background: var(--ca-surface, #fff);
     border: 1px solid rgb(139 162 190 / 38%);
     border-radius: 1.15rem;
     box-shadow: 0 28px 90px rgb(1 14 32 / 38%);
+}
+
+.ca-assignment-dialog-shell {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.ca-assignment-page-dialog {
+    overflow-y: auto;
+    overflow-x: hidden;
 }
 
 .ca-assignment-dialog-header {
@@ -71,7 +87,11 @@
 }
 
 .ca-assignment-dialog-content {
-    overflow: auto;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
     max-height: calc(min(90dvh, 48rem) - 4.4rem);
 }
 
@@ -125,8 +145,7 @@
     color: #078ba2;
 }
 
-.ca-assignment-window p,
-.ca-assignment-help {
+.ca-assignment-window p {
     margin: 0;
     color: var(--ca-text-muted, #64788b);
     font-size: .76rem;
@@ -162,70 +181,9 @@
     border: 0;
 }
 
-.ca-assignment-fieldset legend {
-    margin-bottom: .35rem;
-    font-size: .9rem;
-    font-weight: 760;
-}
-
-.ca-assignment-count {
-    display: inline-grid;
-    min-width: 1.4rem;
-    height: 1.4rem;
-    margin-left: .25rem;
-    padding: 0 .3rem;
-    place-items: center;
-    color: #087f95;
-    background: rgb(8 145 178 / 10%);
-    border-radius: 999px;
-    font-size: .68rem;
-    vertical-align: .08rem;
-}
-
-.ca-assignment-search {
-    display: flex;
-    align-items: center;
-    gap: .55rem;
-    min-height: 2.5rem;
-    margin-top: .65rem;
-    padding: 0 .75rem;
-    color: var(--ca-text-muted, #64788b);
-    background: var(--ca-surface, #fff);
-    border: 1px solid var(--ca-border, #dce5ed);
-    border-radius: .7rem;
-}
-
-.ca-assignment-search:focus-within {
-    border-color: #078ba2;
-    box-shadow: 0 0 0 3px rgb(8 145 178 / 12%);
-}
-
-.ca-assignment-search input {
-    width: 100%;
-    min-width: 0;
-    padding: .45rem 0;
-    color: var(--ca-text-primary, #122b42);
-    background: transparent;
-    border: 0;
-    outline: 0;
-    font: inherit;
-    font-size: .76rem;
-}
-
-.ca-assignment-visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    clip-path: inset(50%);
-}
-
 .ca-assignment-checklist {
-    max-height: 17rem;
-    overflow: auto;
+    max-height: none;
+    overflow: visible;
     margin-top: .7rem;
     padding: .65rem;
     background: var(--ca-surface-raised, #f5f8fb);

@@ -14,7 +14,7 @@
             {% endfor %}
         </select>
 
-        <div class="dropdown">
+        {% if ui_permissions.can_export %}<div class="dropdown">
             <button class="btn btn-outline-secondary btn-sm dropdown-toggle" data-bs-toggle="dropdown">
                 ⬇ Export
             </button>
@@ -25,11 +25,11 @@
                 <li><a class="dropdown-item export" data-type="json">JSON</a></li>
                 <li><a class="dropdown-item export" data-type="docx">Word</a></li>
             </ul>
-        </div>
+        </div>{% endif %}
 
-        <button id="add-btn" class="btn btn-primary btn-sm">＋ New</button>
-        <button id="save-all" class="btn btn-success btn-sm">💾 Save All</button>
-        <button id="bulk-delete-btn" class="btn btn-danger btn-sm">🗑 Bulk</button>
+        {% if ui_permissions.can_create %}<button id="add-btn" class="btn btn-primary btn-sm">＋ New</button>{% endif %}
+        {% if ui_permissions.can_update %}<button id="save-all" class="btn btn-success btn-sm">💾 Save All</button>{% endif %}
+        {% if ui_permissions.can_delete %}<button id="bulk-delete-btn" class="btn btn-danger btn-sm">🗑 Bulk</button>{% endif %}
 
     </div>
 </div>

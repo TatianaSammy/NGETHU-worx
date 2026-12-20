@@ -448,7 +448,7 @@ class VoiceSetting(models.Model):
 
     name = models.CharField(
         max_length=100,
-        default="Standard English Female (Offline)",
+        default="Sweet & Soothing Female (Offline)",
         help_text="Descriptive label for this voice profile.",
     )
     user = models.OneToOneField(
@@ -497,7 +497,7 @@ class VoiceSetting(models.Model):
         max_length=24,
         choices=VoiceVariantChoices.choices,
         blank=True,
-        default="f3",
+        default="f5",
         help_text="Specific espeak-ng voice character/timbre (leave Auto to derive from Gender).",
     )
     browser_voice_name = models.CharField(
@@ -507,18 +507,18 @@ class VoiceSetting(models.Model):
         help_text="Optional exact browser speech voice name (e.g. Microsoft Zira, Google UK English Female).",
     )
     speaking_rate_wpm = models.PositiveSmallIntegerField(
-        default=140,
+        default=150,
         validators=[MinValueValidator(80), MaxValueValidator(300)],
         verbose_name="Speaking speed (WPM)",
         help_text="Words per minute (80–300, default 140). Also scales browser speech speed.",
     )
     pitch = models.PositiveSmallIntegerField(
-        default=48,
+        default=60,
         validators=[MinValueValidator(0), MaxValueValidator(99)],
         help_text="Voice pitch (0–99, default 48; lower sounds deeper).",
     )
     word_gap_ms = models.PositiveSmallIntegerField(
-        default=1,
+        default=2,
         validators=[MinValueValidator(0), MaxValueValidator(20)],
         verbose_name="Word pause (×10 ms)",
         help_text="Pause between spoken words in 10ms units (0–20).",
@@ -622,7 +622,7 @@ class VoiceSetting(models.Model):
         variant = (self.voice_variant or "").strip()
         if not variant:
             if self.voice_gender == self.GenderChoices.FEMALE:
-                variant = "f3"
+                variant = "f5"
             elif self.voice_gender == self.GenderChoices.MALE:
                 variant = "m3"
         if variant:
@@ -648,17 +648,17 @@ class VoiceSetting(models.Model):
     @classmethod
     def default_client_dict(cls) -> dict:
         return {
-            "name": "Standard English Female (Offline)",
+            "name": "Sweet & Soothing Female (Offline)",
             "enabled": True,
             "engine_mode": cls.EngineMode.OFFLINE_ESPEAK,
             "language": cls.LanguageChoices.EN_GB,
             "voice_gender": cls.GenderChoices.FEMALE,
-            "voice_variant": "f3",
+            "voice_variant": "f5",
             "browser_voice_name": "",
-            "speaking_rate_wpm": 140,
-            "pitch": 48,
-            "speech_rate": 0.88,
-            "speech_pitch": 0.96,
+            "speaking_rate_wpm": 150,
+            "pitch": 60,
+            "speech_rate": 0.94,
+            "speech_pitch": 1.2,
             "volume": 1.0,
             "play_chime": True,
             "repeat_unread": True,
@@ -785,7 +785,7 @@ def _run_espeak_cli(
         if proc.returncode != 0:
             # Retry with base female voice if custom variant isn't present
             proc = subprocess.run(
-                [binary, "-v", "en-gb+f3", "-s", str(safe_speed), "-p", str(safe_pitch), "-a", str(safe_amp), "-w", tmp_path, "--", clean_text],
+                [binary, "-v", "en-gb+f5", "-s", str(safe_speed), "-p", str(safe_pitch), "-a", str(safe_amp), "-g", str(safe_gap), "-w", tmp_path, "--", clean_text],
                 check=False,
                 capture_output=True,
                 timeout=15,
@@ -831,11 +831,11 @@ def synthesize_simple_tts(
     gtts_tld = setting.gtts_tld if setting else VoiceSetting.GTtsTldChoices.UK
     gtts_slow = bool(setting and setting.speaking_rate_wpm <= 115)
 
-    voice_spec = setting.build_espeak_voice_spec() if setting else "en-gb+f3"
-    speed = setting.speaking_rate_wpm if setting else 140
-    pitch = setting.pitch if setting else 48
+    voice_spec = setting.build_espeak_voice_spec() if setting else "en-gb+f5"
+    speed = setting.speaking_rate_wpm if setting else 150
+    pitch = setting.pitch if setting else 60
     amplitude = setting.get_espeak_amplitude() if setting else 160
-    word_gap = setting.word_gap_ms if setting else 1
+    word_gap = setting.word_gap_ms if setting else 2
 
     # 1. Online gTTS when engine mode permits
     if engine_mode != VoiceSetting.EngineMode.OFFLINE_ESPEAK:

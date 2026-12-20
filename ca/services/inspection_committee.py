@@ -10,11 +10,51 @@ from django.db.models import F
 from django.utils import timezone
 
 from ca.models import (
+    ChemicalAnalysisProcess,
     ChemicalInspectionAttendance,
     ChemicalInspectionCommitteeMember,
     ChemicalInspectionPlantNetwork,
     ChemicalWorkflowAlert,
 )
+
+
+def batch_for_inspection_task(task):
+    """Resolve a CA batch from either a concrete or generic Viewflow task."""
+    process = getattr(task, "process", None)
+    batch = getattr(process, "batch", None) if process is not None else None
+    if batch is not None:
+        return batch
+
+    process_id = getattr(process, "pk", None)
+    if process_id is None:
+        return None
+    ca_process = (
+        ChemicalAnalysisProcess.objects
+        .select_related("batch")
+        .filter(pk=process_id)
+        .first()
+    )
+    return ca_process.batch if ca_process is not None else None
+
+
+def eligible_stores_committee_members(plant_id):
+    """Return active committee members assigned to this plant's Stores section."""
+    if not plant_id:
+        return ChemicalInspectionCommitteeMember.objects.none()
+
+    return ChemicalInspectionCommitteeMember.objects.filter(
+        treatment_plant_id=plant_id,
+        is_active=True,
+        user__is_active=True,
+        user__assigned_treatment_plant_id=plant_id,
+        user__section__treatment_plant_id=plant_id,
+        user__section__name__iexact="Stores",
+        user__section__is_active=True,
+        role__in=(
+            ChemicalInspectionCommitteeMember.Role.MEMBER,
+            ChemicalInspectionCommitteeMember.Role.SECRETARY,
+        ),
+    )
 
 
 def inspection_committee_setup_errors(plant_id):
@@ -27,10 +67,10 @@ def inspection_committee_setup_errors(plant_id):
     members_exist = active_committee.exists()
     if not members_exist:
         errors.append("Appoint at least one active Inspection Committee member before receiving a consignment.")
-    if members_exist and not active_committee.filter(
+    if members_exist and not eligible_stores_committee_members(plant_id).filter(
         role=ChemicalInspectionCommitteeMember.Role.SECRETARY,
     ).exists():
-        errors.append("Appoint an active Inspection Committee secretary before receiving a consignment.")
+        errors.append("Appoint an active Inspection Committee secretary from this treatment plant's Stores section before receiving a consignment.")
     if members_exist and not active_committee.exclude(
         role=ChemicalInspectionCommitteeMember.Role.SECRETARY,
     ).exists():
@@ -128,8 +168,13 @@ def committee_attendance_status(batch):
     quorum_present_count = sum(
         member.pk in present_by_id for member in quorum_members
     )
+    valid_store_secretary_ids = set(
+        eligible_stores_committee_members(batch.treatment_plant_id)
+        .filter(role=ChemicalInspectionCommitteeMember.Role.SECRETARY)
+        .values_list("pk", flat=True)
+    )
     secretary_present = any(
-        member.role == ChemicalInspectionCommitteeMember.Role.SECRETARY
+        member.pk in valid_store_secretary_ids
         for member in present_members
     )
     return {
@@ -153,12 +198,12 @@ def acknowledge_committee_presence(*, alert, user, request):
         getattr(alert, "alert_type", None) != "ca_inspection_committee_receipt"
         or getattr(alert, "recipient_id", None) != getattr(user, "pk", None)
     ):
-        raise PermissionDenied("Only the committee member's own receipt alert can record attendance.")
+        raise PermissionDenied("Action restricted: Attendance requires the designated committee receipt alert.")
     batch = alert.batch
     if not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", False):
-        raise PermissionDenied("Sign in with an active committee account to acknowledge attendance.")
+        raise PermissionDenied("Access restricted: Active committee account credentials are required.")
     if not batch.treatment_plant_id:
-        raise PermissionDenied("This batch has no treatment plant scope.")
+        raise PermissionDenied("Configuration required: This batch lacks a treatment plant scope.")
 
     member = ChemicalInspectionCommitteeMember.objects.select_for_update().filter(
         treatment_plant_id=batch.treatment_plant_id,
@@ -166,23 +211,23 @@ def acknowledge_committee_presence(*, alert, user, request):
         is_active=True,
     ).first()
     if member is None:
-        raise PermissionDenied("Only an active member of this plant's Inspection Committee may acknowledge attendance.")
+        raise PermissionDenied("Action restricted: Only active Inspection Committee members for this plant may confirm attendance.")
 
     network = ChemicalInspectionPlantNetwork.objects.filter(
         treatment_plant_id=batch.treatment_plant_id
     ).only("lan_cidr", "ip_restriction_enabled").first()
     if network is None:
-        raise PermissionDenied("The treatment plant committee attendance policy has not been configured.")
+        raise PermissionDenied("Configuration required: Treatment plant committee attendance policy is not configured.")
     client_ip = request_client_ip(request)
     if network.ip_restriction_enabled:
         if not network.lan_cidr:
-            raise PermissionDenied("The treatment plant inspection LAN has not been configured.")
+            raise PermissionDenied("Configuration required: Treatment plant inspection LAN subnet is missing.")
         try:
             lan = ipaddress.ip_network(str(network.lan_cidr).strip(), strict=False)
         except ValueError as exc:
-            raise PermissionDenied("The treatment plant inspection LAN configuration is invalid.") from exc
+            raise PermissionDenied("Configuration error: Treatment plant inspection LAN specification is invalid.") from exc
         if client_ip is None or client_ip not in lan:
-            raise PermissionDenied("Attendance can only be acknowledged from the treatment plant LAN.")
+            raise PermissionDenied("Access restricted: Committee attendance may only be confirmed from the treatment plant LAN.")
 
     attendance, _created = ChemicalInspectionAttendance.objects.update_or_create(
         batch=batch,
@@ -210,11 +255,9 @@ def is_active_committee_secretary(user, plant_id):
         user
         and getattr(user, "is_authenticated", False)
         and getattr(user, "is_active", False)
-        and ChemicalInspectionCommitteeMember.objects.filter(
-            treatment_plant_id=plant_id,
+        and eligible_stores_committee_members(plant_id).filter(
             user=user,
             role=ChemicalInspectionCommitteeMember.Role.SECRETARY,
-            is_active=True,
         ).exists()
     )
 

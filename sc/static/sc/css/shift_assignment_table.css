@@ -79,7 +79,7 @@ body:has(.sc-assignment-dashboard) > .layout {
 .sc-assignment-eyebrow { display: inline-flex; align-items: center; gap: 5px; color: var(--sat-accent); font-size: .64rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
 .sc-assignment-title-block h1 { margin: 5px 0 2px; color: var(--sat-text); font-size: clamp(1.15rem, 1.8vw, 1.5rem); font-weight: 800; letter-spacing: -.025em; }
 .sc-assignment-title-block p { margin: 0; color: var(--sat-muted); font-size: .74rem; }
-.sc-assignment-header-tools { min-width: 0; }
+.sc-assignment-header-tools { display: flex; align-items: flex-end; justify-content: flex-start; gap: 6px; min-width: 0; }
 
 .sc-assignment-title-tags {
   display: flex;
@@ -118,8 +118,29 @@ body:has(.sc-assignment-dashboard) > .layout {
   flex-wrap: wrap;
   align-items: end;
   justify-content: flex-end;
+  flex: 1 1 auto;
+  min-width: 0;
   gap: 6px;
 }
+.sc-assignment-filters[hidden] { display: none !important; }
+.sc-filter-toggle {
+  display: inline-flex;
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--sat-border);
+  border-radius: 7px;
+  background: var(--sat-surface);
+  color: var(--sat-accent);
+  font-size: .72rem;
+  cursor: pointer;
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+.sc-filter-toggle:hover,
+.sc-filter-toggle[aria-expanded="true"] { border-color: var(--sat-accent); background: var(--sat-accent); color: var(--theme-on-accent, #fff); }
 
 .sc-assignment-filters label { display: grid; gap: 3px; min-width: 78px; }
 .sc-assignment-filters label > span { color: var(--sat-muted); font-size: .58rem; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
@@ -362,7 +383,7 @@ body:has(.sc-assignment-dashboard) > .layout {
 /* Robust theme-aware cell borders and compact padding to fit display area */
 .sc-weekly-roster-table tbody th,
 .sc-weekly-roster-table tbody td {
-  padding: 7px 9px;
+  padding: 4px 6px;
   border: 1px solid var(--theme-border, #cbd5e1);
   background: var(--sat-surface, var(--theme-surface));
   vertical-align: top;
@@ -486,7 +507,7 @@ body:has(.sc-assignment-dashboard) > .layout {
 }
 .sc-weekly-roster-table tbody .sc-roster-week-label small,
 .sc-weekly-roster-table tbody .sc-roster-shift-label small {
-  margin-top: 3px;
+  margin-top: 2px;
   color: var(--sat-muted);
   font-size: .64rem;
   font-weight: 600;
@@ -516,7 +537,7 @@ body:has(.sc-assignment-dashboard) > .layout {
 /* Duty cells: spacious, fluid percentage width without horizontal overflow */
 .sc-weekly-roster-table tbody .sc-roster-duty-cell {
   min-width: 0;
-  padding: 7px 9px;
+  padding: 4px 6px;
   background: var(--sat-surface);
   vertical-align: top;
   box-sizing: border-box;
@@ -576,11 +597,11 @@ body:has(.sc-assignment-dashboard) > .layout {
 .sc-roster-assignment-list.sc-roster-inline-names,
 .sc-roster-leave-list.sc-roster-inline-names {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
   align-items: stretch;
-  gap: 0 8px;
-  line-height: 1.35;
-  margin-top: 6px;
+  gap: 0 5px;
+  line-height: 1.2;
+  margin-top: 2px;
 }
 .sc-roster-inline-names .sc-assignment-staff,
 .sc-roster-inline-names .sc-roster-leave-item {
@@ -588,13 +609,13 @@ body:has(.sc-assignment-dashboard) > .layout {
   align-items: center;
   width: 100%;
   min-width: 0;
-  padding: 4px 2px;
+  padding: 2px 1px;
   border: 0;
   border-bottom: 1px solid var(--sat-border);
   border-radius: 0;
   background: transparent;
   color: var(--sat-text, #182230);
-  font-size: 0.79rem;
+  font-size: 0.73rem;
   font-weight: 600;
   cursor: grab;
   transition: background-color .12s ease, border-color .12s ease, color .12s ease;
@@ -750,6 +771,18 @@ body:has(.sc-assignment-dashboard) > .layout {
   display: inline-block;
   padding: 4px 6px;
   user-select: none;
+}
+.sc-weekly-roster-table .sc-roster-duty-cell .sc-roster-cell-empty--weekday {
+  max-width: 145px;
+  padding: 4px 8px;
+  border: 1px dashed var(--sat-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sat-accent-soft) 55%, var(--sat-surface));
+  color: var(--sat-muted) !important;
+  font-size: .58rem;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: normal;
 }
 .sc-weekly-roster-table .sc-roster-supervisor-action,
 .sc-weekly-roster-table .sc-roster-temporary-supervisor-trigger { width: 28px; height: 28px; padding: 0; justify-content: center; }

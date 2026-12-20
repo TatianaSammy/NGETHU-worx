@@ -123,11 +123,12 @@ def journal_chemical_process_status(sender, instance, created=False, raw=False, 
         {"process_id": instance.pk, "batch_id": instance.batch_id, "status": str(instance.status)},
     )
     if not created and old_status != instance.status:
-        ChemicalWorkflowAlert.objects.filter(
+        from ca.services.workflow_notifications import close_workflow_alerts
+
+        close_workflow_alerts(ChemicalWorkflowAlert.objects.filter(
             batch_id=instance.batch_id,
             alert_type="ca_workflow_stalled",
-            acknowledged_at__isnull=True,
-        ).update(acknowledged_at=timezone.now())
+        ))
 
 
 @receiver(post_save, sender=ChemicalAnalysisRequest, dispatch_uid="ca.notify_unassigned_analysis_request")
@@ -136,9 +137,41 @@ def notify_unassigned_analysis_request_on_save(sender, instance, raw=False, **kw
         return
     if instance.status != ChemicalAnalysisRequest.Status.PENDING or instance.assigned_analysts.exists():
         return
-    from ca.services.workflow_notifications import notify_unassigned_analysis_request
+    # Assign synchronously so a request receives its analyst in the request
+    # transaction whenever its approved task owner and active SC roster are
+    # already present. A second attempt after commit covers request creation
+    # that happens before the approval/workflow transaction has finished.
+    try:
+        instance.auto_assign_analysts_if_due()
+    except Exception:
+        logger.exception(
+            "Immediate chemical analyst assignment failed for request %s",
+            instance.pk,
+        )
 
-    notify_unassigned_analysis_request(instance)
+    request_id = instance.pk
+
+    def retry_assignment_after_commit():
+        try:
+            request = sender.objects.select_related("batch", "batch__treatment_plant").get(pk=request_id)
+            if (
+                request.status != ChemicalAnalysisRequest.Status.PENDING
+                or request.assigned_analysts.exists()
+            ):
+                return
+            request.auto_assign_analysts_if_due()
+            request.refresh_from_db()
+            if request.status == ChemicalAnalysisRequest.Status.PENDING and not request.assigned_analysts.exists():
+                from ca.services.workflow_notifications import notify_unassigned_analysis_request
+
+                notify_unassigned_analysis_request(request)
+        except Exception:
+            logger.exception(
+                "Post-commit chemical analyst assignment retry failed for request %s",
+                request_id,
+            )
+
+    transaction.on_commit(retry_assignment_after_commit)
 
 
 @receiver(m2m_changed, sender=ChemicalAnalysisRequest._meta.get_field("assigned_analysts").remote_field.through, dispatch_uid="ca.journal_analyst_assignment")
@@ -149,6 +182,23 @@ def journal_chemical_analyst_assignment(sender, instance, action, reverse, model
             batch__treatment_plant_id=getattr(instance, "assigned_treatment_plant_id", None),
             status__in=(ChemicalAnalysisRequest.Status.PENDING, ChemicalAnalysisRequest.Status.IN_PROGRESS),
         ).select_related("batch")
+        if requests.count() != len(pk_set):
+            raise ValidationError(
+                "Analysts can only be assigned to active chemical requests at their own treatment plant."
+            )
+        if requests.exists():
+            from weeklytasks.services.chemical_analysis import current_chemical_analysis_task_assignments
+
+            plant_id = getattr(instance, "assigned_treatment_plant_id", None)
+            eligible_ids = set(
+                current_chemical_analysis_task_assignments(
+                    treatment_plant_id=plant_id,
+                ).values_list("user_id", flat=True)
+            ) if plant_id else set()
+            if instance.pk not in eligible_ids:
+                raise ValidationError(
+                    "Only current Chemical Analysis weekly-task owners rostered and available on the active Laboratory shift can be assigned."
+                )
         committee_plants = set(ChemicalInspectionCommitteeMember.objects.filter(
             user_id=instance.pk,
             is_active=True,
@@ -165,6 +215,18 @@ def journal_chemical_analyst_assignment(sender, instance, action, reverse, model
         return
     if action == "pre_add" and not reverse and instance.batch_id and pk_set:
         plant_id = instance.batch.treatment_plant_id
+        from weeklytasks.services.chemical_analysis import current_chemical_analysis_task_assignments
+
+        eligible_ids = set(
+            current_chemical_analysis_task_assignments(
+                treatment_plant_id=plant_id,
+            ).values_list("user_id", flat=True)
+        )
+        if set(pk_set) - eligible_ids:
+            raise ValidationError(
+                "Only current Chemical Analysis weekly-task owners rostered and available on the active Laboratory shift can be assigned."
+            )
+
         policy = ChemicalInspectionPlantNetwork.objects.filter(treatment_plant_id=plant_id).first()
         if policy is None or policy.exclude_committee_from_analysis:
             conflicts = ChemicalInspectionCommitteeMember.objects.filter(
@@ -178,24 +240,23 @@ def journal_chemical_analyst_assignment(sender, instance, action, reverse, model
     if action not in {"post_add", "post_remove", "post_clear"} or reverse or not instance.batch_id:
         return
 
-    if action == "post_remove" and pk_set:
-        ChemicalWorkflowAlert.objects.filter(
-            analysis_request=instance,
-            alert_type="ca_analysis_assignment",
-            recipient_id__in=pk_set,
-            acknowledged_at__isnull=True,
-        ).update(acknowledged_at=timezone.now())
-    elif action == "post_clear":
-        ChemicalWorkflowAlert.objects.filter(
+    if action in {"post_remove", "post_clear"}:
+        from ca.services.workflow_notifications import close_workflow_alerts
+
+        close_workflow_alerts(ChemicalWorkflowAlert.objects.filter(
             analysis_request=instance,
             alert_type="ca_analysis_assignment",
             acknowledged_at__isnull=True,
-        ).update(acknowledged_at=timezone.now())
+        ))
 
     if instance.assigned_analysts.exists():
-        from ca.services.workflow_notifications import clear_assignment_notifications
+        from ca.services.workflow_notifications import (
+            clear_assignment_notifications,
+            notify_analyst_assignment,
+        )
 
         clear_assignment_notifications(instance)
+        notify_analyst_assignment(instance)
     elif action in {"post_remove", "post_clear"}:
         from ca.services.workflow_notifications import notify_unassigned_analysis_request
 
@@ -642,6 +703,7 @@ def _generate_coa_assets(instance: ChemicalCoA, *, force=False):
 
             if not qr_exists or force:
                 qr_data = (
+                    f"Certificate Number: {instance.certificate_number} | "
                     f"COA ID: {instance.pk} | "
                     f"Batch: {sample_id} | "
                     f"Verified Hash: "
@@ -948,12 +1010,13 @@ def log_test_result_save(
                 logger.exception("Failed to notify reviewers about chemical result %s", result_id)
         transaction.on_commit(notify_quality_exception)
     else:
-        ChemicalWorkflowAlert.objects.filter(
+        from ca.services.workflow_notifications import close_workflow_alerts
+
+        close_workflow_alerts(ChemicalWorkflowAlert.objects.filter(
             batch_id=instance.batch_id,
             alert_type="ca_quality_exception",
             dedupe_key__startswith=f"quality-result:{instance.pk}:",
-            acknowledged_at__isnull=True,
-        ).update(acknowledged_at=timezone.now())
+        ))
 
 
 @receiver(
@@ -1045,10 +1108,9 @@ def on_request_status_changed(
         ChemicalAnalysisRequest.Status.COMPLETED,
         ChemicalAnalysisRequest.Status.CANCELLED,
     }:
-        ChemicalWorkflowAlert.objects.filter(
-            analysis_request=instance,
-            acknowledged_at__isnull=True,
-        ).update(acknowledged_at=timezone.now())
+        from ca.services.workflow_notifications import close_workflow_alerts
+
+        close_workflow_alerts(ChemicalWorkflowAlert.objects.filter(analysis_request=instance))
 
     actor = _resolve_actor(performed_by)
 

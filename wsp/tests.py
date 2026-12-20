@@ -8,8 +8,10 @@ from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
 from django.urls import reverse
 
-from wsp.models import Category, OperationalUnit, Survey
-from wsp.models_ops import (
+from .models import (
+    Category,
+    OperationalUnit,
+    Survey,
     CatchmentWQI,
     ChemicalDosageWorkOrder,
     ChemicalFlowLog,
@@ -21,7 +23,7 @@ from wsp.models_ops import (
     WSPComplaint,
     WaterSafetyIncident,
 )
-from wsp.services import (
+from .services import (
     WSP_DEVELOPMENT_SECTIONS,
     calculate_chemical_dosage,
     calculate_ct_profile,
@@ -305,7 +307,7 @@ class WSPDashboardAndAPITests(TestCase):
         self.assertTrue(CustomerSurveyResponse.objects.filter(region_name="Western").exists())
 
     def test_cross_app_noncompliance_unification_and_project_interlinks(self):
-        from wsp.interlink import aggregate_all_project_incidents, build_project_interlink_matrix
+        from .interlink import aggregate_all_project_incidents, build_project_interlink_matrix
         matrix = build_project_interlink_matrix()
         self.assertGreaterEqual(len(matrix), 5)
         domains = {d["domain"] for d in matrix}

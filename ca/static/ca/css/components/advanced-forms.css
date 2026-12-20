@@ -56,10 +56,16 @@
     color: var(--ca-form-muted);
 }
 
+.ca-app-shell:has(.ca-workflow-task) .ca-main__inner {
+    padding: 6px 2px 16px !important;
+}
+
 .ca-workflow-task {
     --ca-form-radius: 18px;
-    width: min(100%, 1120px);
-    margin-inline: auto;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0 2px;
 }
 
 .ca-form-hero {
@@ -228,7 +234,10 @@
 .ca-inspection-tab__step { display: grid; width: 28px; height: 28px; flex: 0 0 28px; place-items: center; border: 1px solid var(--ca-form-border); border-radius: 8px; color: var(--ca-form-muted); font-family: var(--ca-font-mono, monospace); font-size: .65rem; }
 .ca-inspection-tab.is-active .ca-inspection-tab__step { border-color: color-mix(in srgb, var(--ca-form-accent) 36%, transparent); background: var(--ca-form-glow); color: var(--ca-form-accent); }
 .ca-inspection-tab:focus-visible { outline: 3px solid var(--ca-form-glow); outline-offset: 2px; }
-.ca-inspection-tab:disabled, .ca-form-button:disabled { cursor: not-allowed; opacity: .52; box-shadow: none; }
+.ca-inspection-tab:disabled, .ca-form-button:disabled, [data-inspection-go="sampling"]:disabled { cursor: not-allowed; opacity: .42; filter: grayscale(.35); box-shadow: none; pointer-events: none; }
+.ca-workflow-field.qad-field-missing { padding: 8px; border: 1.5px solid #ef4444; border-radius: 10px; background: color-mix(in srgb, #ef4444 10%, var(--ca-form-panel)); }
+.ca-workflow-field.qad-field-missing > label { color: #ef4444; }
+.ca-workflow-field.qad-field-missing :is(input:not([type="radio"]):not([type="checkbox"]):not([type="hidden"]), select, textarea) { border-color: #ef4444 !important; box-shadow: 0 0 0 3px rgba(239, 68, 68, .22) !important; }
 .ca-inspection-tab-panel { display: grid; gap: 12px; }
 .ca-inspection-tab-panel[hidden] { display: none; }
 .ca-inspection-receipt-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px 14px; padding: 12px; border: 1px solid var(--ca-form-border); border-radius: 12px; background: linear-gradient(120deg, var(--ca-form-panel-soft), var(--ca-form-panel)); }

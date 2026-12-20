@@ -21,6 +21,7 @@ from core.registry import registry
 
 from .models import (
     Category,
+    CeleryTaskMetric,
     DashboardWidgetLayout,
     OperationalUnit,
     Option,
@@ -31,7 +32,6 @@ from .models import (
     ThematicArea,
     ThematicGroup,
 )
-from .models_metrics import CeleryTaskMetric
 from .views_ops import build_wsp_command_state
 
 logger = logging.getLogger(__name__)
@@ -162,7 +162,7 @@ class DashboardView(WanjalaMixin, View):
             "dashboard_subtitle": "NCWSC Risk Audits, Chemical Dosing, WQI, CT & SCADA Verification",
             "dashboard_icon": "shield-halved",
             "header_app_label": "WSP Command",
-            "app_groups": registry.sidebar(self.app_label) if entries else [],
+            "app_groups": registry.sidebar(self.app_label, request=self.request) if entries else [],
             "kpis": kpis,
             "ops": ops_state,
             "model_telemetry": model_telemetry,

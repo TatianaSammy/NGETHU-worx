@@ -77,7 +77,7 @@
                 <span class="detail-label">Value</span>
                 <span class="detail-value">
                     {% if result.value != None %}
-                        {{ result.value }}
+                        {{ result.value|floatformat:2 }}
                     {% elif result.textual_result %}
                         {{ result.textual_result }}
                     {% else %}

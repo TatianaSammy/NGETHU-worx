@@ -24,7 +24,7 @@ def assign_task(task_id, from_date=None):
         with transaction.atomic():
             task = (
                 WeeklyDutyTask.objects.select_for_update()
-                .select_related("week", "week__schedule", "section")
+                .select_related("week", "week__schedule", "section", "task_template")
                 .filter(pk=task_id)
                 .first()
             )
@@ -58,9 +58,22 @@ def assign_task(task_id, from_date=None):
             ).select_related("user"))
             invalid_existing_ids = []
             for existing_assignment in existing_assignments:
+                still_rostered = bool(
+                    existing_assignment.shift_id
+                    and ShiftAssignment.objects.filter(
+                        staff_id=existing_assignment.user_id,
+                        shift_id=existing_assignment.shift_id,
+                        date=existing_assignment.date,
+                        is_deleted=False,
+                        shift__is_deleted=False,
+                        shift__treatment_plant_id=plant_id,
+                        shift__section_requirements__section_id=section_id,
+                    ).exists()
+                )
                 if (
                     existing_assignment.user.groups.filter(name__in=INCHARGE_GROUPS).exists()
                     or AnnualLeave.is_exempt_from_routine_work(existing_assignment.user_id, existing_assignment.date)
+                    or not still_rostered
                 ):
                     invalid_existing_ids.append(existing_assignment.pk)
             if invalid_existing_ids:
@@ -112,12 +125,13 @@ def assign_task(task_id, from_date=None):
                 unavailable[staff_id].add(supervision_date)
 
             task_load = Counter(
-                DailyTaskAssignment.objects.filter(
+                row["user_id"]
+                for row in DailyTaskAssignment.objects.filter(
                     user_id__in=staff_ids,
                     task__treatment_plant_id=plant_id,
                     task__section_id=section_id,
                     date__range=(first_day, last_day),
-                ).values_list("user_id", flat=True)
+                ).values("user_id", "task_id").distinct()
             )
             shift_load = Counter(
                 ShiftAssignment.objects.filter(
@@ -155,7 +169,9 @@ def assign_task(task_id, from_date=None):
                     if assignment_date in unavailable.get(person.pk, set()):
                         continue
                     assigned_shifts = shifts_by_person_day.get((person.pk, assignment_date), [])
-                    shift = assigned_shifts[0] if assigned_shifts else None
+                    if not assigned_shifts:
+                        continue
+                    shift = assigned_shifts[0]
                     candidates.append((
                         0 if shift else 1,
                         task_load[person.pk] * 3 + shift_load[person.pk],

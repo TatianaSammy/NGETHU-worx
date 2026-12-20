@@ -395,7 +395,7 @@ class DashboardView(WanjalaMixin, View):
             "dashboard_title": "Filter Operations",
             "dashboard_subtitle": f"Plant-scoped Filter Performance · {period_days}d",
             "dashboard_icon": "filter",
-            "app_groups": registry.sidebar(self.app_label) if entries else [],
+            "app_groups": registry.sidebar(self.app_label, request=self.request) if entries else [],
             "plants": plants,
             "plant": plant,
             "filters": filter_cards,

@@ -8,19 +8,13 @@
     return token || (meta ? meta.content : "");
   }
 
-  function fillSelect(select, options, placeholder) {
-    select.replaceChildren(new Option(placeholder, ""));
-    options.forEach(function (item) { select.add(new Option(item.label || item.name, item.value || item.id)); });
-    select.disabled = options.length === 0;
-  }
-
   function scheduleActions() {
     var root = document.querySelector(".weekly-schedule-dashboard");
     if (!root) return;
     var dialog = document.getElementById("weekly-assignment-dialog");
     var form = document.getElementById("weekly-assignment-form");
     var toast = document.getElementById("weekly-action-toast");
-    var slots = [];
+    var users = [];
     var dragged = null;
     var toastTimer;
 
@@ -33,27 +27,57 @@
       toastTimer = window.setTimeout(function () { toast.classList.remove("is-visible"); }, 4200);
     }
 
-    function selectedSlot() {
-      var select = document.getElementById("weekly-dialog-date");
-      return slots.find(function (slot) { return slot.date === select.value; });
+    function updateSelectionStatus() {
+      var selected = document.querySelectorAll("#weekly-dialog-users .weekly-assignment-person input:checked").length;
+      document.getElementById("weekly-dialog-selected-count").textContent = selected + " selected";
+      if (selected) {
+        document.getElementById("weekly-dialog-status").textContent = "Each selected person will be assigned using their selected SC rostered shift.";
+      } else {
+        document.getElementById("weekly-dialog-status").textContent = users.length
+          ? "Select one or more staff members to assign this weekly task."
+          : "No eligible rostered staff are available for this weekly window.";
+      }
     }
 
-    function updateUsers() {
-      var slot = selectedSlot();
-      var users = slot ? slot.users : [];
-      fillSelect(document.getElementById("weekly-dialog-user"), users, users.length ? "Choose a staff member" : "No eligible staff");
-      updateShifts();
-    }
+    function renderUsers() {
+      var container = document.getElementById("weekly-dialog-users");
+      container.replaceChildren();
+      users.forEach(function (person) {
+        var row = document.createElement("label");
+        row.className = "weekly-assignment-person";
 
-    function updateShifts() {
-      var slot = selectedSlot();
-      var userId = document.getElementById("weekly-dialog-user").value;
-      var user = slot && slot.users.find(function (person) { return String(person.id) === userId; });
-      var shifts = user ? user.shifts.map(function (shift) { return { id: shift.id, name: shift.name }; }) : [];
-      var select = document.getElementById("weekly-dialog-shift");
-      fillSelect(select, shifts, shifts.length ? "Select rostered shift (optional)" : "No rostered shift (optional)");
-      select.disabled = false;
-      document.getElementById("weekly-dialog-status").textContent = user ? (shifts.length ? shifts.length + " rostered shift(s) available." : "No shift assignment exists for this date; task can still be assigned within the selected section.") : "Choose an available staff member.";
+        var checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.value = String(person.id);
+        checkbox.setAttribute("aria-label", "Assign " + person.name);
+
+        var name = document.createElement("span");
+        name.className = "weekly-assignment-person-name";
+        name.textContent = person.name;
+
+        var shift = document.createElement("select");
+        shift.className = "weekly-assignment-person-shift";
+        shift.setAttribute("aria-label", "Rostered shift for " + person.name);
+        (person.shifts || []).forEach(function (item) {
+          shift.add(new Option(item.name, String(item.id)));
+        });
+        shift.value = String(person.default_shift_id || (person.shifts[0] && person.shifts[0].id) || "");
+        shift.disabled = !person.shifts || person.shifts.length === 0;
+
+        checkbox.addEventListener("change", function () {
+          row.classList.toggle("is-selected", checkbox.checked);
+          updateSelectionStatus();
+        });
+        row.append(checkbox, name, shift);
+        container.appendChild(row);
+      });
+      if (!users.length) {
+        var empty = document.createElement("p");
+        empty.className = "weekly-assignment-empty";
+        empty.textContent = "No active staff with a valid rostered shift were found for this week.";
+        container.appendChild(empty);
+      }
+      updateSelectionStatus();
     }
 
     async function openAdd(record) {
@@ -65,20 +89,19 @@
       }
       document.getElementById("weekly-dialog-status").textContent = "Checking available staff…";
       document.getElementById("weekly-dialog-task").value = taskId;
-      document.getElementById("weekly-assignment-subtitle").textContent = (record.dataset.templateName || record.dataset.sectionName || "Routine Task") + " · " + record.dataset.startDate + " to " + record.dataset.endDate;
+      document.getElementById("weekly-assignment-subtitle").textContent = (record.dataset.templateName || record.dataset.sectionName || "Routine task") + " · weekly ownership";
+      document.getElementById("weekly-dialog-week-window").textContent = record.dataset.startDate + " to " + record.dataset.endDate;
+      users = [];
+      document.getElementById("weekly-dialog-users").replaceChildren();
+      document.getElementById("weekly-dialog-selected-count").textContent = "0 selected";
       try {
         var url = new URL(root.dataset.optionsUrl, window.location.origin);
         url.searchParams.set("task_id", taskId);
         var response = await fetch(url, { credentials: "same-origin", headers: { "X-Requested-With": "XMLHttpRequest" } });
         var result = await response.json();
         if (!response.ok || !result.ok) throw new Error(result.message || "Unable to load task candidates.");
-        slots = result.slots || [];
-        var dateSelect = document.getElementById("weekly-dialog-date");
-        fillSelect(dateSelect, slots.map(function (slot) { return { value: slot.date, label: slot.label }; }), slots.length ? "Choose a date" : "No open dates in this task week");
-        var destinationDate = record.dataset.destinationDate || record.dataset.startDate;
-        var selectedSlot = slots.find(function (slot) { return slot.date === destinationDate; }) || slots[0];
-        dateSelect.value = selectedSlot ? selectedSlot.date : "";
-        updateUsers();
+        users = result.users || [];
+        renderUsers();
         dialog.showModal();
       } catch (error) {
         document.getElementById("weekly-dialog-status").textContent = error.message;
@@ -98,17 +121,6 @@
       return result;
     }
 
-    function targetDate(record, sourceDate) {
-      var start = new Date(record.dataset.startDate + "T12:00:00");
-      var end = new Date(record.dataset.endDate + "T12:00:00");
-      var source = new Date(sourceDate + "T12:00:00");
-      var dates = [];
-      for (var current = new Date(start); current <= end; current.setDate(current.getDate() + 1)) dates.push(new Date(current));
-      var chosen = dates.find(function (item) { return item.getDay() === source.getDay(); }) || dates[0];
-      if (!chosen) return "";
-      return [chosen.getFullYear(), String(chosen.getMonth() + 1).padStart(2, "0"), String(chosen.getDate()).padStart(2, "0")].join("-");
-    }
-
     root.addEventListener("click", function (event) {
       var trigger = event.target.closest("[data-open-weekly-add]");
       if (trigger) openAdd(trigger.closest("[data-weekly-dropzone]"));
@@ -122,7 +134,7 @@
     root.addEventListener("dragstart", function (event) {
       var chip = event.target.closest("[data-assignment-id]");
       if (!chip || chip.getAttribute("draggable") !== "true") return;
-      dragged = { id: chip.dataset.assignmentId, date: chip.dataset.date, plantId: chip.dataset.plantId, sectionId: chip.dataset.sectionId };
+      dragged = { id: chip.dataset.assignmentId, shiftId: chip.dataset.shiftId, plantId: chip.dataset.plantId, sectionId: chip.dataset.sectionId };
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData("text/plain", chip.dataset.assignmentId);
       chip.classList.add("is-dragging");
@@ -158,29 +170,34 @@
         return notify("This task cell has no plan for the staff member's section.", true);
       }
       try {
-        await post({ action: "move", assignment_id: dragged.id, task_id: taskId, date: targetDate(record, dragged.date), shift_id: "" });
+        await post({ action: "move", assignment_id: dragged.id, task_id: taskId, shift_id: dragged.shiftId || "" });
         notify("Weekly task assignment moved. Refreshing the schedule…", false);
         window.setTimeout(function () { window.location.reload(); }, 500);
       } catch (error) { notify(error.message, true); }
     });
 
     if (form) {
-      document.getElementById("weekly-dialog-date").addEventListener("change", updateUsers);
-      document.getElementById("weekly-dialog-user").addEventListener("change", updateShifts);
       form.addEventListener("submit", async function (event) {
         event.preventDefault();
+        var selectedRows = Array.from(document.querySelectorAll("#weekly-dialog-users .weekly-assignment-person input:checked"));
+        if (!selectedRows.length) {
+          document.getElementById("weekly-dialog-status").textContent = "Select at least one staff member.";
+          return;
+        }
+        var assignments = selectedRows.map(function (checkbox) {
+          var row = checkbox.closest(".weekly-assignment-person");
+          return { user_id: checkbox.value, shift_id: row.querySelector(".weekly-assignment-person-shift").value };
+        });
         var submit = form.querySelector('[type="submit"]');
         submit.disabled = true;
         try {
-          await post({
+          var result = await post({
             action: "add",
             task_id: document.getElementById("weekly-dialog-task").value,
-            date: document.getElementById("weekly-dialog-date").value,
-            user_id: document.getElementById("weekly-dialog-user").value,
-            shift_id: document.getElementById("weekly-dialog-shift").value
+            assignments: assignments
           });
           dialog.close();
-          notify("Staff member assigned to the task. Refreshing the schedule…", false);
+          notify(result.message + " Refreshing the schedule…", false);
           window.setTimeout(function () { window.location.reload(); }, 500);
         } catch (error) { document.getElementById("weekly-dialog-status").textContent = error.message; }
         finally { submit.disabled = false; }
@@ -198,8 +215,30 @@
     var density = document.getElementById("weekly-density-toggle");
     var reset = document.getElementById("weekly-filter-reset");
     var filtersForm = root.querySelector(".sc-assignment-filters");
+    var filterToggle = document.getElementById("weekly-filter-toggle");
+    var filterControls = document.getElementById("weekly-filter-controls");
     var plantFilter = filtersForm && filtersForm.querySelector('[name="plant"]');
     var sectionFilter = filtersForm && filtersForm.querySelector('[name="filter_section"]');
+    if (filterToggle && filterControls) {
+      function setFilterVisibility(expanded) {
+        filterToggle.setAttribute("aria-expanded", String(expanded));
+        filterToggle.setAttribute("aria-label", expanded ? "Hide filters" : "Show filters");
+        filterToggle.title = expanded ? "Hide filters" : "Show filters";
+        filterControls.hidden = !expanded;
+        var icon = filterToggle.querySelector("i");
+        if (icon) icon.className = expanded ? "fas fa-minus" : "fas fa-plus";
+      }
+      try {
+        setFilterVisibility(window.sessionStorage.getItem("weekly-task-filters-expanded") === "true");
+      } catch (error) {
+        setFilterVisibility(false);
+      }
+      filterToggle.addEventListener("click", function () {
+        var expanded = filterToggle.getAttribute("aria-expanded") !== "true";
+        setFilterVisibility(expanded);
+        try { window.sessionStorage.setItem("weekly-task-filters-expanded", String(expanded)); } catch (error) { /* Browser storage is optional. */ }
+      });
+    }
     function submitFilters() {
       if (!filtersForm) return;
       if (typeof filtersForm.requestSubmit === "function") filtersForm.requestSubmit();

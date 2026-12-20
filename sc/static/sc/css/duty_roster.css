@@ -473,3 +473,18 @@
 .sc-roster-supervisor,.sc-roster-leave { font-size: .62rem; }
 .sc-roster-leave { line-height: 1.4; }
 @media(max-width:900px){.sc-roster-command-bar{align-items:flex-start}.sc-roster-command-status,.sc-roster-command-tools{width:100%}.sc-roster-command-tools label{flex:1}.sc-roster-command-tools input{width:100%}}
+
+.sc-roster-dated-slot {
+  position: relative;
+  padding: .35rem .3rem;
+  min-height: 2rem;
+}
+.sc-roster-dated-slot + .sc-roster-dated-slot {
+  border-top: 1px solid rgba(120, 140, 160, .25);
+}
+.sc-roster-date-label {
+  font-size: .72rem;
+  font-weight: 600;
+  color: inherit;
+  opacity: .85;
+}

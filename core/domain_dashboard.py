@@ -89,7 +89,7 @@ def render_domain_dashboard(request, template_name, app_label, context):
     try:
         from core.registry import registry
 
-        context["app_groups"] = registry.sidebar(app_label)
+        context["app_groups"] = registry.sidebar(app_label, request=request)
     except Exception:
         context["app_groups"] = []
     return HttpResponse(render_to_string(template_name, context, request=request))

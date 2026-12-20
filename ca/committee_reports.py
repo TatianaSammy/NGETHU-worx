@@ -9,6 +9,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.text import get_valid_filename
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils import timezone
 from django.views.generic import TemplateView
 from django.views import View
@@ -34,9 +35,9 @@ class CommitteeInspectionReportReviewView(LoginRequiredMixin, View):
         )
         user = self.request.user
         if not user.is_superuser and getattr(user, "assigned_treatment_plant_id", None) != inspection.batch.treatment_plant_id:
-            raise PermissionDenied("This inspection belongs to another treatment plant.")
+            raise PermissionDenied("Access restricted: This record belongs to another treatment plant.")
         if not inspection.committee_members.filter(pk=user.pk).exists():
-            raise PermissionDenied("Only committee members recorded present may review this report.")
+            raise PermissionDenied("Action restricted: Only committee members recorded present may review this report.")
         return inspection
 
     def get_context(self, inspection):
@@ -60,7 +61,30 @@ class CommitteeInspectionReportReviewView(LoginRequiredMixin, View):
             "rejections": inspection.report_votes.filter(decision="REJECT").count(),
             "present_count": inspection.committee_members.count(),
             "threshold": inspection.approval_threshold,
+            "return_url": self.get_return_url(self.request),
         }
+
+    def get_return_url(self, request):
+        """Return to the originating same-site page, or the user's landing."""
+        candidate = (
+            request.POST.get("next")
+            or request.GET.get("next")
+            or request.META.get("HTTP_REFERER")
+            or ""
+        ).strip()
+        if candidate and url_has_allowed_host_and_scheme(
+            candidate,
+            allowed_hosts={request.get_host()},
+            require_https=request.is_secure(),
+        ):
+            from urllib.parse import urlsplit
+
+            if urlsplit(candidate).path.rstrip("/") != request.path.rstrip("/"):
+                return candidate
+
+        from accounts.utils import get_user_landing_url
+
+        return get_user_landing_url(request.user)
 
     def get(self, request, *args, **kwargs):
         inspection = self.get_inspection()
@@ -70,6 +94,7 @@ class CommitteeInspectionReportReviewView(LoginRequiredMixin, View):
         inspection = self.get_inspection()
         decision = request.POST.get("decision", "")
         remarks = request.POST.get("remarks", "").strip()
+        attachment = request.FILES.get("attachment")
         if decision == "REJECT" and len(remarks) < 5:
             messages.error(request, "Add a brief reason to reject the report.")
             return render(request, self.template_name, self.get_context(inspection))
@@ -81,6 +106,7 @@ class CommitteeInspectionReportReviewView(LoginRequiredMixin, View):
                 member=request.user,
                 decision=decision,
                 remarks=remarks,
+                attachment=attachment,
             )
         except (ValidationError, PermissionDenied) as exc:
             messages.error(request, " ".join(getattr(exc, "messages", [str(exc)])))
@@ -96,7 +122,7 @@ class CommitteeInspectionReportReviewView(LoginRequiredMixin, View):
                 request,
                 f"Vote recorded. {result['approvals']} of {result['threshold']} required approvals received.",
             )
-        return redirect("ca:inspection-report-review", pk=inspection.batch_id, inspection_pk=inspection.pk)
+        return redirect(self.get_return_url(request))
 
 
 class CommitteeInspectionReportView(CaWanjalaMixin, TemplateView):

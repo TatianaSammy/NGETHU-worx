@@ -41,7 +41,7 @@
 
     <link rel="stylesheet" href="{% static 'core/css/theme.css' %}?v=20261123-cyber-executive-v1">
 
-    <link rel="stylesheet" href="{% static 'accounts/css/login.css' %}?v=20261123-cyber-executive-v1">
+    <link rel="stylesheet" href="{% static 'accounts/css/login.css' %}?v=20261205-forgot-dialog-spacing-v1">
 </head>
 <body>
 
@@ -62,6 +62,7 @@
               action="{% url 'accounts:login' %}"
               autocomplete="off"
               data-form-type="other"
+              data-skip-completeness-gate="true"
               data-min-username-length="{{ login_min_username_length }}"
               data-min-password-length="{{ login_min_password_length }}"
               data-username-pattern="{{ login_username_pattern }}"
@@ -176,18 +177,17 @@
     <dialog id="forgotPasswordDialog" class="forgot-password-dialog" aria-labelledby="forgotPasswordTitle">
         <div class="forgot-password-dialog-content">
             <h2 id="forgotPasswordTitle">Forgot your password?</h2>
-            <p>Enter valid username to receive a password reset email.</p>
 
             <form id="passwordResetRequestForm"
                   data-url="{% url 'accounts:reset_password_request' %}"
                   data-username-pattern="{{ login_username_pattern }}"
                   autocomplete="off" novalidate>
                 {% csrf_token %}
-                <label for="resetUsername">Username</label>
                 <input type="text"
                        id="resetUsername"
                        class="reset-request-input"
                        placeholder="Username"
+                       aria-label="Username"
                        autocomplete="off"
                        readonly
                        autocapitalize="characters"

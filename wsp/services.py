@@ -980,8 +980,8 @@ def seed_wsp_reference_data(created_by=None) -> Dict[str, int]:
     """Idempotently seed baseline NCWSC WSP reference data so charts and trackers
     render rich, realistic operational baselines on first load without overwriting edits.
     """
-    from wsp.models import OperationalUnit
-    from wsp.models_ops import (
+    from .models import (
+        OperationalUnit,
         ChemicalMSDS,
         CatchmentWQI,
         WaterSafetyIncident,

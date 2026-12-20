@@ -7,19 +7,6 @@
         {% endif %}
     </div>
 
-    <aside class="ca-assignment-window" aria-label="Automatic assignment timing">
-        <i class="fa-regular fa-clock" aria-hidden="true"></i>
-        <p>
-            {% if analysis_request.auto_assigned_at %}
-                <strong>An analyst has already been assigned.</strong>
-                Replace the current assignment here if another eligible analyst should take over.
-            {% else %}
-                <strong>Automatic assignment runs as soon as the request is created.</strong>
-                Select an eligible analyst here if you need to choose or reassign the work manually.
-            {% endif %}
-        </p>
-    </aside>
-
     <form method="post" action="{{ request.path }}{% if dialog_mode %}?dialog=1{% endif %}" class="ca-assignment-form" data-ca-assignment-form novalidate>
         {% csrf_token %}
         <div class="ca-assignment-errors" data-ca-assignment-errors aria-live="assertive">
@@ -30,20 +17,10 @@
                 </div>
             {% endif %}
         </div>
-        <fieldset class="ca-assignment-fieldset">
-            <legend>Choose one or more analysts <span class="ca-assignment-count" data-ca-analyst-visible-count>{{ form.analyst_count }}</span></legend>
-            <p class="ca-assignment-help">Active users at this plant who have the required permissions directly or through a Django group are listed. Eligible analysts from any section can be assigned.</p>
-            {% if form.analyst_count %}
-                <label class="ca-assignment-search">
-                    <span class="ca-assignment-visually-hidden">Search eligible analysts</span>
-                    <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-                    <input type="search" data-ca-analyst-search placeholder="Search name or username" autocomplete="off">
-                </label>
-            {% endif %}
+        <fieldset class="ca-assignment-fieldset" aria-label="Assign chemical analysts">
             <div class="ca-assignment-checklist" role="group" aria-label="Permitted chemical analysts">
                 {% if form.analyst_count %}
                     {{ form.analysts }}
-                    <p class="ca-assignment-no-match" data-ca-analyst-no-match hidden>No eligible analysts match that search.</p>
                 {% else %}
                     <p class="ca-assignment-empty">No active users with the required chemical-analysis permissions are available for this treatment plant.</p>
                 {% endif %}
@@ -62,7 +39,7 @@
             {% else %}
                 <a class="ca-assignment-button ca-assignment-button--quiet" href="{{ assignment_cancel_url }}">Cancel</a>
             {% endif %}
-            <button type="submit" class="ca-assignment-button ca-assignment-button--primary" data-ca-assignment-submit>Assign selected analysts</button>
+            <button type="submit" class="ca-assignment-button ca-assignment-button--primary" data-ca-assignment-submit>{% if analysis_request.has_assigned_analysts %}Save reassignment{% else %}Assign selected analysts{% endif %}</button>
         </footer>
     </form>
 </section>

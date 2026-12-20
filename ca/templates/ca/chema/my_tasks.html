@@ -4,7 +4,7 @@
 {% block title %}My Tasks | Chemical Analysis{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'ca/css/pages/my-tasks.css' %}?v=20261128-ca-permission-aware-queue-v1">
+<link rel="stylesheet" href="{% static 'ca/css/pages/my-tasks.css' %}?v=20261217-dynamic-button-v1">
 {% endblock %}
 
 {% block content %}
@@ -13,7 +13,7 @@
         <div>
             <div class="my-work-section-label"><span></span> CHEMICAL ANALYSIS · WORK QUEUE</div>
             <h1>My Tasks</h1>
-            <p>Tasks assigned to you and workflow steps you’re permitted to claim in this plant scope.</p>
+            <p>Tasks assigned to you, workflow steps available to claim, and inspection reports awaiting your committee review.</p>
         </div>
         <span class="my-work-page-heading__updated"><i class="fa fa-clock" aria-hidden="true"></i> Updated {{ now|date:"d M Y · H:i" }}</span>
     </header>
@@ -33,7 +33,7 @@
             <div>
                 <span class="my-work-metric__label">Intake</span>
                 <strong>{{ pending_intake }}</strong>
-                <small>receipt &amp; checklist</small>
+                <small>receipt, checklist &amp; committee review</small>
             </div>
             <span class="my-work-metric__accent">00</span>
         </article>
@@ -104,7 +104,7 @@
         </header>
 
         <div class="my-work-board__meta">
-            <span><i class="fa fa-circle-check"></i> Showing <strong data-my-work-count>{{ task_count }}</strong> executable task{{ task_count|pluralize }} · {{ assigned_task_count }} assigned to you · {{ claimable_task_count }} available to claim</span>
+            <span><i class="fa fa-circle-check"></i> Showing <strong data-my-work-count>{{ task_count }}</strong> task{{ task_count|pluralize }} · {{ assigned_task_count }} assigned to you · {{ claimable_task_count }} available to claim</span>
             <span class="my-work-filter-tag" data-my-work-active-filter hidden>Filtered by: <b>All</b> <button type="button" data-my-work-clear-filter title="Clear filter">&times;</button></span>
             <span><i class="fa fa-lock"></i> Strict execution permissions applied</span>
         </div>
@@ -141,7 +141,7 @@
                     </div>
                     <div class="my-work-progress">
                         <div class="my-work-progress__label">
-                            <span>Analysis progress</span>
+                            <span>{{ item.progress_label|default:"Analysis progress" }}</span>
                             <strong>{{ item.progress|default:0 }}%</strong>
                         </div>
                         <div class="my-work-progress__track">
@@ -161,23 +161,35 @@
                         {% endif %}
                     </div>
                     {% if item.action_url %}
-                    {% if item.is_claimable %}
-                    <form method="post" action="{{ item.action_url }}" class="my-work-execute-form">
-                        {% csrf_token %}
-                        <button type="submit" class="my-work-execute my-work-execute--claim">
-                    {% else %}
-                    <a class="my-work-execute" href="{{ item.action_url }}">
-                    {% endif %}
-                        <span class="my-work-execute__icon"><i class="fa {% if item.is_claimable %}fa-hand-pointer{% else %}fa-play{% endif %}"></i></span>
+                    {% if item.denied_message %}
+                    <button type="button" class="my-work-execute" data-my-work-denied="{{ item.denied_message }}" data-denied-title="Authorization Required">
+                        <span class="my-work-execute__icon"><i class="fa fa-play"></i></span>
                         <span>
                             <strong>{{ item.action_label }}</strong>
-                            <small>{% if item.is_claimable %}Permission-eligible workflow step{% else %}Assigned workflow step{% endif %}</small>
+                            <small>{{ item.ownership_label }}</small>
                         </span>
-                        <i class="fa fa-arrow-up-right-from-square my-work-execute__arrow"></i>
-                    {% if item.is_claimable %}
+                        <i class="fa fa-lock my-work-execute__arrow" aria-hidden="true"></i>
+                    </button>
+                    {% elif item.is_claimable %}
+                    <form method="post" action="{{ item.action_url }}" class="my-work-execute-form" data-my-work-claim-form>
+                        {% csrf_token %}
+                        <button type="submit" class="my-work-execute my-work-execute--claim">
+                            <span class="my-work-execute__icon"><i class="fa fa-hand-pointer"></i></span>
+                            <span>
+                                <strong>{{ item.action_label }}</strong>
+                                <small>Permission-eligible workflow step</small>
+                            </span>
+                            <i class="fa fa-arrow-up-right-from-square my-work-execute__arrow"></i>
                         </button>
                     </form>
                     {% else %}
+                    <a class="my-work-execute" href="{{ item.action_url }}" title="{{ item.action_label }}" data-my-work-action>
+                        <span class="my-work-execute__icon"><i class="fa fa-play"></i></span>
+                        <span>
+                            <strong>{{ item.action_label }}</strong>
+                            <small>{% if item.task_name == 'inspection_report_review' %}Present committee review{% else %}Assigned workflow step{% endif %}</small>
+                        </span>
+                        <i class="fa fa-arrow-up-right-from-square my-work-execute__arrow"></i>
                     </a>
                     {% endif %}
                     {% else %}
@@ -231,7 +243,7 @@
     const activeFilterTag = root.querySelector('[data-my-work-active-filter]');
     const clearFilterBtn = root.querySelector('[data-my-work-clear-filter]');
     const resetAllBtn = root.querySelector('[data-my-work-reset-all]');
-    const densityBtn = root.getElementById('myWorkDensityToggle');
+    const densityBtn = document.getElementById('myWorkDensityToggle');
     const taskList = root.querySelector('[data-my-work-list]');
     const densityLabel = densityBtn ? densityBtn.querySelector('[data-density-label]') : null;
 
@@ -364,6 +376,97 @@
         syncMetricTiles(currentStage);
         apply();
     }
+
+    const showLocalPermissionPopup = (message, title = 'Authorization Required', durationMs = 5000) => {
+        const text = String(message || '').trim();
+        if (!text) return;
+        if (window.QadPermissionPopup && typeof window.QadPermissionPopup.show === 'function') {
+            window.QadPermissionPopup.show(text, { title, durationMs });
+        }
+    };
+
+    root.addEventListener('click', async (event) => {
+        const deniedTrigger = event.target.closest('[data-my-work-denied]');
+        if (deniedTrigger) {
+            event.preventDefault();
+            showLocalPermissionPopup(
+                deniedTrigger.dataset.myWorkDenied,
+                deniedTrigger.dataset.deniedTitle || 'Authorization Required',
+                5000
+            );
+            return;
+        }
+
+        const actionLink = event.target.closest('a[data-my-work-action]');
+        if (!actionLink || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+            return;
+        }
+        event.preventDefault();
+        if (actionLink.dataset.checkingAccess === '1') {
+            return;
+        }
+        actionLink.dataset.checkingAccess = '1';
+        try {
+            const response = await fetch(actionLink.href, {
+                method: 'GET',
+                credentials: 'same-origin',
+                headers: {
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-Qad-Access-Check': '1'
+                }
+            });
+            if (response.status === 403) {
+                return;
+            }
+            window.location.assign(actionLink.href);
+        } catch (_err) {
+            window.location.assign(actionLink.href);
+        } finally {
+            delete actionLink.dataset.checkingAccess;
+        }
+    });
+
+    root.addEventListener('submit', async (event) => {
+        const claimForm = event.target.closest('form[data-my-work-claim-form]');
+        if (!claimForm) {
+            return;
+        }
+        event.preventDefault();
+        if (claimForm.dataset.submittingClaim === '1') {
+            return;
+        }
+        claimForm.dataset.submittingClaim = '1';
+        try {
+            const response = await fetch(claimForm.action, {
+                method: 'POST',
+                credentials: 'same-origin',
+                body: new FormData(claimForm),
+                headers: {
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest'
+                }
+            });
+            if (response.status === 403) {
+                return;
+            }
+            const contentType = (response.headers.get('content-type') || '').toLowerCase();
+            if (contentType.includes('application/json')) {
+                const payload = await response.json().catch(() => null);
+                if (payload && payload.redirect_url) {
+                    window.location.assign(payload.redirect_url);
+                    return;
+                }
+            }
+            if (response.redirected && response.url) {
+                window.location.assign(response.url);
+                return;
+            }
+            window.location.reload();
+        } finally {
+            delete claimForm.dataset.submittingClaim;
+        }
+    });
 })();
 </script>
 {% endblock %}

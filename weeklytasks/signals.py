@@ -1,7 +1,7 @@
 import logging
 
 from django.db import transaction
-from django.db.models.signals import post_save
+from django.db.models.signals import post_save, pre_save, post_delete
 from django.dispatch import receiver
 
 from weeklytasks.models import MonthlyDutySchedule, WeeklyDutyTask
@@ -54,3 +54,34 @@ def queue_weekly_task_assignment(sender, instance, raw=False, **kwargs):
             logger.exception("Could not queue automatic assignment for weekly task %s", task_id)
 
     transaction.on_commit(assign)
+
+
+@receiver(pre_save, sender="sc.ShiftAssignment")
+def remember_previous_roster_scope(sender, instance, raw=False, **kwargs):
+    if raw or not instance.pk:
+        return
+    instance._previous_roster_scope = sender.objects.filter(pk=instance.pk).values_list(
+        "shift__treatment_plant_id", "staff__section_id", "date").first()
+
+
+@receiver(post_save, sender="sc.ShiftAssignment")
+def sync_tasks_after_roster_save(sender, instance, raw=False, update_fields=None, **kwargs):
+    if raw:
+        return
+    relevant = {"staff", "staff_id", "shift", "shift_id", "date", "is_deleted",
+                "temp_supervisor", "temp_supervisor_id", "temp_supervisor_start", "temp_supervisor_end"}
+    if update_fields is not None and not relevant.intersection(update_fields):
+        return
+    from weeklytasks.services.roster_sync import record_roster_change
+    previous = getattr(instance, "_previous_roster_scope", None)
+    if previous:
+        record_roster_change(*previous)
+    if instance.shift_id and instance.staff_id:
+        record_roster_change(instance.shift.treatment_plant_id, instance.staff.section_id, instance.date)
+
+
+@receiver(post_delete, sender="sc.ShiftAssignment")
+def sync_tasks_after_roster_delete(sender, instance, **kwargs):
+    from weeklytasks.services.roster_sync import record_roster_change
+    if instance.shift_id and instance.staff_id:
+        record_roster_change(instance.shift.treatment_plant_id, instance.staff.section_id, instance.date)

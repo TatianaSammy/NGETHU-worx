@@ -663,7 +663,7 @@ class DashboardView(WanjalaMixin, View):
                 kpis.append({"label": "Open Housing Issues", "value": houses_qs.filter(incidents__status__in=open_incident_statuses).distinct().count(), "icon": "fa-house-circle-exclamation", "color": "amber"})
 
         try:
-            app_groups = registry.sidebar(self.app_label)
+            app_groups = registry.sidebar(self.app_label, request=self.request)
         except Exception:
             app_groups = []
 

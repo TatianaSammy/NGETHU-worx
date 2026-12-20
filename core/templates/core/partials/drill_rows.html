@@ -18,9 +18,8 @@ Context:
         <td class="editable-cell position-relative px-2 py-1"
             data-pk="{{ row.object.pk }}"
             data-field="{{ field_name }}"
-            data-type="{{ row.object._meta.get_field(field_name).get_internal_type }}"
             data-original="{{ value|default:'' }}"
-            contenteditable="true"
+            {% if ui_permissions.can_update %}contenteditable="true"
 
             hx-post="{% url urls.inline row.object.pk %}"
             hx-trigger="blur changed delay:400ms"
@@ -58,6 +57,7 @@ Context:
                     setTimeout(()=>{this.classList.remove('bg-danger-subtle');},1200);
                 }
             "
+            {% endif %}
         >
             {% if value is None or value == "" %}
                 <span class="text-muted fst-italic">—</span>
@@ -77,13 +77,13 @@ Context:
                     hx-swap="innerHTML">
                 👁
             </button>
-            <button class="btn btn-outline-primary"
+            {% if ui_permissions.can_update %}<button class="btn btn-outline-primary"
                     hx-get="{% url urls.edit row.object.pk %}"
                     hx-target="#crud-modal-body"
                     hx-swap="innerHTML">
                 ✎
-            </button>
-            <button class="btn btn-outline-danger"
+            </button>{% endif %}
+            {% if ui_permissions.can_delete %}<button class="btn btn-outline-danger"
                     hx-delete="{% url urls.delete row.object.pk %}"
                     hx-confirm="Delete this item?"
                     hx-swap="none"
@@ -95,7 +95,7 @@ Context:
                         }
                     ">
                 🗑
-            </button>
+            </button>{% endif %}
         </div>
     </td>
 </tr>

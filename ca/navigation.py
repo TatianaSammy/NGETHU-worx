@@ -242,12 +242,17 @@ def build_ca_sidebar(request):
         if name not in registered:
             continue
 
-        if not _user_may(
+        may_access = _user_may(
             user,
             item.get("permission"),
             item.get("alt_permissions", ()),
             item.get("all_permissions", ()),
-        ):
+        )
+        if name == "my-tasks" and not may_access:
+            from ca.services.committee_approval import pending_present_committee_report_reviews
+
+            may_access = pending_present_committee_report_reviews(user).exists()
+        if not may_access:
             continue
 
         try:

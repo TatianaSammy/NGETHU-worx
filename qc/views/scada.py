@@ -33,6 +33,7 @@ class SCADADashboardView(WanjalaMixin, View):
 
     template_name = "qc/scada_dashboard.html"
     report_template_name = "qc/wqi_compliance_report.html"
+    permission_required_view = "qc.view_wateranalysis"
 
     def dispatch(self, request, *args, **kwargs):
         """Bypass generic WanjalaMixin model table export handler for custom WQI exports."""
@@ -41,6 +42,9 @@ class SCADADashboardView(WanjalaMixin, View):
             user = request.user
             if not user.is_authenticated:
                 return self.handle_no_permission()
+            if result := self.process_request(request):
+                return result
+            self.check_permission("view")
             return self.get(request, *args, **kwargs)
         return super().dispatch(request, *args, **kwargs)
 

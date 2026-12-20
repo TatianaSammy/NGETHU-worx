@@ -35,6 +35,8 @@ const app = segments[0];
 const model = segments[1];
 
 const baseURL = `/${app}/${model}`;
+const CAN_DELETE = {{ ui_permissions.can_delete|yesno:"true,false" }};
+const CAN_UPDATE = {{ ui_permissions.can_update|yesno:"true,false" }};
 
 /* =====================================================
    STATE CORE
@@ -230,12 +232,12 @@ function renderRow(row) {
 
     return `
     <tr data-id="${row.id}">
-        <td><input type="checkbox" class="row-check"></td>
+        ${CAN_DELETE ? '<td><input type="checkbox" class="row-check"></td>' : ''}
         ${cells}
         <td class="text-end">
             <button class="btn btn-sm btn-primary view">View</button>
-            <button class="btn btn-sm btn-warning edit">Edit</button>
-            <button class="btn btn-sm btn-danger delete">Delete</button>
+            ${CAN_UPDATE ? '<button class="btn btn-sm btn-warning edit">Edit</button>' : ''}
+            ${CAN_DELETE ? '<button class="btn btn-sm btn-danger delete">Delete</button>' : ''}
         </td>
     </tr>`;
 }

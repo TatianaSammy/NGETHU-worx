@@ -8,13 +8,13 @@ from core.engine.superuser_authorization import force_delete_objects
 def delete_ca_objects(objects, *, actor):
     """Delete CA roots and all dependent records for an active superuser."""
     if not getattr(actor, "is_superuser", False) or not getattr(actor, "is_active", False):
-        raise PermissionDenied("Only a superuser can force-delete CA records.")
+        raise PermissionDenied("Access restricted: Administrator privileges are required for record deletion.")
 
     objects = list(objects)
     if not objects:
         return 0
     if any(obj._meta.app_label != "ca" for obj in objects):
-        raise PermissionDenied("Only CA records can be force-deleted here.")
+        raise PermissionDenied("Action restricted: Only Chemical Analysis records may be deleted here.")
     return force_delete_objects(objects, actor=actor)
 
 

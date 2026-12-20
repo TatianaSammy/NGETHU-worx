@@ -37,34 +37,19 @@ def _format_value(value):
 
 def _can_view(user, model):
     return bool(
-        user.is_superuser
-        or user.has_perm(f"{model._meta.app_label}.view_{model._meta.model_name}")
+        registry.user_can_action(user, model, "view")
     )
 
 
 def _can_enter_results(user, model):
     return bool(
-        user.is_superuser
-        or user.has_perm(f"{model._meta.app_label}.add_{model._meta.model_name}")
-        or user.has_perm(f"{model._meta.app_label}.change_{model._meta.model_name}")
+        registry.user_can_action(user, model, "create")
+        or registry.user_can_action(user, model, "update")
     )
 
 
 def permission_scoped_sidebar(request, model_registry, app_label):
-    user = request.user
-    grouped = model_registry.sidebar(app_label)
-    if user.is_superuser:
-        return grouped
-    visible = {}
-    for group, items in grouped.items():
-        allowed = [
-            item
-            for item in items
-            if user.has_perm(f"{app_label}.view_{item.get('model', '').lower()}")
-        ]
-        if allowed:
-            visible[group] = allowed
-    return visible
+    return model_registry.sidebar(app_label, request=request)
 
 
 def _resolve_plant_scope(request):
@@ -117,8 +102,14 @@ def _model_cards(app_label, user):
                 "export": registry.url(model_name, "export", app_label),
             },
             "capabilities": {
-                "create": bool(meta.get("has_create")),
-                "export": bool(meta.get("has_export")),
+                "create": bool(
+                    meta.get("has_create")
+                    and registry.user_can_action(user, entry.model, "create")
+                ),
+                "export": bool(
+                    meta.get("has_export")
+                    and registry.user_can_action(user, entry.model, "export")
+                ),
             },
         })
     return cards

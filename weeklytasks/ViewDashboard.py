@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from calendar import monthrange
+from collections import Counter
 from datetime import date, timedelta
 
 from django.contrib.auth import get_user_model
@@ -209,6 +210,15 @@ class DashboardView(WanjalaMixin, View):
             date__range=(period_start, period_end),
             task__week__schedule__in=month_schedules,
         ).order_by("date", "shift__start_time", "user__last_name", "user__first_name")
+        monthly_assignment_rows = list(month_assignments)
+        weekly_assignment_rows = []
+        seen_weekly_owners = set()
+        for assignment in monthly_assignment_rows:
+            owner_key = (assignment.task_id, assignment.user_id)
+            if owner_key in seen_weekly_owners:
+                continue
+            seen_weekly_owners.add(owner_key)
+            weekly_assignment_rows.append(assignment)
 
         week_records = list(
             DutyWeek.objects.filter(schedule__in=month_schedules)
@@ -281,7 +291,7 @@ class DashboardView(WanjalaMixin, View):
             task_records_by_id[task.pk] = task_record
             task_to_cell[task.pk] = cell
 
-        for assignment in month_assignments:
+        for assignment in weekly_assignment_rows:
             cell = task_to_cell.get(assignment.task_id)
             if not cell:
                 continue
@@ -291,7 +301,6 @@ class DashboardView(WanjalaMixin, View):
                 "id": assignment.pk,
                 "user_id": assignment.user_id,
                 "name": assignment.user.get_full_name() or assignment.user.get_username(),
-                "date": assignment.date,
                 "shift_id": assignment.shift_id,
                 "shift_name": assignment.shift.name if assignment.shift else "",
             })
@@ -364,20 +373,15 @@ class DashboardView(WanjalaMixin, View):
             "week__start_date", "section__name", "task_template__name"
         )[:25])
 
-        no_shift_count = month_assignments.filter(shift__isnull=True).count()
-        shift_distribution_rows = (
-            month_assignments.order_by().values("shift__name").annotate(count=Count("pk")).order_by("shift__name")
-        )
-        shift_labels = [row["shift__name"] or "Shift not set" for row in shift_distribution_rows]
-        shift_values = [row["count"] for row in shift_distribution_rows]
+        no_shift_count = sum(1 for assignment in weekly_assignment_rows if not assignment.shift_id)
+        shift_distribution = Counter(assignment.shift.name if assignment.shift else "Shift not set" for assignment in weekly_assignment_rows)
+        shift_labels = sorted(shift_distribution)
+        shift_values = [shift_distribution[label] for label in shift_labels]
 
-        assignment_by_day = {
-            row["date"]: row["count"]
-            for row in month_assignments.order_by().values("date").annotate(count=Count("pk"))
-        }
+        assignment_by_week = Counter(assignment.task.week.start_date for assignment in weekly_assignment_rows)
         trend = [
-            {"label": f"{day.day:02d}", "date": day.isoformat(), "count": assignment_by_day.get(day, 0)}
-            for day in (period_start + timedelta(days=offset) for offset in range((period_end - period_start).days + 1))
+            {"label": f"Week of {week.start_date:%d %b}", "date": week.start_date.isoformat(), "count": assignment_by_week[week.start_date]}
+            for week in week_records
         ]
 
         section_task_counts = {
@@ -391,10 +395,7 @@ class DashboardView(WanjalaMixin, View):
                 ),
             )
         }
-        section_assignment_counts = {
-            row["task__section_id"]: row["count"]
-            for row in month_assignments.order_by().values("task__section_id").annotate(count=Count("pk"))
-        }
+        section_assignment_counts = Counter(assignment.task.section_id for assignment in weekly_assignment_rows)
         section_rows = []
         for section_id, row in section_task_counts.items():
             task_count = row["tasks"]
@@ -428,10 +429,8 @@ class DashboardView(WanjalaMixin, View):
                 filter=Q(daily_assignments__date__range=(period_start, period_end)),
             )
         ).order_by("week__start_date", "section__name", "task_template__name")[:100]
-        missing_shift_assignments = month_assignments.filter(shift__isnull=True).order_by(
-            "date", "user__last_name", "user__first_name"
-        )[:30]
-        daily_assignment_rows = month_assignments[:100]
+        missing_shift_assignments = [assignment for assignment in weekly_assignment_rows if not assignment.shift_id][:30]
+        weekly_assignment_table_rows = weekly_assignment_rows[:100]
 
         User = get_user_model()
         incharge_user = None
@@ -452,13 +451,13 @@ class DashboardView(WanjalaMixin, View):
             {"id": "schedules", "label": "Monthly schedules", "icon": "calendar-days"},
             {"id": "weeks", "label": "Duty weeks", "icon": "calendar-week"},
             {"id": "weekly-plans", "label": "Weekly duty tasks", "icon": "list-check"},
-            {"id": "daily-assignments", "label": "Daily assignments", "icon": "user-clock"},
+            {"id": "weekly-assignments", "label": "Weekly assignments", "icon": "user-clock"},
             {"id": "section-load", "label": "Section workload", "icon": "layer-group"},
             {"id": "shift-load", "label": "Shift distribution", "icon": "clock"},
             {"id": "task-library", "label": "Task library", "icon": "book-open"},
         ]
 
-        total_assignments = month_assignments.count()
+        total_assignments = len(weekly_assignment_rows)
         staffed_percent = round(staffed_task_plans * 100 / total_task_plans) if total_task_plans else 0
 
         export_format = (request.GET.get("export") or "").strip().lower()
@@ -509,7 +508,7 @@ class DashboardView(WanjalaMixin, View):
                 {"label": "Routine task plans", "value": total_task_plans, "detail": f"{len(task_columns)} task types in {period_start:%B}", "icon": "list-check", "tone": "blue", "target": "weekly-plans"},
                 {"label": "Staffed task plans", "value": f"{staffed_task_plans}/{total_task_plans}", "detail": f"{staffed_percent}% of planned work has an assignee", "icon": "user-check", "tone": "green", "target": "weekly-plans"},
                 {"label": "Needs assignment", "value": unstaffed_count, "detail": "Task plans with no assigned staff", "icon": "user-slash", "tone": "amber", "target": "weekly-plans"},
-                {"label": "People assignments", "value": total_assignments, "detail": "Daily assignments in selected month", "icon": "users", "tone": "violet", "target": "daily-assignments"},
+                {"label": "Weekly assignees", "value": total_assignments, "detail": "Task owners in selected month", "icon": "users", "tone": "violet", "target": "weekly-plans"},
                 {"label": "Shift gaps", "value": no_shift_count, "detail": "Assignments missing a shift", "icon": "clock", "tone": "rose", "target": "shift-gaps"},
             ],
             "recent_schedules": recent_schedules,
@@ -518,7 +517,7 @@ class DashboardView(WanjalaMixin, View):
             "current_tasks": current_tasks,
             "unstaffed_tasks": unstaffed_tasks,
             "missing_shift_assignments": missing_shift_assignments,
-            "daily_assignment_rows": daily_assignment_rows,
+            "weekly_assignment_rows": weekly_assignment_table_rows,
             "section_rows": section_rows,
             "trend": trend,
             "shift_chart": {"labels": shift_labels, "values": shift_values},
@@ -527,7 +526,7 @@ class DashboardView(WanjalaMixin, View):
             "horizon_end": period_end,
             "template_rows": StandardWeeklyTask.objects.filter(is_active=True).order_by("code", "name")[:30],
             "weekly_task_count": total_task_plans,
-            "daily_assignment_count": total_assignments,
+            "weekly_assignment_count": total_assignments,
             "section_count": sections.count(),
         })
 

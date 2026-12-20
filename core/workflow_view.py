@@ -326,7 +326,7 @@ class WorkflowDashboardView(WanjalaMixin, TemplateView):
         return {
             **super().get_context_data(**kwargs),
             "dashboard": WorkflowEngine.aggregate(self.request),
-            "sidebar": registry.sidebar(),
+            "sidebar": registry.sidebar(request=self.request),
             "now": timezone.now(),
             "page_title": "Workflow Intelligence Hub",
         }

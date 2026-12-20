@@ -28,7 +28,10 @@ def auto_assign_due_chemical_analysts():
         ChemicalAnalysisRequest.objects
         .filter(
             status=ChemicalAnalysisRequest.Status.PENDING,
-            assigned_analysts__isnull=True,
+        )
+        .filter(
+            Q(assigned_analysts__isnull=True)
+            | Q(manual_assigned_at__isnull=True)
         )
         .select_related("batch", "batch__treatment_plant")
         .order_by("created_at", "pk")
@@ -41,8 +44,10 @@ def auto_assign_due_chemical_analysts():
     for request in due_requests.iterator(chunk_size=100):
         checked_count += 1
         try:
+            previous_ids = set(request.assigned_analysts.values_list("pk", flat=True))
             assigned = request.auto_assign_analysts_if_due(now=now)
-            assigned_count += assigned.count()
+            current_ids = set(assigned.values_list("pk", flat=True))
+            assigned_count += len(current_ids - previous_ids)
             if assigned.exists():
                 try:
                     process = request.analysis_process

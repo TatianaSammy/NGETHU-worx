@@ -15,6 +15,7 @@ from .dashboard import (
 from .dashboard_home import ChemicalAnalysisDashboardView, ChemicalBatchRegisterExportView
 from .chemical_flow import ChemicalAnalysisFlow
 from .committee_reports import CommitteeInspectionReportReviewView, CommitteeInspectionReportView
+from .committee_secretary import CommitteeSecretarySelectionView
 from .views import (
     ChemicalAnalysisInputDetailView,
     ChemicalAnalysisRequestDetailView,
@@ -27,6 +28,8 @@ from .views import (
     ChemicalBatchUpdateView,
     ChemicalBatchWorkflowActionView,
     ChemicalBatchTaskClaimView,
+    GenerateNonconformingChemicalCoAView,
+    ChemicalWorkflowAlertOpenView,
     ChemicalCoADetailView,
     ChemicalCoAListView,
     ChemicalSpecificationFilterView,
@@ -63,6 +66,7 @@ workflow.parent_namespace = "ca"
 
 urlpatterns = [
     path("", ChemicalAnalysisDashboardView.as_view(), name="dashboard"),
+    path("committee/secretary/", CommitteeSecretarySelectionView.as_view(), name="committee-secretary"),
     path("dashboard/", ChemicalAnalysisDashboardView.as_view(), name="dashboard-view"),
     # Keep old bookmarks working while maintaining one canonical dashboard.
     path("dashboard2/", RedirectView.as_view(pattern_name="ca:dashboard", permanent=False), name="dashboard2"),
@@ -81,6 +85,11 @@ urlpatterns = [
     ),
     path("batches/add/", ChemicalBatchCreateView.as_view(), name="batch-create"),
     path("batches/<int:pk>/delete/", ChemicalBatchDeleteView.as_view(), name="batch-delete"),
+    path(
+        "batches/<int:pk>/generate-nonconforming-coa/",
+        GenerateNonconformingChemicalCoAView.as_view(),
+        name="batch-generate-nonconforming-coa",
+    ),
     path(
         "batches/<int:pk>/workflow/<str:node_name>/",
         ChemicalBatchWorkflowActionView.as_view(),
@@ -184,6 +193,7 @@ urlpatterns = [
 
     # Alerts & Notifications Integration (channelled through alerts app)
     path("notifications/", ChemicalNotificationsView.as_view(), name="notifications"),
+    path("notifications/workflow/<int:pk>/open/", ChemicalWorkflowAlertOpenView.as_view(), name="workflow-alert-open"),
     path("notifications/<str:pk>/ack/", ChemicalNotificationAckView.as_view(), name="notification-ack"),
 
     # FlowViewset clears the flow app_name while attaching nodes, so supply the

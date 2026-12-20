@@ -33,6 +33,7 @@ import logging
 logger = logging.getLogger(__name__)
 User = get_user_model()
 
+
 def get_company_context(request=None):
     return company_context(request)
 
@@ -59,7 +60,7 @@ def _password_version(user):
 def _password_reset_email_branding(request=None):
     """Return compact company branding without embedding email attachments."""
     try:
-        company = CompanyInfo.objects.first()
+        company = CompanyInfo.get_solo()
     except Exception:
         logger.exception("Could not load company branding for the password reset email")
         company = None
@@ -320,7 +321,18 @@ class PasswordResetConfirmView(View):
                 ctx["token"] = token
             return render(request, self.template_name, ctx)
 
+        # apply_password_reset reloads and updates the user inside its atomic
+        # transaction. Refresh the instance so login stores the new auth hash.
+        user.refresh_from_db()
         logger.info("Password reset completed for user=%s from IP=%s", user.username, get_client_ip(request))
+        if user.is_active:
+            auth_login(
+                request,
+                user,
+                backend="django.contrib.auth.backends.ModelBackend",
+            )
+            messages.success(request, "Your password has been reset successfully.")
+            return redirect(get_user_landing_url(user))
 
         return redirect(f"{reverse('accounts:login')}?password_reset=success")
 

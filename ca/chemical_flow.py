@@ -32,7 +32,24 @@ from viewflow.workflow.flow import views
 from viewflow.workflow.flow.views import mixins
 
 from .signals import _generate_coa_assets
-from .assay_procedures import PH_PROCEDURE_STEPS, is_ph_parameter
+from .services.policies import (
+    assigned_analyst_consult_message,
+    authorized_cert_approver_names,
+    format_user_full_name,
+    validate_chemist_cert_approver,
+)
+from .assay_procedures import (
+    alumina_procedure_for_chemical,
+    basicity_method_matches_chemical,
+    basicity_procedure_for_chemical,
+    build_assay_procedure_for_parameter,
+    is_alumina_edta_method,
+    is_alumina_parameter,
+    is_basicity_parameter,
+    is_ph_parameter,
+    ph_method_matches_chemical,
+    ph_procedure_for_chemical,
+)
 from .forms import (
     AnalystAssignmentForm,
     AnalystAutoAssignmentForm,
@@ -75,9 +92,13 @@ from .models import (
     ChemicalWorkflowEvent,
     CHEMICAL_INSPECTION_CONSIGNMENT_CHECKLIST,
     CHEMICAL_INSPECTION_VEHICLE_CHECKLIST,
+    CHEMICAL_RECEIVING_CHECKLIST,
     ChecklistForWaterTreatmentChemicalAnalysis,
+    LEGACY_CHEMICAL_RECEIVING_CHECKLIST_KEYS,
+    format_test_result_value,
+    quantize_test_result_value,
 )
-from .workflow_ui import next_stage_key
+from .workflow_ui import analysis_parameter_order_key, next_stage_key
 
 
 User = get_user_model()
@@ -93,16 +114,28 @@ class ChemicalWorkflowTaskView(
     template_name = "ca/workflow/task.html"
     post_methods = {"POST", "PUT", "PATCH"}
 
+    def dispatch(self, request, *args, **kwargs):
+        # Restrict the committee checklist before any task page is rendered.
+        # The form and save hooks repeat this check so direct POSTs are also
+        # protected if a request bypasses normal page navigation.
+        if not request.user.is_authenticated:
+            return self.handle_no_permission()
+        self.request = request
+        activation = getattr(request, "activation", None)
+        if getattr(getattr(activation, "flow_task", None), "name", "") == "inspection_committee":
+            self._require_appointed_member()
+        return super().dispatch(request, *args, **kwargs)
+
     def get_activation(self):
         activation = getattr(self.request, "activation", None)
         if activation is None:
-            raise PermissionDenied("This view must be executed by Viewflow.")
+            raise PermissionDenied("Workflow access denied: Task execution must run inside Viewflow.")
         return activation
 
     def get_process(self):
         process = self.get_activation().process
         if process is None:
-            raise PermissionDenied("No workflow process is attached to this task.")
+            raise PermissionDenied("Workflow access denied: No active process is bound to this task.")
         if not isinstance(process, ChemicalAnalysisProcess):
             process = (
                 ChemicalAnalysisProcess.objects
@@ -193,19 +226,19 @@ class ChemicalWorkflowTaskView(
             "supply_chain_review": "Review and document the failed consignment inspection, then reject the batch and set the supplier collection deadline.",
             "create_request": "Confirm the analysis request details. The request will be linked to this batch and routed for analyst assignment.",
             "assign_analysts": "Select or reassign the permitted analyst who will carry out this chemical analysis.",
-            "checklist": "Confirm the batch records are complete and accurate.",
+            "checklist": "Verify chemical integrity, stability, reactivity, and analytical baseline factors that directly impact laboratory test accuracy.",
             "complete_checklist": "Review the saved checklist and confirm it is complete before laboratory work begins.",
             "start_analysis": "Only an assigned analyst can start. The system will present each required specification in turn.",
             "record_result": "Enter the measured analytical values. The system calculates the result, checks the specification and records the appropriate pass/fail remark.",
             "record_input": "Enter the method-specific measurements and instrument inputs requested for this result.",
             "complete_analysis": "Finalize analysis after every required parameter has a result and all method inputs are recorded.",
-            "qa_review": "Review all results against the approved specifications. A failed parameter may be repeated by another qualified analyst or rejected.",
-            "retest": "The chemist assigned this failed parameter to a different originating-plant analyst. Confirm the parameter and document the repeat-analysis reason before it is recorded.",
-            "retest_result": "Record the requested retest result and any method inputs, then submit it for another chemist review.",
-            "complete_retest": "Confirm the retest is complete. The process will return for a fresh chemist decision.",
-            "capa": "Record corrective and preventive actions and evidence before resubmitting the process for chemist review.",
+            "qa_review": "Review all analytical results against approved specifications. Accepting the analysis automatically approves the batch and issues the signed, stamped Certificate of Analysis.",
+            "retest": "Archived compatibility node.",
+            "retest_result": "Archived compatibility node.",
+            "complete_retest": "Archived compatibility node.",
+            "capa": "Archived compatibility node.",
             "approval": "Archived workflow compatibility task for batches started before approval moved into chemist review.",
-            "generate_coa": "Generate the Certificate of Analysis from the final approved results.",
+            "generate_coa": "Archived workflow compatibility task: Certificate of Analysis generation is now integrated into Chemist Review.",
             "approve_coa": "Verify the certificate details and approve its release before recording batch disposition.",
             "batch_disposition": "Choose whether the approved batch will be utilized or returned to the supplier.",
             "utilize": "Record the quantity put into use and any utilization remarks to close this batch disposition.",
@@ -237,12 +270,21 @@ class ChemicalWorkflowTaskView(
             ),
         }
         if task_name == "checklist":
+            context["checklist_rows"] = [
+                {
+                    "number": index,
+                    "key": key,
+                    "label": label,
+                    "field": form[key],
+                }
+                for index, (key, label) in enumerate(CHEMICAL_RECEIVING_CHECKLIST, start=1)
+            ]
             context["form_groups"] = [
                 {
-                    "title": "Record verification",
-                    "description": "Confirm the submitted batch documents and inspection records.",
+                    "title": "Analytical chemical integrity checklist",
+                    "description": "Verify each chemical factor affecting analytical accuracy (Pass or Fail) prior to laboratory testing.",
                     "icon": "fa-clipboard-check",
-                    "fields": [form["records_verified"]],
+                    "fields": [form[key] for key, _label in CHEMICAL_RECEIVING_CHECKLIST],
                 },
             ]
         elif task_name == "inspection_committee":
@@ -329,10 +371,120 @@ class ChemicalWorkflowTaskView(
                 inspection_samples=list(inspection.samples.order_by("package_number")) if inspection else [],
                 inspection_failed_criteria=(inspection.failed_criteria_labels if inspection else []),
             )
+        elif task_name == "qa_review":
+            from .models import ChemicalCertApprover
+            from .services.committee_inspection_report import committee_inspection_report_context
+
+            qa_results = list(
+                BatchTestResult.objects.filter(batch=process.batch)
+                .select_related("parameter", "analyst", "inventory_equipment")
+                .order_by("parameter__parameter_name", "id")
+            )
+            passed_count = sum(1 for r in qa_results if r.status == BatchTestResult.Status.PASS)
+            failed_count = sum(1 for r in qa_results if r.status == BatchTestResult.Status.FAIL)
+            cert_approver = (
+                ChemicalCertApprover.objects.select_related("user")
+                .filter(user_id=self.request.user.pk)
+                .first()
+            )
+            try:
+                validate_chemist_cert_approver(self.request.user, process)
+                qa_approver_ready = True
+                qa_approver_warning = ""
+            except (PermissionDenied, ValidationError) as exc:
+                qa_approver_ready = False
+                qa_approver_warning = str(exc)
+
+            inspections_qs = (
+                process.batch.inspections
+                .select_related("completed_by", "reviewed_by")
+                .prefetch_related("committee_members", "samples", "report_votes__member")
+            )
+            qa_inspection = (
+                inspections_qs.filter(status=ChemicalBatchInspection.Status.PASS).order_by("-attempt").first()
+                or inspections_qs.order_by("-attempt").first()
+            )
+            qa_inspection_report = (
+                committee_inspection_report_context(process.batch, qa_inspection)
+                if qa_inspection is not None
+                else None
+            )
+            qa_inspection_attendance = list(
+                process.batch.inspection_attendance
+                .select_related("committee_member__user")
+                .order_by("acknowledged_at", "pk")
+            )
+            qa_inspection_votes = (
+                list(qa_inspection.report_votes.select_related("member").order_by("created_at", "pk"))
+                if qa_inspection is not None
+                else []
+            )
+
+            checklist_qs = ChecklistForWaterTreatmentChemicalAnalysis.objects.select_related(
+                "sampled_by", "requested_by", "completed_by", "chemical"
+            )
+            if process.analysis_request_id:
+                req_checklists = checklist_qs.filter(chemical_analysis_request_id=process.analysis_request_id)
+            else:
+                req_checklists = checklist_qs.filter(chemical_analysis_request__batch_id=process.batch_id)
+            qa_checklist = (
+                req_checklists.filter(completed=True).order_by("-completed_at", "-pk").first()
+                or req_checklists.order_by("-created_at", "-pk").first()
+            )
+            qa_checklist_rows = []
+            if qa_checklist is not None:
+                checks_dict = qa_checklist.receiving_checks if isinstance(qa_checklist.receiving_checks, dict) else {}
+                if set(checks_dict) == LEGACY_CHEMICAL_RECEIVING_CHECKLIST_KEYS:
+                    items = [
+                        (k, k.replace("_", " ").capitalize())
+                        for k in sorted(LEGACY_CHEMICAL_RECEIVING_CHECKLIST_KEYS)
+                    ]
+                else:
+                    items = list(CHEMICAL_RECEIVING_CHECKLIST)
+                for idx, (key, label) in enumerate(items, start=1):
+                    qa_checklist_rows.append({
+                        "number": idx,
+                        "key": key,
+                        "label": label,
+                        "status": checks_dict.get(key) or "NOT RECORDED",
+                    })
+            context.update(
+                qa_results=qa_results,
+                qa_stats={
+                    "total": len(qa_results),
+                    "passed": passed_count,
+                    "failed": failed_count,
+                },
+                qa_cert_approver=cert_approver,
+                qa_approver_ready=qa_approver_ready,
+                qa_approver_warning=qa_approver_warning,
+                qa_inspection=qa_inspection,
+                qa_inspection_report=qa_inspection_report,
+                qa_inspection_attendance=qa_inspection_attendance,
+                qa_inspection_votes=qa_inspection_votes,
+                qa_checklist=qa_checklist,
+                qa_checklist_rows=qa_checklist_rows,
+            )
         context.update(extra)
         return context
 
     def get(self, request, *args, **kwargs):
+        is_access_check = request.headers.get("X-Qad-Access-Check") == "1"
+        try:
+            form = self.get_form()
+        except ValidationError as exc:
+            if is_access_check:
+                return JsonResponse({"allowed": True})
+            messages.warning(
+                request,
+                " ".join(str(m) for m in getattr(exc, "messages", [exc])),
+            )
+            return redirect(self.get_success_url())
+        if is_access_check:
+            return JsonResponse({"allowed": True})
+        return render(request, self.template_name, self.get_context_data(form=form))
+
+    def post(self, request, *args, **kwargs):
         try:
             form = self.get_form()
         except ValidationError as exc:
@@ -341,10 +493,6 @@ class ChemicalWorkflowTaskView(
                 " ".join(str(m) for m in getattr(exc, "messages", [exc])),
             )
             return redirect(self.get_success_url())
-        return render(request, self.template_name, self.get_context_data(form=form))
-
-    def post(self, request, *args, **kwargs):
-        form = self.get_form()
         if not form.is_valid():
             return render(request, self.template_name, self.get_context_data(form=form))
         if self.submit_confirmation_required(form):
@@ -422,14 +570,27 @@ class ChemicalWorkflowTaskView(
             # The workflow transaction is already committed. A success notice
             # must never turn a completed inspection into an apparent failure.
             logger.exception("Could not prepare the success notice for %s", task_name)
-        return redirect(self.get_success_url())
+        return redirect(self.get_task_success_url(task_name))
 
-    def get_success_url(self):
-        """Return to the batch workbench focused on the next active stage."""
+    def get_task_success_url(self, task_name):
+        """Return completed workflow steps to the batch workbench."""
         process = self.get_process()
         process.refresh_from_db()
-        stage = next_stage_key(process)
-        return f"{reverse('ca:batch-detail', kwargs={'pk': process.batch_id})}?stage={stage}"
+        if (
+            task_name in {"record_result", "record_input"}
+            and process.is_analysis_complete
+            and not process.has_pending_tests
+        ):
+            return (
+                f"{reverse('ca:batch-detail', kwargs={'pk': process.batch_id})}"
+                "?stage=analysis&analysis_complete=1"
+            )
+        return self.get_success_url()
+
+    def get_success_url(self):
+        """Return to the batch workbench after any completed workflow step."""
+        process = self.get_process()
+        return reverse("ca:batch-detail", kwargs={"pk": process.batch_id})
 
     def assert_process_scope(self, process):
         user = self.request.user
@@ -437,19 +598,19 @@ class ChemicalWorkflowTaskView(
             return
         plant_id = getattr(user, "assigned_treatment_plant_id", None)
         if plant_id is None:
-            raise PermissionDenied("Your account is not assigned to a treatment plant.")
+            raise PermissionDenied("Access restricted: Your account has no assigned treatment plant scope.")
         if process.batch is None or process.batch.treatment_plant_id != plant_id:
-            raise PermissionDenied("This workflow belongs to another treatment plant.")
+            raise PermissionDenied("Access restricted: This record belongs to another treatment plant.")
 
     def require_permission(self, permission):
         if self.request.user.is_superuser:
             return
         if not self.request.user.has_perm(permission):
-            raise PermissionDenied("You do not have permission to perform this action.")
+            raise PermissionDenied("Access restricted: Insufficient privileges for this operation.")
 
     def require_active_user(self):
         if not self.request.user.is_active:
-            raise PermissionDenied("Your account is inactive.")
+            raise PermissionDenied("Access restricted: Your account is currently inactive.")
 
     def require_status(self, *statuses):
         if self.get_process().status not in statuses:
@@ -483,7 +644,7 @@ class StartChemicalBatchView(LoginRequiredMixin, views.CreateArtifactView):
     def form_valid(self, form):
         activation = getattr(self.request, "activation", None)
         if activation is None:
-            raise PermissionDenied("This view must be executed by Viewflow.")
+            raise PermissionDenied("Workflow access denied: Task execution must run inside Viewflow.")
 
         with transaction.atomic():
             self.object = form.save()
@@ -498,7 +659,7 @@ class StartChemicalBatchView(LoginRequiredMixin, views.CreateArtifactView):
                     self.request.user, "assigned_treatment_plant_id", None
                 )
             ):
-                raise PermissionDenied("The chemical batch belongs to another treatment plant.")
+                raise PermissionDenied("Access restricted: This record belongs to another treatment plant.")
 
             process.batch = batch
             process.initiated_by = self.request.user
@@ -510,7 +671,7 @@ class StartChemicalBatchView(LoginRequiredMixin, views.CreateArtifactView):
 
     def get_success_url(self):
         if getattr(self, "object", None) is not None:
-            return f"{reverse('ca:batch-detail', kwargs={'pk': self.object.pk})}?stage=receipt"
+            return reverse("ca:batch-detail", kwargs={"pk": self.object.pk})
         return super().get_success_url()
 
 
@@ -836,21 +997,20 @@ class ChemicalBatchInspectionTaskView(ChemicalWorkflowTaskView):
 
         batch = self.get_batch()
         if not is_active_committee_secretary(self.request.user, batch.treatment_plant_id):
-            raise PermissionDenied("Only the appointed Inspection Committee secretary may submit the checklist.")
+            raise PermissionDenied("Action restricted: Only the appointed Inspection Committee secretary may submit this checklist.")
         attendance = committee_attendance_status(batch)
         if not attendance["quorum_possible"]:
-            raise PermissionDenied("Appoint at least one active committee member in addition to the secretary before opening this inspection.")
+            raise PermissionDenied("Quorum unmet: Appoint at least one additional active committee member alongside the secretary.")
         if not attendance["network_configured"]:
-            raise PermissionDenied("Configure the treatment plant committee attendance policy before opening this inspection.")
+            raise PermissionDenied("Configuration required: Treatment plant committee attendance policy is not configured.")
         if not attendance["quorum_met"]:
             raise PermissionDenied(
-                f"The inspection form is locked until at least two-thirds of active committee members, "
-                f"excluding the secretary, acknowledge their receipt alerts "
-                f"({attendance['quorum_present_count']} of {attendance['quorum_member_count']} present; "
+                f"Inspection locked: Two-thirds committee quorum required "
+                f"({attendance['quorum_present_count']}/{attendance['quorum_member_count']} present; "
                 f"{attendance['required_count']} required)."
             )
         if not can_access_committee_inspection_form(self.request.user, batch, attendance=attendance):
-            raise PermissionDenied("The appointed secretary must acknowledge the inspection receipt alert before opening the checklist.")
+            raise PermissionDenied("Prerequisite pending: The appointed secretary must confirm receipt attendance first.")
         return batch
 
     def get_inspection(self):
@@ -916,6 +1076,12 @@ class ChemicalBatchInspectionTaskView(ChemicalWorkflowTaskView):
             .select_related("chemical")
             .get(pk=process.batch_id)
         )
+        from ca.services.workflow_notifications import close_workflow_alerts
+
+        close_workflow_alerts(ChemicalWorkflowAlert.objects.filter(
+            batch_id=batch.pk,
+            alert_type="ca_inspection_committee_receipt",
+        ))
         chemical_name = batch.chemical.name if batch.chemical_id else "Chemical"
         batch_reference = batch.sample_id or batch.batch_number or str(batch.pk)
         completed_on = timezone.localtime(result.completed_at).strftime("%A, %d %B %Y")
@@ -1139,7 +1305,10 @@ class AnalystAutoAssignmentTaskView(ChemicalWorkflowTaskView):
             raise ValidationError("An analyst is already assigned to this request.")
         assigned = request.auto_assign_analysts_if_due()
         if not assigned.exists():
-            raise ValidationError("No eligible analyst is available at this plant for automatic assignment.")
+            raise ValidationError(
+                "No owner of the Water Treatment Chemical Analysis task is rostered and available "
+                "on the active Laboratory shift at this plant."
+            )
         process = self.get_process()
         if process.status != ChemicalAnalysisProcess.WorkflowStatus.ASSIGNED:
             process.transition_to(
@@ -1179,7 +1348,7 @@ class ChecklistTaskView(ChemicalWorkflowTaskView):
         self.require_active_user()
         process = self.get_process()
         if not self.request.user.is_superuser and not process.is_authorized_analyst(self.request.user):
-            raise PermissionDenied("Only an analyst assigned to this batch may complete its receiving checklist.")
+            raise PermissionDenied(assigned_analyst_consult_message(process))
         if self.get_analysis_request().checklists.filter(completed=True).exists():
             raise ValidationError("The receiving checklist is already complete.")
         self.require_status(
@@ -1190,7 +1359,7 @@ class ChecklistTaskView(ChemicalWorkflowTaskView):
         )
         action = self.request.POST.get("checklist_action", "save_close")
         if action not in {"start_analysis", "save_close"}:
-            raise ValidationError("Choose whether to start analysis now or save the completed checklist for later.")
+            raise ValidationError("Submit the completed receiving checklist to continue.")
 
         checklist = form.save()
         checklist.mark_completed(performed_by=self.request.user)
@@ -1210,39 +1379,10 @@ class ChecklistTaskView(ChemicalWorkflowTaskView):
             checklist_id=checklist.pk,
             completed_by_id=self.request.user.pk,
             completed_at=checklist.completed_at.isoformat() if checklist.completed_at else timezone.now().isoformat(),
-            next_action=action,
+            next_action="start_analysis_from_batch",
         )
 
-        if action == "start_analysis":
-            # Keep checklist completion durable even when a later analysis
-            # prerequisite (for example, the batch storage location) prevents
-            # analysis from starting in this same submission. Roll back only
-            # the attempted analysis transition, then let Viewflow route the
-            # analyst to its explicit Start Analysis task.
-            try:
-                with transaction.atomic():
-                    process.move_to_analysis(performed_by=self.request.user)
-                    process.mark_analysis_started(performed_by=self.request.user)
-                    process.refresh_from_db()
-            except ValidationError as exc:
-                process.refresh_from_db()
-                messages.warning(
-                    self.request,
-                    f"The receiving checklist was completed and saved. Analysis could not start yet: {exc}",
-                )
-                self.set_task_data(
-                    next_action="start_analysis_pending",
-                    analysis_start_blocked_reason=str(exc),
-                )
-
         return checklist
-
-    def get_success_url(self):
-        process = self.get_process()
-        process.refresh_from_db()
-        stage = next_stage_key(process)
-        return f"{reverse('ca:batch-detail', kwargs={'pk': process.batch_id})}?stage={stage}"
-
 
 class CompleteChecklistTaskView(ChemicalWorkflowTaskView):
     form_class = CompleteChecklistForm
@@ -1307,9 +1447,12 @@ class StartAnalysisTaskView(ChemicalWorkflowTaskView):
             request.auto_assign_analysts_if_due()
             request.refresh_from_db()
         if not request.has_assigned_analysts:
-            raise ValidationError("No eligible analyst could be assigned automatically. Assign an analyst before starting the analysis.")
+            raise ValidationError(
+                "No eligible analyst could be assigned from the active Laboratory shift. "
+                "Assign a currently rostered analyst before starting the analysis."
+            )
         if not process.is_authorized_analyst(self.request.user):
-            raise PermissionDenied("You are not assigned to perform this chemical analysis.")
+            raise PermissionDenied(assigned_analyst_consult_message(process))
         process.move_to_analysis(performed_by=self.request.user)
         process.mark_analysis_started(performed_by=self.request.user)
         process.refresh_from_db()
@@ -1320,12 +1463,50 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
     form_class = BatchTestResultForm
 
     def _required_parameters(self):
-        return list(
+        parameters = list(
             self.get_process()
             .required_specifications()
             .select_related("method")
             .order_by("pk")
         )
+        return self._ordered_parameters(parameters)
+
+    @staticmethod
+    def _parameter_order_key(parameter):
+        return analysis_parameter_order_key(parameter)
+
+    def _ordered_parameters(self, parameters):
+        return sorted(parameters, key=self._parameter_order_key)
+
+    @staticmethod
+    def _parameter_requires_standardization(parameter):
+        if not (is_alumina_parameter(parameter) or is_basicity_parameter(parameter)):
+            return False
+        method = getattr(parameter, "method", None)
+        definitions = method.get_input_definitions() if method else []
+        if isinstance(definitions, str):
+            try:
+                definitions = json.loads(definitions)
+            except (TypeError, ValueError):
+                definitions = []
+        if not isinstance(definitions, (list, tuple)):
+            return False
+        return any(
+            isinstance(definition, dict) and definition.get("uses_standardization")
+            for definition in definitions
+        )
+
+    def _has_compatible_standardization(self, parameter, form=None):
+        if parameter is None:
+            return False
+        value = (
+            form["standardization"].value()
+            if form is not None and "standardization" in form.fields
+            else self.request.GET.get("standardization", "")
+        )
+        if value in (None, "") or not str(value).isdigit():
+            return False
+        return self._standardizations_for_parameter(parameter).filter(pk=int(value)).exists()
 
     def _completed_results(self):
         results = (
@@ -1341,12 +1522,14 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
             by_parameter.setdefault(result.parameter_id, result)
         return by_parameter
 
-    def _result_page_url(self, *, tab, parameter_id=None, standardization_id=None):
+    def _result_page_url(self, *, tab, parameter_id=None, standardization_id=None, fresh_std=False):
         params = {"tab": tab}
         if parameter_id:
             params["parameter_id"] = parameter_id
         if standardization_id:
             params["standardization"] = standardization_id
+        if fresh_std:
+            params["fresh_std"] = "1"
         return f"{self.request.path}?{urlencode(params)}"
 
     def _ph_procedure_events(self, parameter, event_type):
@@ -1359,7 +1542,18 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
             details__parameter_id=parameter.pk,
         ).order_by("occurred_at", "pk")
 
+    def _ph_procedure_for_parameter(self, parameter):
+        batch = self.get_batch()
+        return ph_procedure_for_chemical(
+            chemical=getattr(batch, "chemical", None),
+            parameter=parameter,
+        )
+
     def _ph_procedure_state(self, parameter):
+        procedure = self._ph_procedure_for_parameter(parameter)
+        steps = procedure["steps"]
+        reading_step = procedure["reading_step"]
+        final_step = procedure["final_step"]
         step_events = list(self._ph_procedure_events(parameter, "ph_procedure_step_checked"))
         checked_steps = []
         checked_events = {}
@@ -1378,11 +1572,11 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
             .first()
         )
         reading = (reading_event.details or {}).get("reading") if reading_event else None
-        complete = len(checked_steps) == len(PH_PROCEDURE_STEPS)
+        complete = len(checked_steps) == len(steps)
         next_step = None if complete else len(checked_steps) + 1
         last_event = checked_events.get(len(checked_steps)) if checked_steps else None
         next_available_at = (
-            last_event.occurred_at + datetime.timedelta(seconds=60)
+            last_event.occurred_at + datetime.timedelta(seconds=5)
             if last_event and not complete else None
         )
         remaining = (
@@ -1394,12 +1588,16 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
             "next_step": next_step,
             "next_available_at": next_available_at.isoformat() if next_available_at else None,
             "remaining_seconds": remaining,
-            "can_check": bool(next_step and remaining == 0 and (next_step != 11 or reading is not None)),
+            "can_check": bool(next_step and remaining == 0 and (next_step != final_step or reading is not None)),
             "reading": str(reading) if reading is not None else "",
             "reading_recorded": reading is not None,
-            "reading_prompt_due": 10 in checked_steps and not complete and reading is None,
-            "can_edit_reading": 10 in checked_steps and not complete,
+            "reading_prompt_due": reading_step in checked_steps and not complete and reading is None,
+            "can_edit_reading": reading_step in checked_steps and not complete,
             "complete": complete,
+            "step_count": len(steps),
+            "reading_step": reading_step,
+            "final_step": final_step,
+            "procedure_key": procedure["key"],
         }
 
     def _ph_procedure_json(self, parameter, *, success=True, message="", status=200):
@@ -1421,16 +1619,21 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
         if not isinstance(form, FormulaDrivenChemicalAnalysisForm) or not input_name:
             return JsonResponse({"success": False, "message": "The stabilized pH reading input is not configured."}, status=400)
 
+        procedure = self._ph_procedure_for_parameter(parameter)
+        steps = procedure["steps"]
+        reading_step = procedure["reading_step"]
+        final_step = procedure["final_step"]
         action = self.request.POST.get("ph_procedure_action")
         state = self._ph_procedure_state(parameter)
         details = {
             "task_id": self.get_activation().task.pk,
             "parameter_id": parameter.pk,
-            "procedure": "pac_ph_dilution_v1",
+            "procedure": procedure["key"],
+            "chemical_family": procedure["chemical_family"],
         }
         if action == "save_reading":
             if not state["can_edit_reading"]:
-                return self._ph_procedure_json(parameter, success=False, message="Complete procedure step 10 before recording the stabilized reading.", status=409)
+                return self._ph_procedure_json(parameter, success=False, message=f"Complete procedure step {reading_step} before recording the stabilized reading.", status=409)
             if state["complete"]:
                 return self._ph_procedure_json(parameter, success=False, message="The pH reading is locked after the final rinse step.", status=409)
             try:
@@ -1442,7 +1645,7 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
                 event_type="ph_stabilized_reading_recorded",
                 action="Record stabilized pH meter reading",
                 actor=self.request.user,
-                details={**details, "step_number": 10, "reading": str(value), "unit": parameter.unit or "pH"},
+                details={**details, "step_number": reading_step, "reading": str(value), "unit": parameter.unit or "pH"},
             )
             return self._ph_procedure_json(parameter, message="Stabilized pH reading recorded.")
 
@@ -1452,17 +1655,17 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
             step_number = int(self.request.POST.get("step_number", ""))
         except (TypeError, ValueError):
             return JsonResponse({"success": False, "message": "Select a valid procedure step."}, status=400)
-        if step_number < 1 or step_number > len(PH_PROCEDURE_STEPS):
+        if step_number < 1 or step_number > len(steps):
             return JsonResponse({"success": False, "message": "Select a valid procedure step."}, status=400)
         if step_number in state["checked_steps"]:
             return self._ph_procedure_json(parameter, message="This procedure step is already recorded.")
         if step_number != state["next_step"]:
             return self._ph_procedure_json(parameter, success=False, message="Check each procedure step in order.", status=409)
         if state["remaining_seconds"] > 0:
-            return self._ph_procedure_json(parameter, success=False, message="Wait at least one minute after the previous check.", status=429)
+            return self._ph_procedure_json(parameter, success=False, message="Wait at least 5 seconds after the previous check.", status=429)
 
-        step_details = {**details, "step_number": step_number, "instruction": PH_PROCEDURE_STEPS[step_number - 1]}
-        if step_number == 11:
+        step_details = {**details, "step_number": step_number, "instruction": steps[step_number - 1]}
+        if step_number == final_step:
             reading = state["reading"]
             if not reading:
                 return self._ph_procedure_json(parameter, success=False, message="Record the stabilized pH reading in the prompt before the final rinse check.", status=400)
@@ -1471,7 +1674,7 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
             except ValidationError as exc:
                 return self._ph_procedure_json(parameter, success=False, message=" ".join(str(item) for item in exc.messages), status=400)
             if submitted_reading != Decimal(str(reading)):
-                return self._ph_procedure_json(parameter, success=False, message="The pH value must match the reading saved at step 10.", status=400)
+                return self._ph_procedure_json(parameter, success=False, message=f"The pH value must match the reading saved at step {reading_step}.", status=400)
             step_details["reading"] = str(submitted_reading)
 
         record_workflow_event(
@@ -1484,19 +1687,621 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
         return self._ph_procedure_json(parameter, message=f"Procedure step {step_number} recorded.")
 
     def _validate_ph_procedure_completion(self, form, parameter):
+        procedure = self._ph_procedure_for_parameter(parameter)
         state = self._ph_procedure_state(parameter)
         if not state["complete"]:
-            raise ValidationError("Complete all 11 pH procedure checks in order, waiting at least one minute between checks.")
+            raise ValidationError(f"Complete all {len(procedure['steps'])} pH procedure checks in order, waiting at least 5 seconds between checks.")
         input_name = getattr(form, "ph_input_name", None)
         if not input_name or not state["reading"]:
-            raise ValidationError("Record the stabilized pH meter reading at procedure step 10.")
+            raise ValidationError(f"Record the stabilized pH meter reading at procedure step {procedure['reading_step']}.")
         try:
             recorded = Decimal(str(state["reading"]))
             submitted = form.cleaned_data[input_name]
         except (KeyError, InvalidOperation, TypeError, ValueError) as exc:
             raise ValidationError("The stabilized pH reading could not be verified.") from exc
         if submitted != recorded:
-            raise ValidationError("The submitted pH value must match the reading recorded at procedure step 10.")
+            raise ValidationError(f"The submitted pH value must match the reading recorded at procedure step {procedure['reading_step']}.")
+
+    def _assay_procedure_events(self, parameter, event_types):
+        task = self.get_activation().task
+        if isinstance(event_types, str):
+            event_types = (event_types,)
+        return ChemicalWorkflowEvent.objects.filter(
+            process=self.get_process(),
+            batch=self.get_batch(),
+            event_type__in=list(event_types),
+            details__task_id=task.pk,
+            details__parameter_id=parameter.pk,
+        ).order_by("occurred_at", "pk")
+
+    def _assay_procedure_for_parameter(self, parameter, form=None):
+        if form is not None and getattr(form, "assay_procedure", None):
+            return form.assay_procedure
+        batch = self.get_batch()
+        method = getattr(parameter, "method", None)
+        definitions = method.get_input_definitions() if method is not None else []
+        if isinstance(definitions, str):
+            try:
+                definitions = json.loads(definitions)
+            except (TypeError, ValueError):
+                definitions = []
+        return build_assay_procedure_for_parameter(
+            chemical=getattr(batch, "chemical", None),
+            parameter=parameter,
+            method=method,
+            definitions=definitions,
+            has_standardization=any(
+                isinstance(d, dict) and d.get("uses_standardization")
+                for d in (definitions or [])
+            ),
+        )
+
+    def _alumina_procedure_for_parameter(self, parameter):
+        return self._assay_procedure_for_parameter(parameter)
+
+    @staticmethod
+    def _event_names_for_procedure(procedure):
+        if procedure and procedure.get("kind") == "alumina_edta":
+            return "alumina_procedure_step_checked", "alumina_input_recorded"
+        return "assay_procedure_step_checked", "assay_input_recorded"
+
+    def _assay_linked_al2o3_value(self, parameter):
+        if not is_basicity_parameter(parameter):
+            return ""
+        batch = self.get_batch()
+        if batch is None:
+            return ""
+        for existing_res in (
+            BatchTestResult.objects
+            .select_related("parameter")
+            .filter(batch=batch, value__isnull=False)
+            .order_by("-tested_at", "-pk")
+        ):
+            if is_alumina_parameter(existing_res.parameter):
+                return format_test_result_value(existing_res.value)
+        return ""
+
+    def _assay_procedure_state(self, parameter, form=None):
+        procedure = self._assay_procedure_for_parameter(parameter, form=form)
+        if not procedure:
+            return None
+        steps = procedure["steps"]
+        step_fields = procedure["step_fields"]
+        step_field_groups = procedure.get("step_field_groups") or {
+            step_num: (fname,) for step_num, fname in step_fields.items()
+        }
+        final_step = procedure["final_step"]
+        step_events = list(
+            self._assay_procedure_events(
+                parameter,
+                ("alumina_procedure_step_checked", "assay_procedure_step_checked"),
+            )
+        )
+        checked_steps = []
+        checked_events = {}
+        for event in step_events:
+            try:
+                number = int((event.details or {}).get("step_number"))
+            except (TypeError, ValueError):
+                continue
+            if number == len(checked_steps) + 1:
+                checked_steps.append(number)
+                checked_events[number] = event
+
+        allowed_fields = {"standardization"}
+        for group in step_field_groups.values():
+            allowed_fields.update(group)
+        method = getattr(parameter, "method", None)
+        method_definitions = method.get_input_definitions() if method else []
+        if isinstance(method_definitions, str):
+            try:
+                method_definitions = json.loads(method_definitions)
+            except (TypeError, ValueError):
+                method_definitions = []
+        standardization_definitions = [
+            definition
+            for definition in method_definitions
+            if isinstance(definition, dict) and definition.get("uses_standardization")
+        ] if isinstance(method_definitions, (list, tuple)) else []
+        allowed_fields.update(
+            str(definition.get("name") or "").strip()
+            for definition in standardization_definitions
+            if definition.get("name")
+        )
+
+        input_events = list(
+            self._assay_procedure_events(
+                parameter,
+                ("alumina_input_recorded", "assay_input_recorded"),
+            )
+        )
+        recorded_inputs = {}
+        recorded_n1 = ""
+        recorded_c1 = ""
+        recorded_c2 = ""
+        recorded_std_label = ""
+        for event in input_events:
+            details = event.details or {}
+            field_name = str(details.get("field_name") or "").strip()
+            if field_name in allowed_fields:
+                recorded_inputs[field_name] = str(details.get("value") or "").strip()
+                if field_name == "standardization":
+                    recorded_n1 = str(details.get("n1") or details.get("standard_normality") or "").strip()
+                    recorded_c1 = str(details.get("c1") or details.get("standard_normality") or "").strip()
+                    recorded_c2 = str(details.get("c2") or details.get("actual_normality") or "").strip()
+                    recorded_std_label = str(details.get("label") or "").strip()
+                    # Map actual_normality onto basicity C1 when method binds C1 -> actual_normality
+                    if procedure.get("kind") == "basicity_kemira":
+                        recorded_c1 = str(details.get("actual_normality") or details.get("c1") or "").strip()
+
+        selected_standardization_id = recorded_inputs.get("standardization", "")
+        if selected_standardization_id.isdigit():
+            selected_standardization = self._standardizations_for_parameter(parameter).filter(
+                pk=int(selected_standardization_id)
+            ).first()
+            if selected_standardization is not None:
+                for definition in standardization_definitions:
+                    field_name = str(definition.get("name") or "").strip()
+                    source = str(definition.get("standardization_value") or "actual_normality").strip()
+                    if field_name not in allowed_fields or source not in {"standard_normality", "actual_normality"}:
+                        continue
+                    value = getattr(selected_standardization, source, None)
+                    if value is not None:
+                        recorded_inputs[field_name] = str(value)
+
+        if procedure.get("kind") == "basicity_kemira":
+            linked_al = self._assay_linked_al2o3_value(parameter)
+            if linked_al and not recorded_inputs.get("al2o3_percent"):
+                recorded_inputs["al2o3_percent"] = linked_al
+            if not recorded_inputs.get("silicon_percent"):
+                recorded_inputs["silicon_percent"] = "0.00"
+
+        v_average = ""
+        v_average_display = ""
+        if procedure.get("derived_average") and all(recorded_inputs.get(k) for k in ("V1", "V2", "V3")):
+            try:
+                titres = [Decimal(recorded_inputs[k]) for k in ("V1", "V2", "V3")]
+                mean_full = (sum(titres, Decimal("0")) / Decimal("3")).quantize(
+                    Decimal("0.00000001"), rounding=ROUND_HALF_UP
+                )
+                mean_display = (sum(titres, Decimal("0")) / Decimal("3")).quantize(
+                    Decimal("0.0001"), rounding=ROUND_HALF_UP
+                )
+                v_average = f"{mean_full:f}".rstrip("0").rstrip(".") or "0"
+                v_average_display = f"{mean_display:f}"
+            except (InvalidOperation, ValueError):
+                v_average = ""
+                v_average_display = ""
+
+        required_fields_all = []
+        prior_required_fields = []
+        for s_num in sorted(step_field_groups):
+            for fname in step_field_groups[s_num]:
+                if fname == "silicon_percent":
+                    continue
+                required_fields_all.append(fname)
+                if s_num < final_step:
+                    prior_required_fields.append(fname)
+
+        pending_step = None
+        pending_field = ""
+        pending_fields = []
+        for step_num in checked_steps:
+            group = [
+                fname for fname in step_field_groups.get(step_num, ())
+                if fname != "silicon_percent" and not recorded_inputs.get(fname)
+            ]
+            if group:
+                pending_step = step_num
+                pending_fields = group
+                pending_field = group[0]
+                break
+
+        complete = len(checked_steps) == len(steps)
+        next_step = None if complete else len(checked_steps) + 1
+        last_event = checked_events.get(len(checked_steps)) if checked_steps else None
+        next_available_at = (
+            last_event.occurred_at + datetime.timedelta(seconds=5)
+            if last_event and not complete else None
+        )
+        remaining = (
+            max(0, math.ceil((next_available_at - timezone.now()).total_seconds()))
+            if next_available_at else 0
+        )
+        all_inputs_recorded = all(bool(recorded_inputs.get(key)) for key in required_fields_all)
+        all_prior_inputs_recorded = all(bool(recorded_inputs.get(key)) for key in prior_required_fields)
+        can_check = bool(
+            next_step
+            and remaining == 0
+            and pending_field == ""
+            and (next_step != final_step or all_prior_inputs_recorded)
+        )
+        inputs_payload = {
+            **recorded_inputs,
+            "standardization_label": recorded_std_label,
+        }
+        if recorded_n1:
+            inputs_payload.setdefault("N1", recorded_n1)
+        if procedure.get("kind") == "pac_alumina_edta":
+            if recorded_c1:
+                inputs_payload.setdefault("C1", recorded_c1)
+            if recorded_c2:
+                inputs_payload.setdefault("C2", recorded_c2)
+        elif procedure.get("kind") == "basicity_kemira":
+            if recorded_c1:
+                inputs_payload.setdefault("C1", recorded_c1)
+        else:
+            for norm_field in procedure.get("standardization_normality_fields", ()):
+                if norm_field not in inputs_payload and (recorded_c2 or recorded_n1):
+                    inputs_payload[norm_field] = recorded_c2 or recorded_n1
+
+        if procedure.get("derived_average"):
+            inputs_payload["V"] = v_average
+            inputs_payload["V_display"] = v_average_display
+
+        return {
+            "checked_steps": checked_steps,
+            "next_step": next_step,
+            "next_available_at": next_available_at.isoformat() if next_available_at else None,
+            "remaining_seconds": remaining,
+            "can_check": can_check,
+            "pending_step": pending_step,
+            "pending_field": pending_field,
+            "pending_fields": pending_fields,
+            "prompt_due": bool(pending_field and not (complete and not pending_fields)),
+            "inputs": inputs_payload,
+            "all_inputs_recorded": all_inputs_recorded,
+            "complete": complete,
+            "step_count": len(steps),
+            "final_step": final_step,
+            "step_fields": {str(k): v for k, v in step_fields.items()},
+            "step_field_groups": {str(k): list(v) for k, v in step_field_groups.items()},
+            "step_ranges": procedure.get("step_ranges", {}),
+            "procedure_key": procedure["key"],
+            "procedure_kind": procedure.get("kind", "general_formula"),
+        }
+
+    def _alumina_procedure_state(self, parameter):
+        return self._assay_procedure_state(parameter)
+
+    def _assay_procedure_json(self, parameter, *, success=True, message="", status=200):
+        state = self._assay_procedure_state(parameter)
+        return JsonResponse(
+            {"success": success, "message": message, "state": state},
+            status=status,
+        )
+
+    def _alumina_procedure_json(self, parameter, *, success=True, message="", status=200):
+        return self._assay_procedure_json(parameter, success=success, message=message, status=status)
+
+    def _record_standardization_for_parameter(
+        self,
+        parameter,
+        record,
+        *,
+        auto_check_step=True,
+        fresh_standardization=False,
+    ):
+        """Record standardization input (and optionally check Step 1) for a parameter procedure."""
+        from .services.workflow_enhancements import record_workflow_event
+
+        procedure = self._assay_procedure_for_parameter(parameter)
+        if not procedure:
+            return False
+        step_fields = procedure.get("step_fields", {})
+        std_step = next((step for step, fname in step_fields.items() if fname == "standardization"), None)
+        if not std_step:
+            return False
+        if not self._standardizations_for_parameter(parameter).filter(pk=record.pk).exists():
+            return False
+
+        step_evt_type, input_evt_type = self._event_names_for_procedure(procedure)
+        task = self.get_activation().task
+        details = {
+            "task_id": task.pk,
+            "parameter_id": parameter.pk,
+            "procedure": procedure["key"],
+        }
+        state = self._assay_procedure_state(parameter)
+        standardization_value = str(record.pk)
+        standardization_already_recorded = (
+            state["inputs"].get("standardization") == standardization_value
+        )
+        if auto_check_step and std_step == 1 and 1 not in state["checked_steps"]:
+            record_workflow_event(
+                self.get_process(),
+                event_type=step_evt_type,
+                action=f"Check assay step {std_step}",
+                actor=self.request.user,
+                details={
+                    **details,
+                    "step_number": std_step,
+                    "instruction": procedure["steps"][std_step - 1],
+                    "fresh_standardization": bool(fresh_standardization),
+                },
+            )
+        if not standardization_already_recorded:
+            record_workflow_event(
+                self.get_process(),
+                event_type=input_evt_type,
+                action=f"Record assay step {std_step} (standardization)",
+                actor=self.request.user,
+                details={
+                    **details,
+                    "step_number": std_step,
+                    "field_name": "standardization",
+                    "value": standardization_value,
+                    "n1": str(record.standard_normality or ""),
+                    "c1": str(record.standard_normality or ""),
+                    "c2": str(record.actual_normality or ""),
+                    "standard_normality": str(record.standard_normality or ""),
+                    "actual_normality": str(record.actual_normality or ""),
+                    "label": str(record),
+                },
+            )
+        return True
+
+    def _auto_record_selected_standardization(self, parameter, form):
+        """Auto-complete Step 1 when a compatible prepared standard is selected."""
+        if self.request.method != "GET" or parameter is None:
+            return False
+
+        procedure = self._assay_procedure_for_parameter(parameter, form=form)
+        step_fields = procedure.get("step_fields", {}) if procedure else {}
+        standardization_step = next(
+            (step for step, field_name in step_fields.items() if field_name == "standardization"),
+            None,
+        )
+        if standardization_step != 1:
+            return False
+
+        selected_id = self.request.GET.get("standardization", "")
+        if not selected_id and "standardization" in form.fields:
+            selected_id = str(form["standardization"].value() or "")
+        if not str(selected_id).isdigit():
+            return False
+
+        record = self._standardizations_for_parameter(parameter).filter(pk=int(selected_id)).first()
+        if record is None:
+            return False
+        if not self.request.user.is_superuser and not self.request.user.has_perm("ca.record_chemical_result"):
+            return False
+
+        state = self._assay_procedure_state(parameter, form=form)
+        if (
+            state
+            and 1 in state["checked_steps"]
+            and state["inputs"].get("standardization") == str(record.pk)
+        ):
+            return True
+        return self._record_standardization_for_parameter(parameter, record, auto_check_step=True)
+
+    def _validate_step_range(self, procedure, field_name, cleaned_value):
+        if cleaned_value is None or field_name == "standardization":
+            return
+        range_cfg = (procedure.get("step_ranges") or {}).get(field_name)
+        if not range_cfg:
+            return
+        try:
+            dec_val = Decimal(str(cleaned_value))
+        except (InvalidOperation, ValueError, TypeError):
+            return
+        min_raw = range_cfg.get("min")
+        max_raw = range_cfg.get("max")
+        unit = range_cfg.get("unit") or ""
+        unit_suffix = f" {unit}" if unit else ""
+        if min_raw not in (None, ""):
+            min_dec = Decimal(str(min_raw))
+            if dec_val < min_dec:
+                raise ValidationError(
+                    f"Value must be at least {min_raw}{unit_suffix} (allowed range {min_raw}–{max_raw or '∞'}{unit_suffix})."
+                )
+        if max_raw not in (None, ""):
+            max_dec = Decimal(str(max_raw))
+            if dec_val > max_dec:
+                raise ValidationError(
+                    f"Value must not exceed {max_raw}{unit_suffix} (allowed range {min_raw or '0'}–{max_raw}{unit_suffix})."
+                )
+
+    def _handle_assay_procedure_action(self):
+        from .services.workflow_enhancements import record_workflow_event
+
+        parameter = self.get_next_parameter()
+        form = self.get_form() if parameter is not None else None
+        procedure = (
+            self._assay_procedure_for_parameter(parameter, form=form)
+            if parameter is not None
+            else None
+        )
+        if parameter is None or not isinstance(form, FormulaDrivenChemicalAnalysisForm) or not procedure:
+            return JsonResponse(
+                {"success": False, "message": "No chronological assay procedure is active for this parameter."},
+                status=400,
+            )
+
+        steps = procedure["steps"]
+        step_fields = procedure["step_fields"]
+        step_field_groups = procedure.get("step_field_groups") or {
+            step_num: (fname,) for step_num, fname in step_fields.items()
+        }
+        field_to_step = {}
+        for s_num, group in step_field_groups.items():
+            for fname in group:
+                field_to_step[fname] = s_num
+
+        final_step = procedure["final_step"]
+        step_evt_type, input_evt_type = self._event_names_for_procedure(procedure)
+        action = (
+            self.request.POST.get("assay_procedure_action")
+            or self.request.POST.get("alumina_procedure_action")
+        )
+        state = self._assay_procedure_state(parameter, form=form)
+        details = {
+            "task_id": self.get_activation().task.pk,
+            "parameter_id": parameter.pk,
+            "procedure": procedure["key"],
+        }
+
+        if action == "record_input":
+            # Support recording one field (field_name + value) OR a JSON map of fields for a step.
+            values_json_raw = self.request.POST.get("values_json")
+            if values_json_raw:
+                try:
+                    batch_values = json.loads(values_json_raw)
+                except (TypeError, ValueError):
+                    return self._assay_procedure_json(parameter, success=False, message="Invalid measurement payload.", status=400)
+                if not isinstance(batch_values, dict) or not batch_values:
+                    return self._assay_procedure_json(parameter, success=False, message="Enter all measurements required for this step.", status=400)
+            else:
+                single_field = str(self.request.POST.get("field_name") or "").strip()
+                raw_val = self.request.POST.get("value")
+                if raw_val in (None, ""):
+                    raw_val = self.request.POST.get(single_field)
+                batch_values = {single_field: raw_val}
+
+            saved_labels = []
+            for field_name, raw_value in batch_values.items():
+                field_name = str(field_name or "").strip()
+                required_step = field_to_step.get(field_name)
+                if not required_step or field_name not in form.fields:
+                    return self._assay_procedure_json(parameter, success=False, message=f"Invalid measurement field '{field_name}'.", status=400)
+                if required_step not in state["checked_steps"]:
+                    return self._assay_procedure_json(parameter, success=False, message=f"Complete step {required_step} before recording {field_name}.", status=409)
+                # Lock edits once all steps & inputs are done, except while completing the final step's own prompt
+                if state["complete"] and not state["prompt_due"]:
+                    return self._assay_procedure_json(parameter, success=False, message="Procedure steps are locked after final confirmation.", status=409)
+
+                try:
+                    cleaned_value = form.fields[field_name].clean(raw_value)
+                    self._validate_step_range(procedure, field_name, cleaned_value)
+                except ValidationError as exc:
+                    return self._assay_procedure_json(parameter, success=False, message=" ".join(str(item) for item in exc.messages), status=400)
+
+                event_details = {**details, "step_number": required_step, "field_name": field_name}
+                if field_name == "standardization":
+                    if cleaned_value is None:
+                        return self._assay_procedure_json(parameter, success=False, message="Select a compatible reagent standardization record.", status=400)
+                    if not self._standardizations_for_parameter(parameter).filter(pk=cleaned_value.pk).exists():
+                        return self._assay_procedure_json(parameter, success=False, message="Select a compatible standardization record for this parameter.", status=400)
+                    event_details["value"] = str(cleaned_value.pk)
+                    event_details["n1"] = str(cleaned_value.standard_normality or "")
+                    event_details["c1"] = str(cleaned_value.standard_normality or "")
+                    event_details["c2"] = str(cleaned_value.actual_normality or "")
+                    event_details["standard_normality"] = str(cleaned_value.standard_normality or "")
+                    event_details["actual_normality"] = str(cleaned_value.actual_normality or "")
+                    event_details["label"] = str(cleaned_value)
+                    saved_labels.append("Reagent standardization")
+                else:
+                    if cleaned_value is None and field_name != "silicon_percent":
+                        return self._assay_procedure_json(parameter, success=False, message=f"Enter a valid value for {field_name}.", status=400)
+                    event_details["value"] = str(cleaned_value if cleaned_value is not None else "0.00")
+                    saved_labels.append(str(form.fields[field_name].label or field_name))
+
+                record_workflow_event(
+                    self.get_process(),
+                    event_type=input_evt_type,
+                    action=f"Record step {required_step} ({field_name})",
+                    actor=self.request.user,
+                    details=event_details,
+                )
+            return self._assay_procedure_json(parameter, message=f"{', '.join(saved_labels)} recorded.")
+
+        if action != "check_step":
+            return JsonResponse({"success": False, "message": "Unknown assay procedure action."}, status=400)
+
+        try:
+            step_number = int(self.request.POST.get("step_number", ""))
+        except (TypeError, ValueError):
+            return JsonResponse({"success": False, "message": "Select a valid procedure step."}, status=400)
+        if step_number < 1 or step_number > len(steps):
+            return JsonResponse({"success": False, "message": "Select a valid procedure step."}, status=400)
+        if step_number in state["checked_steps"]:
+            return self._assay_procedure_json(parameter, message="This procedure step is already recorded.")
+        if step_number != state["next_step"]:
+            return self._assay_procedure_json(parameter, success=False, message="Check each assay step in chronological order.", status=409)
+        if state["pending_field"]:
+            return self._assay_procedure_json(
+                parameter,
+                success=False,
+                message=f"Record the measurement for step {state['pending_step']} before advancing.",
+                status=409,
+            )
+        if state["remaining_seconds"] > 0:
+            return self._assay_procedure_json(parameter, success=False, message="Wait at least 5 seconds after the previous check.", status=429)
+
+        step_details = {**details, "step_number": step_number, "instruction": steps[step_number - 1]}
+        if step_number == final_step:
+            final_group = set(step_field_groups.get(final_step, ())) - {"silicon_percent"}
+            prior_required = []
+            for s_num, group in step_field_groups.items():
+                if s_num < final_step:
+                    prior_required.extend(f for f in group if f != "silicon_percent")
+            missing_prior = [f for f in prior_required if not state["inputs"].get(f)]
+            if missing_prior and not final_group:
+                return self._assay_procedure_json(
+                    parameter,
+                    success=False,
+                    message=f"Record all preceding measurements ({', '.join(missing_prior)}) first.",
+                    status=400,
+                )
+            if missing_prior:
+                return self._assay_procedure_json(
+                    parameter,
+                    success=False,
+                    message=f"Record all preceding measurements ({', '.join(missing_prior)}) before completing the final step.",
+                    status=400,
+                )
+            if procedure.get("derived_average"):
+                step_details["v_average"] = state["inputs"].get("V", "")
+
+        record_workflow_event(
+            self.get_process(),
+            event_type=step_evt_type,
+            action=f"Check assay step {step_number}",
+            actor=self.request.user,
+            details=step_details,
+        )
+        return self._assay_procedure_json(parameter, message=f"Procedure step {step_number} recorded.")
+
+    def _handle_alumina_procedure_action(self):
+        return self._handle_assay_procedure_action()
+
+    def _validate_assay_procedure_completion(self, form, parameter):
+        procedure = self._assay_procedure_for_parameter(parameter, form=form)
+        state = self._assay_procedure_state(parameter, form=form)
+        if not procedure or not state or not state["complete"]:
+            step_total = len(procedure["steps"]) if procedure else 5
+            raise ValidationError(
+                f"Complete all {step_total} procedure steps in chronological order, waiting at least 5 seconds between steps."
+            )
+        step_field_groups = procedure.get("step_field_groups") or {}
+        required_keys = []
+        for s_num in sorted(step_field_groups):
+            for fname in step_field_groups[s_num]:
+                if fname != "silicon_percent":
+                    required_keys.append(fname)
+        recorded = state["inputs"]
+        missing = [key for key in required_keys if not recorded.get(key)]
+        if missing:
+            raise ValidationError(f"Record required chronological inputs in the checklist popups before submission ({', '.join(missing)}).")
+
+        if "standardization" in required_keys:
+            selected_std = form.cleaned_data.get("standardization")
+            if selected_std is None or str(selected_std.pk) != str(recorded["standardization"]):
+                raise ValidationError("The selected standardization record must match the record confirmed in procedure step 1.")
+        for key in required_keys:
+            if key == "standardization":
+                continue
+            try:
+                expected_dec = Decimal(str(recorded[key]))
+                submitted_dec = form.cleaned_data[key]
+            except (KeyError, InvalidOperation, TypeError, ValueError) as exc:
+                raise ValidationError(f"Recorded chronological value for {key} could not be verified.") from exc
+            if submitted_dec != expected_dec:
+                raise ValidationError(f"Submitted {key} must match the value recorded during the timed bench procedure.")
+
+    def _validate_alumina_procedure_completion(self, form, parameter):
+        return self._validate_assay_procedure_completion(form, parameter)
 
     @staticmethod
     def _reagent_named(fragment):
@@ -1506,6 +2311,25 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
         """Preselect the configured method pair without inventing concentrations."""
         initial = {}
         batch = self.get_batch()
+        parameter = None
+        try:
+            parameter = self.get_next_parameter()
+        except Exception:
+            parameter = None
+        if is_basicity_parameter(parameter):
+            khp = (
+                self._reagent_named("Potassium Hydrogen Phthalate")
+                or self._reagent_named("KHP")
+            )
+            naoh = (
+                self._reagent_named("Sodium Hydroxide")
+                or self._reagent_named("NaOH")
+            )
+            if khp:
+                initial["standard"] = khp.pk
+            if naoh:
+                initial["titrant"] = naoh.pk
+            return initial
         is_pac = "polyaluminium chloride" in (batch.chemical.name or "").casefold()
         edta = self._reagent_named("EDTA")
         if is_pac:
@@ -1567,6 +2391,13 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
                 )
                 & Q(standard__rname__icontains="EDTA")
             )
+        elif "sodium hydroxide" in description or "naoh" in description or is_basicity_parameter(parameter):
+            naoh_qs = queryset.filter(
+                Q(titrant__rname__icontains="Sodium Hydroxide")
+                | Q(titrant__rname__icontains="NaOH")
+            )
+            if naoh_qs.exists():
+                queryset = naoh_qs
         return queryset.order_by("-preparation_date", "-created_at", "-pk")
 
     @staticmethod
@@ -1599,6 +2430,14 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
                 "The method output unit does not match the chemical specification unit. "
                 "Correct the method or specification setup before recording results."
             )
+        if is_ph_parameter(parameter):
+            matches, reason = ph_method_matches_chemical(method, getattr(parameter, "chemical", None))
+            if not matches:
+                raise ValidationError(reason)
+        if is_basicity_parameter(parameter):
+            matches, reason = basicity_method_matches_chemical(method, getattr(parameter, "chemical", None))
+            if not matches:
+                raise ValidationError(reason)
 
     def get_retest_parameter_id(self):
         value = self.get_task_data().get("retest_parameter_id")
@@ -1610,11 +2449,13 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
             raise ValidationError("The retest parameter reference is invalid.") from exc
 
     def get_next_parameter(self):
-        process = self.get_process()
         retest_parameter_id = self.get_retest_parameter_id()
-        required = process.required_specifications().order_by("pk")
+        required = self._required_parameters()
         if retest_parameter_id is not None:
-            parameter = required.filter(pk=retest_parameter_id).first()
+            parameter = next(
+                (spec for spec in required if spec.pk == retest_parameter_id),
+                None,
+            )
             if parameter is None:
                 raise ValidationError("The selected retest parameter is invalid.")
             return parameter
@@ -1626,13 +2467,25 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
                 selected_id = int(selected_id)
             except (TypeError, ValueError) as exc:
                 raise ValidationError("The selected analysis parameter is invalid.") from exc
-            parameter = required.filter(pk=selected_id).first()
+            parameter = next(
+                (spec for spec in required if spec.pk == selected_id),
+                None,
+            )
             if parameter is None:
                 raise ValidationError("The selected analysis parameter is not required for this batch.")
             if parameter.pk in completed_ids:
                 raise ValidationError("This analysis parameter is already complete.")
-            return parameter
-        return required.exclude(pk__in=completed_ids).first()
+        pending = self._ordered_parameters(
+            spec for spec in required if spec.pk not in completed_ids
+        )
+        if not pending:
+            return None
+        next_parameter = pending[0]
+        if selected_id and parameter.pk != next_parameter.pk:
+            raise ValidationError(
+                f"Analysis must follow the required order. Complete {next_parameter.parameter_name} next."
+            )
+        return next_parameter
 
     def get_form_kwargs(self):
         process = self.get_process()
@@ -1640,7 +2493,7 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
         if not process.has_assigned_analysts:
             raise ValidationError("No active analyst is assigned to this analysis.")
         if not process.is_authorized_analyst(self.request.user):
-            raise PermissionDenied("You are not assigned to perform this chemical analysis.")
+            raise PermissionDenied(assigned_analyst_consult_message(process))
         kwargs = super().get_form_kwargs()
         kwargs.update(
             process=None if process.status == ChemicalAnalysisProcess.WorkflowStatus.RETEST else process,
@@ -1672,6 +2525,17 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
             procedure_state = self._ph_procedure_state(parameter)
             if procedure_state["reading"]:
                 form.initial[form.ph_input_name] = procedure_state["reading"]
+        if getattr(form, "uses_chronological_assay_procedure", False) and not form.is_bound:
+            assay_state = self._assay_procedure_state(parameter, form=form)
+            if assay_state:
+                inputs = assay_state["inputs"]
+                if inputs.get("standardization") and str(inputs["standardization"]).isdigit():
+                    form.initial["standardization"] = int(inputs["standardization"])
+                for key, val in inputs.items():
+                    if key in {"standardization", "standardization_label", "V_display"}:
+                        continue
+                    if key in form.fields and val not in (None, ""):
+                        form.initial[key] = val
         standardization_field = form.fields.get("standardization")
         if standardization_field is not None:
             compatible_records = self._standardizations_for_parameter(parameter)
@@ -1687,17 +2551,28 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
                 for record in compatible_records
             })
             selected_standardization = self.request.GET.get("standardization", "")
-            if selected_standardization.isdigit() and compatible_records.filter(pk=int(selected_standardization)).exists():
-                form.initial["standardization"] = int(selected_standardization)
+            if selected_standardization.isdigit():
+                matched_record = compatible_records.filter(pk=int(selected_standardization)).first()
+                if matched_record is not None:
+                    form.initial["standardization"] = matched_record.pk
+                    for norm_name, defn in getattr(form, "standardization_input_definitions", {}).items():
+                        src = defn.get("standardization_value") or "actual_normality"
+                        src_val = getattr(matched_record, src, None)
+                        if src_val is not None and not form.initial.get(norm_name):
+                            form.initial[norm_name] = str(src_val)
             if form.standardization_mandatory and not compatible_records.exists():
                 standardization_field.help_text = (
-                    "No compatible Standardization record exists yet. Save one in the Reagent standardization tab first."
+                    "No compatible Standardization record exists yet. Click 'Standardize fresh reagent' to run one now."
                 )
             elif compatible_records.query.where.children:
                 is_pac = "polyaluminium chloride" in (
                     self.get_batch().chemical.name or ""
                 ).casefold()
-                if is_pac:
+                if is_basicity_parameter(parameter):
+                    standardization_field.help_text = (
+                        "Mandatory: select the Sodium Hydroxide standardization supplying C₁ (mol/L)."
+                    )
+                elif is_pac:
                     standardization_field.help_text = (
                         "Mandatory: choose the Zinc Sulphate / EDTA standardization supplying C1 and C2."
                     )
@@ -1707,9 +2582,36 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
                     )
         return form
 
+    def _resolve_target_parameter_for_standardization(self):
+        """Resolve standardization to the next pending assay without skipping the sequence."""
+        requested_id = (
+            self.request.POST.get("parameter_id")
+            or self.request.GET.get("parameter_id")
+        )
+        required = self._required_parameters()
+        completed = set(self._completed_results())
+        pending = [spec for spec in required if spec.pk not in completed]
+        next_parameter = pending[0] if pending else None
+        if requested_id and str(requested_id).isdigit():
+            requested_parameter = next(
+                (spec for spec in required if spec.pk == int(requested_id)),
+                None,
+            )
+            if requested_parameter is None or requested_parameter.pk in completed:
+                raise ValidationError("The selected standardization target is not pending for this analysis.")
+            if next_parameter is None or requested_parameter.pk != next_parameter.pk:
+                next_label = next_parameter.parameter_name if next_parameter else "the pending analysis"
+                raise ValidationError(
+                    f"Analysis must follow the required order. Complete {next_label} next."
+                )
+            return requested_parameter
+        return next_parameter
+
     def post(self, request, *args, **kwargs):
         if request.POST.get("ph_procedure_action"):
             return self._handle_ph_procedure_action()
+        if request.POST.get("assay_procedure_action") or request.POST.get("alumina_procedure_action"):
+            return self._handle_assay_procedure_action()
         if request.POST.get("workflow_action") != "save_standardization":
             return super().post(request, *args, **kwargs)
 
@@ -1720,26 +2622,84 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
         )
         # Reuse the workflow's analyst assignment check for reagent work too.
         self.get_form_kwargs()
+        wants_json = (
+            request.headers.get("X-Requested-With") == "XMLHttpRequest"
+            or request.POST.get("response_format") == "json"
+        )
         standardization_form = WorkflowStandardizationForm(request.POST)
         if standardization_form.is_valid():
             try:
                 with transaction.atomic():
                     record = standardization_form.save(user=request.user)
+                    target_parameter = self._resolve_target_parameter_for_standardization()
+                    auto_populated = False
+                    if target_parameter is not None:
+                        auto_populated = self._record_standardization_for_parameter(
+                            target_parameter,
+                            record,
+                            auto_check_step=True,
+                            fresh_standardization=True,
+                        )
             except ValidationError as exc:
                 standardization_form.add_error(None, exc)
             else:
+                redirect_url = self._result_page_url(
+                    tab="parameter",
+                    parameter_id=target_parameter.pk if target_parameter is not None else None,
+                    standardization_id=record.pk,
+                    fresh_std=True,
+                )
+                if wants_json:
+                    state = (
+                        self._assay_procedure_state(target_parameter)
+                        if target_parameter is not None
+                        else None
+                    )
+                    return JsonResponse(
+                        {
+                            "success": True,
+                            "message": (
+                                f"Standardization saved ({record.titrant.rname}: {record.actual_normality:.4f} N). "
+                                + (
+                                    "Step 1 auto-populated — proceed to the next step."
+                                    if auto_populated
+                                    else "Proceed to the active analysis parameter."
+                                )
+                            ),
+                            "auto_populated": auto_populated,
+                            "record": {
+                                "id": str(record.pk),
+                                "label": str(record),
+                                "n1": str(record.standard_normality or ""),
+                                "c1": str(record.standard_normality or ""),
+                                "c2": str(record.actual_normality or ""),
+                                "standard_normality": str(record.standard_normality or ""),
+                                "actual_normality": str(record.actual_normality or ""),
+                            },
+                            "state": state,
+                            "redirect_url": redirect_url,
+                        }
+                    )
                 messages.success(
                     request,
-                    f"Standardization saved: {record.titrant.rname} is {record.actual_normality:.4f} N, "
-                    f"using {record.standard.rname} as the {record.standard_normality:.4f} N reference. "
-                    "Compatible records are available in the analysis parameter tab.",
+                    f"Standardization saved: {record.titrant.rname} is {record.actual_normality:.4f} N "
+                    f"(reference {record.standard.rname}: {record.standard_normality:.4f} N). "
+                    "Step 1 is auto-populated — proceed to the next step.",
                 )
-                parameter_id = request.GET.get("parameter_id")
-                return redirect(self._result_page_url(
-                    tab="standardization",
-                    parameter_id=parameter_id if parameter_id and parameter_id.isdigit() else None,
-                    standardization_id=record.pk,
-                ))
+                return redirect(redirect_url)
+
+        if wants_json:
+            return JsonResponse(
+                {
+                    "success": False,
+                    "message": "Please correct the highlighted reagent standardization fields.",
+                    "errors": {
+                        field: [str(err) for err in errs]
+                        for field, errs in standardization_form.errors.items()
+                    },
+                },
+                status=400,
+            )
 
         result_form = self.get_form()
         return render(
@@ -1748,6 +2708,7 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
             self.get_context_data(
                 form=result_form,
                 standardization_form=standardization_form,
+                open_std_modal=True,
             ),
             status=400,
         )
@@ -1757,13 +2718,15 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
         process = self.get_process()
         process.refresh_assigned_analysts()
         if not process.is_authorized_analyst(self.request.user):
-            raise PermissionDenied("You are not assigned to perform this chemical analysis.")
+            raise PermissionDenied(assigned_analyst_consult_message(process))
         expected = self.get_next_parameter()
         if isinstance(form, FormulaDrivenChemicalAnalysisForm):
             if expected is None or form.parameter.pk != expected.pk:
                 raise ValidationError("The calculated result does not match the required parameter.")
             if form.is_ph_measurement:
                 self._validate_ph_procedure_completion(form, expected)
+            if getattr(form, "uses_chronological_assay_procedure", False):
+                self._validate_assay_procedure_completion(form, expected)
             return self._save_formula_result(form, process, expected)
         parameter = form.cleaned_data.get("parameter")
         if parameter is None or expected is None or parameter.pk != expected.pk:
@@ -1824,7 +2787,7 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
         elif existing:
             result.revision_reason = "Finalized pending formula result from method measurements."
 
-        value = parameter.method.evaluate(inputs)
+        value = quantize_test_result_value(parameter.method.evaluate(inputs))
         minimum = parameter.min_limit
         maximum = parameter.max_limit
         passed = (minimum is None or value >= minimum) and (maximum is None or value <= maximum)
@@ -1832,15 +2795,29 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
         result.status = BatchTestResult.Status.PASS if passed else BatchTestResult.Status.FAIL
         result.save()
 
+        titre_entry_times = {}
+        if {"V1", "V2", "V3"}.issubset(set(form.input_names)):
+            for name in ("V1", "V2", "V3"):
+                raw_timestamp = str(self.request.POST.get(f"titre_time_{name}", "") or "").strip()
+                if not raw_timestamp or len(raw_timestamp) > 40:
+                    continue
+                try:
+                    entered_at = datetime.datetime.fromisoformat(raw_timestamp.replace("Z", "+00:00"))
+                except ValueError:
+                    continue
+                if entered_at.tzinfo is not None:
+                    titre_entry_times[name] = entered_at.astimezone(datetime.timezone.utc).isoformat()
+
         if is_retest:
             self._record_reassignment_result(process, result)
 
-        if parameter.method.evaluate(result.method_inputs) != result.value:
+        if quantize_test_result_value(parameter.method.evaluate(result.method_inputs)) != quantize_test_result_value(result.value):
             raise ValidationError("The saved method inputs do not reproduce the recorded analytical value.")
+        formatted_value = format_test_result_value(result.value)
         transaction.on_commit(
             lambda: messages.success(
                 self.request,
-                f"{parameter.parameter_name}: {result.value:g} {parameter.unit} — "
+                f"{parameter.parameter_name}: {formatted_value} {parameter.unit} — "
                 f"{result.get_status_display()}. {result.auto_remark}",
             )
         )
@@ -1852,7 +2829,8 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
             result_recorded_at=timezone.now().isoformat(),
             input_record_id=result.pk,
             input_recorded=True,
-            calculated_value=str(result.value) if result.value is not None else None,
+            calculated_value=formatted_value if result.value is not None else None,
+            titre_entry_times=titre_entry_times,
         )
         return result
 
@@ -1868,8 +2846,38 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
     def get_context_data(self, *, form, **extra):
         context = super().get_context_data(form=form, **extra)
         parameter = self.get_next_parameter()
+        if (
+            parameter is not None
+            and isinstance(form, FormulaDrivenChemicalAnalysisForm)
+            and getattr(form, "uses_chronological_assay_procedure", False)
+        ):
+            self._auto_record_selected_standardization(parameter, form)
         if parameter is not None and isinstance(form, FormulaDrivenChemicalAnalysisForm):
             method = parameter.method
+            method_input_names = {
+                item.get("name")
+                for item in (method.get_input_definitions() if method is not None else [])
+                if isinstance(item, dict) and item.get("name")
+            }
+            titre_average_fields = []
+            titre_average_label = ""
+            if (
+                getattr(form, "uses_derived_zinc_chloride_average", False)
+                or (
+                    method is not None
+                    and method.method == "Complexometric Titration (EDTA Method)"
+                    and {"V1", "V2", "V3"}.issubset(method_input_names)
+                )
+            ):
+                titre_average_fields = ["V1", "V2", "V3"]
+                titre_average_label = "Volume of Zinc Chloride Solution (V)"
+            elif (
+                method is not None
+                and method.method == "Complexometric Backtitration (EDTA Method) - PAC"
+                and {"V2_1", "V2_2", "V2_3"}.issubset(method_input_names)
+            ):
+                titre_average_fields = ["V2_1", "V2_2", "V2_3"]
+                titre_average_label = "Mean zinc sulphate titre"
             setup_error = ""
             try:
                 self._validate_formula_specification(parameter)
@@ -1896,6 +2904,9 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
                 result_has_minimum=parameter.min_limit is not None,
                 result_has_maximum=parameter.max_limit is not None,
                 formula_setup_error=setup_error,
+                analysis_titre_average_fields=titre_average_fields,
+                analysis_titre_average_label=titre_average_label,
+                analysis_titre_fields=[form[name] for name in titre_average_fields],
             )
         else:
             context["formula_result"] = False
@@ -1903,11 +2914,30 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
         required = self._required_parameters()
         completed = self._completed_results()
         retest_parameter_id = self.get_retest_parameter_id()
-        active_tab = (
-            "parameter"
-            if self.request.GET.get("tab") == "parameter" and parameter is not None
-            else "standardization"
+        requested_tab = self.request.GET.get("tab")
+        standardization_applicable = (
+            self._parameter_requires_standardization(parameter)
+            if parameter is not None
+            else any(self._parameter_requires_standardization(spec) for spec in required)
         )
+        standardization_selected = self._has_compatible_standardization(parameter, form=form)
+        result_submission = (
+            self.request.method in self.post_methods
+            and self.request.POST.get("workflow_action") != "save_standardization"
+        )
+        if requested_tab == "standardization" and standardization_applicable:
+            active_tab = "standardization"
+        elif standardization_applicable and parameter is None:
+            active_tab = "standardization"
+        elif (
+            standardization_applicable
+            and retest_parameter_id is None
+            and not standardization_selected
+            and not result_submission
+        ):
+            active_tab = "standardization"
+        else:
+            active_tab = "parameter" if parameter is not None else ""
         ph_procedure = bool(
             active_tab == "parameter"
             and parameter is not None
@@ -1915,7 +2945,68 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
             and form.is_ph_measurement
             and form.ph_input_name
         )
+        ph_procedure_meta = self._ph_procedure_for_parameter(parameter) if ph_procedure else None
         ph_procedure_state = self._ph_procedure_state(parameter) if ph_procedure else None
+        assay_procedure = bool(
+            active_tab == "parameter"
+            and parameter is not None
+            and isinstance(form, FormulaDrivenChemicalAnalysisForm)
+            and getattr(form, "uses_chronological_assay_procedure", False)
+        )
+        assay_procedure_meta = (
+            self._assay_procedure_for_parameter(parameter, form=form)
+            if assay_procedure else None
+        )
+        assay_procedure_state = (
+            self._assay_procedure_state(parameter, form=form)
+            if assay_procedure else None
+        )
+        assay_standardizations = (
+            [
+                {
+                    "id": str(record.pk),
+                    "label": str(record),
+                    "n1": str(record.standard_normality or ""),
+                    "c1": str(record.standard_normality or ""),
+                    "c2": str(record.actual_normality or ""),
+                    "standard_normality": str(record.standard_normality or ""),
+                    "actual_normality": str(record.actual_normality or ""),
+                }
+                for record in self._standardizations_for_parameter(parameter)
+            ]
+            if assay_procedure and parameter is not None else []
+        )
+        assay_field_defs = {}
+        if assay_procedure and assay_procedure_meta and isinstance(form, FormulaDrivenChemicalAnalysisForm):
+            step_ranges = assay_procedure_meta.get("step_ranges", {})
+            step_groups = assay_procedure_meta.get("step_field_groups", {})
+            prompted_names = {
+                fname
+                for group in step_groups.values()
+                for fname in group
+            }
+            for fname in sorted(prompted_names):
+                if fname == "standardization" or fname not in form.fields:
+                    continue
+                field_obj = form.fields[fname]
+                rng = step_ranges.get(fname, {})
+                assay_field_defs[fname] = {
+                    "name": fname,
+                    "label": str(field_obj.label or fname),
+                    "unit": str(rng.get("unit") or ""),
+                    "min": str(rng.get("min") or (getattr(field_obj, "min_value", "") if getattr(field_obj, "min_value", None) is not None else "")),
+                    "max": str(rng.get("max") or (getattr(field_obj, "max_value", "") if getattr(field_obj, "max_value", None) is not None else "")),
+                    "default": str(rng.get("default") or (field_obj.initial if field_obj.initial not in (None, "") else "")),
+                    "presets": list(rng.get("presets") or ()),
+                    "prompt_kind": str(rng.get("prompt_kind") or "inputs"),
+                    "required": bool(field_obj.required and fname != "silicon_percent"),
+                    "readonly": bool(
+                        fname == "al2o3_percent"
+                        and getattr(form, "linked_al2o3_result", None) is not None
+                    ),
+                    "help_text": str(field_obj.help_text or ""),
+                }
+        uses_checklist_only_entry = bool(ph_procedure or assay_procedure)
         selected_parameter_id = parameter.pk if parameter is not None else None
         standardization_url = self._result_page_url(
             tab="standardization",
@@ -1924,22 +3015,36 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
         )
         batch = self.get_batch()
         is_pac = "polyaluminium chloride" in (batch.chemical.name or "").casefold()
-        standardization_detail = (
-            "ZnSO₄ titrant · EDTA reference"
-            if is_pac else "ZnCl₂ titrant · EDTA reference"
-        )
-        tabs = [{
-            "kind": "standardization",
-            "title": "Reagent standardization",
-            "detail": standardization_detail,
-            "url": standardization_url,
-            "active": active_tab == "standardization",
-            "complete": False,
-            "enabled": True,
-        }]
+        if is_basicity_parameter(parameter):
+            standardization_detail = "NaOH titrant · KHP reference"
+        else:
+            standardization_detail = (
+                "ZnSO₄ titrant · EDTA reference"
+                if is_pac else "ZnCl₂ titrant · EDTA reference"
+            )
+        tabs = []
+        if standardization_applicable:
+            tabs.append({
+                "kind": "standardization",
+                "title": "Standardization",
+                "detail": standardization_detail,
+                "url": standardization_url,
+                "active": active_tab == "standardization",
+                "complete": False,
+                "enabled": True,
+            })
         for spec in required:
             result = completed.get(spec.pk)
-            enabled = result is None or spec.pk == retest_parameter_id
+            is_current = parameter is not None and spec.pk == parameter.pk
+            is_complete = result is not None and spec.pk != retest_parameter_id
+            enabled = bool(is_current and active_tab == "parameter")
+            lock_reason = ""
+            if not is_complete:
+                lock_reason = (
+                    "Select a compatible standardization first."
+                    if is_current and standardization_applicable and active_tab == "standardization"
+                    else "Complete earlier analysis tabs first."
+                )
             tabs.append({
                 "kind": "parameter",
                 "parameter": spec,
@@ -1950,9 +3055,10 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
                     parameter_id=spec.pk,
                     standardization_id=self.request.GET.get("standardization"),
                 ) if enabled else "",
-                "active": active_tab == "parameter" and selected_parameter_id == spec.pk,
-                "complete": result is not None and spec.pk != retest_parameter_id,
+                "active": active_tab == "parameter" and is_current,
+                "complete": is_complete,
                 "enabled": enabled,
+                "lock_reason": lock_reason,
                 "result": result,
             })
 
@@ -1977,6 +3083,30 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
                 )
                 if parameter is not None and record.pk in compatible_ids else ""
             )
+        basicity_procedure = bool(
+            active_tab == "parameter"
+            and parameter is not None
+            and isinstance(form, FormulaDrivenChemicalAnalysisForm)
+            and getattr(form, "is_basicity_measurement", False)
+        )
+        basicity_meta = basicity_procedure_for_chemical(
+            chemical=batch.chemical,
+            parameter=parameter,
+        ) if basicity_procedure else None
+        basicity_procedure = bool(basicity_procedure and basicity_meta)
+        basicity_al2o3_spec = next((spec for spec in required if is_alumina_parameter(spec)), None)
+        basicity_al2o3_tab_url = ""
+        if (
+            basicity_procedure
+            and getattr(form, "linked_al2o3_result", None) is None
+            and basicity_al2o3_spec is not None
+            and basicity_al2o3_spec.pk not in completed
+        ):
+            basicity_al2o3_tab_url = self._result_page_url(
+                tab="parameter",
+                parameter_id=basicity_al2o3_spec.pk,
+                standardization_id=self.request.GET.get("standardization"),
+            )
         context.update(
             result_tabs=tabs,
             active_result_tab=active_tab,
@@ -1988,22 +3118,70 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
             standardization_form=standardization_form,
             standardization_records=standardization_records,
             standardization_dashboard_url=reverse("standardization:dashboard"),
+            open_std_modal=bool(extra.get("open_std_modal") or self.request.GET.get("open_std") == "1"),
+            fresh_std=bool(self.request.GET.get("fresh_std") == "1"),
+            uses_checklist_only_entry=uses_checklist_only_entry,
             ph_procedure=ph_procedure,
+            ph_procedure_meta=ph_procedure_meta,
+            basicity_procedure=basicity_procedure,
+            basicity_procedure_meta=basicity_meta,
+            basicity_linked_al2o3=getattr(form, "linked_al2o3_result", None),
+            basicity_al2o3_tab_url=basicity_al2o3_tab_url,
+            basicity_steps=(
+                [
+                    {"number": number, "instruction": instruction}
+                    for number, instruction in enumerate(basicity_meta["steps"], start=1)
+                ]
+                if basicity_procedure and basicity_meta else []
+            ),
             ph_procedure_steps=(
                 [
                     {"number": number, "instruction": instruction}
-                    for number, instruction in enumerate(PH_PROCEDURE_STEPS, start=1)
+                    for number, instruction in enumerate(ph_procedure_meta["steps"], start=1)
                 ]
-                if ph_procedure else []
+                if ph_procedure and ph_procedure_meta else []
             ),
             ph_procedure_state=ph_procedure_state,
             ph_reading_input_name=(form.ph_input_name if ph_procedure else ""),
+            assay_procedure=assay_procedure,
+            assay_procedure_meta=assay_procedure_meta,
+            assay_procedure_state=assay_procedure_state,
+            assay_standardizations=assay_standardizations,
+            assay_field_defs=assay_field_defs,
+            assay_procedure_steps=(
+                [
+                    {
+                        "number": number,
+                        "instruction": instruction,
+                        "field_name": assay_procedure_meta["step_fields"].get(number, ""),
+                        "field_group": list((assay_procedure_meta.get("step_field_groups") or {}).get(number, ())),
+                    }
+                    for number, instruction in enumerate(assay_procedure_meta["steps"], start=1)
+                ]
+                if assay_procedure and assay_procedure_meta else []
+            ),
+            alumina_procedure=assay_procedure,
+            alumina_procedure_meta=assay_procedure_meta,
+            alumina_procedure_state=assay_procedure_state,
+            alumina_standardizations=assay_standardizations,
+            alumina_procedure_steps=(
+                [
+                    {
+                        "number": number,
+                        "instruction": instruction,
+                        "field_name": assay_procedure_meta["step_fields"].get(number, ""),
+                        "field_group": list((assay_procedure_meta.get("step_field_groups") or {}).get(number, ())),
+                    }
+                    for number, instruction in enumerate(assay_procedure_meta["steps"], start=1)
+                ]
+                if assay_procedure and assay_procedure_meta else []
+            ),
         )
         if active_tab == "standardization":
             context.update(
                 formula_result=False,
                 task_title="Reagent standardization",
-                task_prompt="Standardize titrant against reference standard.",
+                task_prompt="Run a fresh titrant standardization in the popup form or pick an approved prior run.",
             )
         return context
 
@@ -2024,7 +3202,7 @@ class RecordDynamicAnalysisInputTaskView(ChemicalWorkflowTaskView):
         process = self.get_process()
         process.refresh_assigned_analysts()
         if not process.is_authorized_analyst(self.request.user):
-            raise PermissionDenied("You are not assigned to perform this chemical analysis.")
+            raise PermissionDenied(assigned_analyst_consult_message(process))
         result = (
             BatchTestResult.objects
             .select_related("parameter", "parameter__method")
@@ -2034,7 +3212,8 @@ class RecordDynamicAnalysisInputTaskView(ChemicalWorkflowTaskView):
         if result is None:
             raise ValidationError("The analytical test result could not be found.")
         if result.analyst_id != self.request.user.pk:
-            raise PermissionDenied("You did not create this analytical result.")
+            originator = format_user_full_name(result.analyst) if result.analyst_id else "the originating analyst"
+            raise PermissionDenied(f"Action restricted: Result modifications are limited to {originator}.")
         if result.parameter is None or result.parameter.method is None:
             raise ValidationError("The analytical result must have an analysis parameter and method.")
         fields = result.parameter.method.get_input_fields()
@@ -2076,9 +3255,7 @@ class CompleteAnalysisTaskView(ChemicalWorkflowTaskView):
 
     def get(self, request, *args, **kwargs):
         process = self.get_process()
-        process.refresh_from_db()
-        stage = next_stage_key(process)
-        return redirect(f"{reverse('ca:batch-detail', kwargs={'pk': process.batch_id})}?stage={stage}")
+        return redirect("ca:batch-detail", pk=process.batch_id)
 
     def post(self, request, *args, **kwargs):
         return self.get(request, *args, **kwargs)
@@ -2093,7 +3270,7 @@ class CompleteAnalysisTaskView(ChemicalWorkflowTaskView):
         process = self.get_process()
         process.refresh_assigned_analysts()
         if not process.is_authorized_analyst(self.request.user):
-            raise PermissionDenied("You are not assigned to perform this chemical analysis.")
+            raise PermissionDenied(assigned_analyst_consult_message(process))
         if process.has_pending_tests or not process.is_analysis_complete:
             raise ValidationError("All required analytical results must be finalized before completing the analysis.")
         process.mark_analysis_completed(performed_by=self.request.user)
@@ -2118,7 +3295,7 @@ class RetestTaskView(ChemicalWorkflowTaskView):
             raise ValidationError("Retesting can only be requested during chemist review.")
         process.refresh_assigned_analysts()
         if not process.is_authorized_analyst(self.request.user):
-            raise PermissionDenied("You are not assigned to this chemical analysis.")
+            raise PermissionDenied(assigned_analyst_consult_message(process))
         parameter = form.cleaned_data.get("parameter")
         reason = (form.cleaned_data.get("reason") or "").strip()
         if parameter is None or not reason:
@@ -2129,7 +3306,7 @@ class RetestTaskView(ChemicalWorkflowTaskView):
         if original_result is None:
             raise ValidationError("Only a currently failed parameter can be reassigned for a repeat analysis.")
         if original_result.analyst_id == self.request.user.pk:
-            raise PermissionDenied("The analyst who recorded this failed result cannot perform its independent repeat.")
+            raise PermissionDenied("Segregation of duties: Independent analyst verification is required for repeat analysis.")
         process.request_retest(
             parameter=parameter,
             reason=reason,
@@ -2182,22 +3359,19 @@ class CompleteRetestTaskView(ChemicalWorkflowTaskView):
 class QAReviewTaskView(ChemicalWorkflowTaskView):
     form_class = QAReviewForm
 
-    def _redirect_analysis_performer(self, request):
+    def _validate_reviewer_access(self, request):
         process = self.get_process()
-        if not process.is_analysis_performer(request.user):
-            return None
-        messages.info(request, "Chemist review for this batch must be completed by an independent reviewer.")
-        return redirect(
-            f"{reverse('ca:batch-detail', kwargs={'pk': process.batch_id})}?stage=quality"
-        )
+        return validate_chemist_cert_approver(request.user, process)
 
     def get(self, request, *args, **kwargs):
-        response = self._redirect_analysis_performer(request)
-        return response or super().get(request, *args, **kwargs)
+        self._validate_reviewer_access(request)
+        if request.headers.get("X-Qad-Access-Check") == "1":
+            return JsonResponse({"allowed": True})
+        return super().get(request, *args, **kwargs)
 
     def post(self, request, *args, **kwargs):
-        response = self._redirect_analysis_performer(request)
-        return response or super().post(request, *args, **kwargs)
+        self._validate_reviewer_access(request)
+        return super().post(request, *args, **kwargs)
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
@@ -2207,134 +3381,195 @@ class QAReviewTaskView(ChemicalWorkflowTaskView):
     def save_form(self, form):
         self.require_permission("ca.review_chemical_analysis")
         process = self.get_process()
+        batch = self.get_batch()
+        approver = validate_chemist_cert_approver(self.request.user, process)
         if process.status != ChemicalAnalysisProcess.WorkflowStatus.QA:
             raise ValidationError("The analysis must be awaiting chemist review before review can be recorded.")
         if process.has_pending_tests or not process.is_analysis_complete:
             raise ValidationError("All required analytical results must be finalized before chemist review.")
-        if process.is_analysis_performer(self.request.user):
-            raise PermissionDenied("The analyst who performed this analysis cannot independently review it.")
+
         decision = str(form.cleaned_data.get("decision", "")).upper()
         remarks = (form.cleaned_data.get("remarks") or "").strip()
-        if decision not in {"PASS", "REWORK", "CAPA", "REJECT", "REASSIGN"}:
-            raise ValidationError("Invalid chemist review decision.")
+        failed_results = process.failed_tests.exists()
+        if decision == "REJECT" and failed_results and not remarks:
+            failed_parameter_names = list(
+                process.failed_tests.select_related("parameter")
+                .values_list("parameter__parameter_name", flat=True)[:20]
+            )
+            failed_parameter_summary = ", ".join(name for name in failed_parameter_names if name)
+            remarks = (
+                f"Non-conforming analytical results were recorded for: {failed_parameter_summary}."
+                if failed_parameter_summary
+                else "The batch was rejected because one or more final analytical results are non-conforming."
+            )[:3000]
+        inspection_report_confirmed = bool(form.cleaned_data.get("confirm_inspection_report_read"))
+        analyst_checklist_confirmed = bool(form.cleaned_data.get("confirm_analyst_checklist_read"))
+        if not inspection_report_confirmed or not analyst_checklist_confirmed:
+            raise ValidationError("Open, read, and confirm both the Inspection Committee Report and the Analyst Checklist Report before recording QA review.")
+        if decision not in {"PASS", "REJECT"}:
+            raise ValidationError("Only forward Chemist Review actions (PASS or REJECT) are permitted.")
         if decision == "PASS" and process.failed_tests.exists():
-            raise ValidationError("A failed analysis cannot pass QA.")
-        if decision == "REASSIGN" and not process.failed_tests.exists():
-            raise ValidationError("A failed result is required for analyst reassignment.")
-        if process.failed_tests.exists():
-            assignable_cause = (form.cleaned_data.get("assignable_cause") or "").strip()
-            corrective_action = (form.cleaned_data.get("corrective_action") or "").strip()
-            for failed_result in process.failed_tests.exclude(parameter__isnull=True).select_related("parameter"):
-                ChemicalOOSInvestigation.record_decision(
-                    process=process,
-                    result=failed_result,
-                    actor=self.request.user,
-                    cause=assignable_cause,
-                    decision=decision,
-                    remarks=remarks,
-                    corrective_action=corrective_action,
-                )
-        elif decision in {"PASS", "REJECT"}:
-            for investigation in process.oos_investigations.filter(
-                status=ChemicalOOSInvestigation.Status.OPEN
-            ).select_related("parameter"):
-                final_result = BatchTestResult.objects.filter(
-                    batch=process.batch,
-                    parameter=investigation.parameter,
-                ).first()
-                if (
-                    final_result is None
-                    or final_result.status != BatchTestResult.Status.PASS
-                    or any(
-                        flag in {"INSTRUMENT_UNCALIBRATED", "INSTRUMENT_UNAVAILABLE"}
-                        for flag in (final_result.quality_flags or [])
-                    )
-                ):
-                    continue
-                final_snapshot = ChemicalOOSInvestigation.result_snapshot(final_result)
+            raise ValidationError("Out-of-specification results cannot pass Chemist Review or trigger CoA generation.")
+
+        for investigation in process.oos_investigations.filter(
+            status=ChemicalOOSInvestigation.Status.OPEN
+        ).select_related("parameter"):
+            final_result = BatchTestResult.objects.filter(
+                batch=process.batch,
+                parameter=investigation.parameter,
+            ).first()
+            if final_result is not None:
                 investigation.close(
                     actor=self.request.user,
-                    disposition=(
-                        f"Chemist finalized the investigation with a {decision.lower()} decision after reviewing "
-                        f"the passing final result. Review remarks: {remarks or 'none'}"
-                    ),
+                    disposition=f"Closed during Chemist Review ({decision.lower()}). Remarks: {remarks or 'none'}",
                     comparison={
-                        "final_result": final_snapshot,
+                        "final_result": ChemicalOOSInvestigation.result_snapshot(final_result),
                         "chemist_decision": decision,
                         "remarks": remarks,
-                        "corrective_action": investigation.corrective_action,
                     },
                 )
-        if decision == "REASSIGN":
-            replacement = form.cleaned_data.get("replacement_analyst")
-            if replacement is None:
-                raise ValidationError("Select a qualified replacement analyst before routing the repeat test.")
-            request = process.analysis_request
-            request._ca_assignment_actor = self.request.user
-            try:
-                request.assigned_analysts.set([replacement.pk])
-            finally:
-                request.__dict__.pop("_ca_assignment_actor", None)
-            process.assigned_analyst = replacement
-            process.save(update_fields=["assigned_analyst", "updated_at"])
+
         open_capa = list(
             ChemicalCorrectiveAction.objects.select_for_update()
             .filter(process=process, status=ChemicalCorrectiveAction.Status.OPEN)
         )
-        if not self.request.user.is_superuser and any(item.submitted_by_id == self.request.user.pk for item in open_capa):
-            raise PermissionDenied("The CAPA submitter cannot independently verify their own corrective action.")
-        if open_capa and decision in {"PASS", "REJECT"} and not remarks:
-            raise ValidationError("QA remarks are required to verify or reject the submitted corrective actions.")
+        for action in open_capa:
+            action.review(
+                actor=self.request.user,
+                accepted=(decision == "PASS"),
+                notes=remarks or "Closed upon unified Chemist Review.",
+            )
 
+        now = timezone.now()
         process.qa_officer = self.request.user
-        process.qa_reviewed_at = timezone.now()
+        process.qa_reviewed_at = now
         process.save(update_fields=["qa_officer", "qa_reviewed_at", "updated_at"])
 
-        if decision in {"PASS", "REJECT"}:
-            for action in open_capa:
-                action.review(
-                    actor=self.request.user,
-                    accepted=(decision == "PASS"),
-                    notes=remarks,
+        coa_id = None
+        certificate_number = ""
+        if decision == "PASS":
+            process.mark_approved(approved_by=self.request.user)
+            batch.refresh_from_db()
+            try:
+                with transaction.atomic():
+                    coa, _ = ChemicalCoA.objects.select_for_update().get_or_create(batch=batch)
+                    if not coa.is_approved:
+                        coa.prepare_for_generation()
+                        coa.save(generate_assets=False, regenerate_watermark=True)
+                        coa.approve(approved_by=self.request.user)
+                    else:
+                        coa.prepare_for_generation()
+                    _generate_coa_assets(coa, force=True)
+                    coa.refresh_from_db()
+                    if not coa.is_approved or not coa.pdf_file or not coa.qr_code:
+                        raise ValidationError("The Certificate of Analysis could not be signed, stamped, and generated completely.")
+                    batch.coa_generated = True
+                    batch.save(update_fields=["coa_generated", "updated_at"])
+                    coa_id = coa.pk
+                    certificate_number = coa.certificate_number
+            except DatabaseError as exc:
+                logger.exception("Database error while automatically generating CoA for batch %s", batch.pk)
+                raise ValidationError(
+                    "The Certificate of Analysis could not be generated because a database write failed."
+                ) from exc
+
+            self.set_task_data(
+                decision="PASS",
+                remarks=remarks,
+                reviewed_by_id=self.request.user.pk,
+                reviewed_at=now.isoformat(),
+                coa_id=coa_id,
+                coa_generated=True,
+                coa_approved=True,
+                coa_approved_by_id=self.request.user.pk,
+                cert_approver_id=approver.pk,
+                inspection_report_confirmed=True,
+                analyst_checklist_confirmed=True,
+            )
+            messages.success(
+                self.request,
+                f"Chemist Review accepted for batch {batch.batch_number}. Certificate of Analysis ({certificate_number}) has been signed, stamped, and issued automatically.",
+            )
+        else:
+            process.mark_rejected(
+                performed_by=self.request.user,
+                reason=remarks,
+                permission="ca.review_chemical_analysis",
+            )
+            coa = None
+            report_generation_failed = False
+            if failed_results:
+                try:
+                    from .services.coa_generation import generate_nonconforming_coa_report
+
+                    coa = generate_nonconforming_coa_report(
+                        process=process,
+                        actor=self.request.user,
+                    )
+                    batch.refresh_from_db()
+                    coa_id = coa.pk
+                    certificate_number = coa.certificate_number
+                except (DatabaseError, ValidationError):
+                    logger.exception(
+                        "Unable to generate a non-conforming Certificate of Analysis after rejecting batch %s",
+                        batch.pk,
+                    )
+                    report_generation_failed = True
+            self.set_task_data(
+                decision="REJECT",
+                remarks=remarks,
+                reviewed_by_id=self.request.user.pk,
+                reviewed_at=now.isoformat(),
+                coa_id=coa_id,
+                coa_generated=bool(coa),
+                coa_approved=False,
+                nonconforming_certificate=bool(coa),
+                inspection_report_confirmed=True,
+                analyst_checklist_confirmed=True,
+            )
+            if coa:
+                messages.warning(
+                    self.request,
+                    f"Batch {batch.batch_number} rejected and routed to Supplier Return. Non-conforming Certificate of Analysis {certificate_number} was generated for record keeping; it is not approved and does not authorize use.",
                 )
-                from .models import ChemicalWorkflowAlert
+            elif report_generation_failed:
+                messages.warning(
+                    self.request,
+                    f"Batch {batch.batch_number} rejected and routed to Supplier Return. The non-conforming Certificate of Analysis could not be generated; an authorized cert approver can retry from the batch quality panel.",
+                )
+            else:
+                messages.warning(
+                    self.request,
+                    f"Batch {batch.batch_number} rejected during Chemist Review and routed to Supplier Return.",
+                )
 
-                ChemicalWorkflowAlert.objects.filter(
-                    alert_type="ca_capa_review",
-                    dedupe_key=f"capa-review:{action.pk}",
-                    acknowledged_at__isnull=True,
-                ).update(acknowledged_at=timezone.now(), acknowledged_by=self.request.user)
-
-        self.set_task_data(
-            decision=decision,
-            remarks=remarks,
-            reviewed_by_id=self.request.user.pk,
-            reviewed_at=timezone.now().isoformat(),
-        )
         from .services.workflow_enhancements import record_workflow_event
 
-        if decision == "PASS":
-            # The chemist review is the batch release decision. The flow goes
-            # straight to CoA generation after this transition.
-            process.mark_approved(approved_by=self.request.user)
         record_workflow_event(
             process,
             event_type="qa_review_recorded",
-            action=f"Chemist decision: {decision.lower()}",
+            action=(
+                f"Chemist review & CoA auto-issued ({certificate_number})"
+                if decision == "PASS"
+                else (
+                    f"Chemist review rejected; non-conforming Certificate of Analysis generated ({certificate_number})"
+                    if coa_id
+                    else "Chemist review decision: rejected"
+                )
+            ),
             actor=self.request.user,
             from_status=ChemicalAnalysisProcess.WorkflowStatus.QA,
             to_status=process.status,
             details={
                 "decision": decision,
                 "remarks": remarks,
-                "assignable_cause": (form.cleaned_data.get("assignable_cause") or "").strip(),
-                "corrective_action": (form.cleaned_data.get("corrective_action") or "").strip(),
-                "replacement_analyst_id": (
-                    form.cleaned_data.get("replacement_analyst").pk
-                    if decision == "REASSIGN" and form.cleaned_data.get("replacement_analyst")
-                    else None
-                ),
-                "reviewed_capa_ids": [item.pk for item in open_capa] if decision in {"PASS", "REJECT"} else [],
+                "coa_id": coa_id,
+                "certificate_number": certificate_number,
+                "coa_auto_approved": decision == "PASS",
+                "nonconforming_certificate": bool(decision == "REJECT" and coa_id),
+                "coa_generation_failed": bool(decision == "REJECT" and report_generation_failed),
+                "inspection_report_confirmed": True,
+                "analyst_checklist_confirmed": True,
             },
         )
         return process
@@ -2416,7 +3651,7 @@ class ApprovalTaskView(ChemicalWorkflowTaskView):
         if process.has_pending_tests or process.failed_tests.exists() or not process.is_analysis_complete:
             raise ValidationError("The analysis must be complete with no failed results before approval.")
         if not process.is_independent_approver(self.request.user):
-            raise PermissionDenied("Batch approval must be performed by someone independent of analysis and chemist review.")
+            raise PermissionDenied("Segregation of duties: Batch approval requires independence from analysis and QA review.")
         if str(form.cleaned_data.get("decision", "APPROVE")).upper() != "APPROVE":
             raise ValidationError("Only APPROVE is valid at this stage.")
         process.mark_approved(approved_by=self.request.user)
@@ -2437,14 +3672,28 @@ class GenerateChemicalCoATaskView(ChemicalWorkflowTaskView):
         process = self.get_process()
         batch = self.get_batch()
         has_failed_results = process.failed_tests.exists()
+        if has_failed_results:
+            from .services.coa_generation import generate_nonconforming_coa_report
+
+            coa = generate_nonconforming_coa_report(
+                process=process,
+                actor=self.request.user,
+            )
+            self.set_task_data(
+                coa_id=coa.pk,
+                coa_generated=True,
+                coa_approved=False,
+                nonconforming_certificate=True,
+            )
+            return coa
+
         standard_generation = bool(
-            not has_failed_results
-            and process.status == ChemicalAnalysisProcess.WorkflowStatus.APPROVED
+            process.status == ChemicalAnalysisProcess.WorkflowStatus.APPROVED
             and batch.status == ChemicalBatch.Status.APPROVED
         )
-        if not standard_generation or has_failed_results:
+        if not standard_generation:
             raise ValidationError(
-                "A certificate can only be generated for an approved batch with passing analytical results."
+                "A standard CoA can only be generated for an approved batch. Failed analyses use the non-conforming reporting path after rejection."
             )
         try:
             # Isolate CoA and file metadata writes from Viewflow's wider task
@@ -2498,14 +3747,9 @@ class ApproveChemicalCoATaskView(ChemicalWorkflowTaskView):
         if not coa.pdf_file or not coa.qr_code:
             raise ValidationError("The Certificate of Analysis is incomplete.")
         if not coa.is_approved:
-            performing_ids = process.performing_analyst_ids
-            if (
-                self.request.user.pk in performing_ids
-                or process.qa_officer_id == self.request.user.pk
-                or process.approver_id == self.request.user.pk
-            ):
-                raise PermissionDenied("CoA approval must be independent of analysis, chemist review, and batch approval.")
+            validate_chemist_cert_approver(self.request.user, process)
             coa.approve(approved_by=self.request.user)
+            _generate_coa_assets(coa, force=True)
             coa.refresh_from_db()
         if not coa.is_approved:
             raise ValidationError("The Certificate of Analysis was not approved.")
@@ -2570,7 +3814,12 @@ class ConfirmWorkflowActionTaskView(ChemicalWorkflowTaskView):
         if action not in {"UTILIZE", "RETURN"}:
             raise ValidationError("Invalid batch disposition.")
         self.require_permission({"UTILIZE": "ca.utilize_chemical_batch", "RETURN": "ca.return_chemical_batch"}[action])
-        self.set_task_data(action=action, disposition_selected_by_id=self.request.user.pk, disposition_selected_at=timezone.now().isoformat())
+        self.set_task_data(
+            action=action,
+            disposition_notes=(form.cleaned_data.get("remarks") or "").strip(),
+            disposition_selected_by_id=self.request.user.pk,
+            disposition_selected_at=timezone.now().isoformat(),
+        )
         return action
 
 
@@ -2673,6 +3922,32 @@ class ReturnChemicalBatchTaskView(ChemicalWorkflowTaskView):
         return batch
 
 
+class CommitteeInspectionFlowTask(flow.View):
+    """Expose the inspection task only to its currently authorized secretary."""
+
+    @staticmethod
+    def _user_may_open(user, task):
+        from ca.services.inspection_committee import (
+            batch_for_inspection_task,
+            can_access_committee_inspection_form,
+        )
+
+        batch = batch_for_inspection_task(task)
+        if batch is None:
+            return False
+        return can_access_committee_inspection_form(user, batch)
+
+    def can_assign(self, user, task):
+        return bool(self._user_may_open(user, task) and super().can_assign(user, task))
+
+    def can_execute(self, user, task):
+        # Viewflow's default check restricts execution to task.owner. This step
+        # belongs to the currently appointed secretary, so authorization is
+        # determined by the plant committee appointment, quorum, and attendance
+        # checks in _user_may_open instead of the task's previous owner.
+        return bool(self._user_may_open(user, task))
+
+
 class ChemicalAnalysisFlow(flow.Flow):
     process_class = ChemicalAnalysisProcess
     lock_impl = lock.select_for_update_lock
@@ -2692,7 +3967,7 @@ class ChemicalAnalysisFlow(flow.Flow):
     )
 
     inspection_committee = (
-        flow.View(ChemicalBatchInspectionTaskView.as_view())
+        CommitteeInspectionFlowTask(ChemicalBatchInspectionTaskView.as_view())
         .Annotation(title="Inspection Committee Consignment Inspection")
         .Next(this.inspection_decision)
     )
@@ -2831,30 +4106,31 @@ class ChemicalAnalysisFlow(flow.Flow):
 
     qa_review = (
         flow.View(QAReviewTaskView.as_view())
-        .Annotation(title="Chemist Review")
+        .Annotation(title="Chemist Review & Certificate of Analysis")
         .Permission("ca.review_chemical_analysis")
         .Next(this.qa_decision, task_data=lambda activation: ChemicalAnalysisFlow.qa_task_data(activation))
     )
 
     qa_decision = (
-        flow.If(lambda activation: ChemicalAnalysisFlow.qa_is_retest(activation))
-        .Annotation(title="Chemist routing: retest")
-        .Then(this.retest)
-        .Else(this.qa_capa_decision)
+        flow.If(lambda activation: ChemicalAnalysisFlow.qa_is_rejected(activation))
+        .Annotation(title="Chemist routing: CoA release or supplier return")
+        .Then(this.return_rejected)
+        .Else(this.batch_disposition)
     )
 
+    # Legacy non-routed compatibility nodes preserved for existing Viewflow Task rows
     qa_capa_decision = (
-        flow.If(lambda activation: ChemicalAnalysisFlow.qa_is_capa(activation))
-        .Annotation(title="Chemist routing: corrective action")
-        .Then(this.capa)
-        .Else(this.qa_reject_decision)
+        flow.If(lambda activation: ChemicalAnalysisFlow.qa_is_rejected(activation))
+        .Annotation(title="Archived compatibility routing")
+        .Then(this.return_rejected)
+        .Else(this.batch_disposition)
     )
 
     qa_reject_decision = (
         flow.If(lambda activation: ChemicalAnalysisFlow.qa_is_rejected(activation))
-        .Annotation(title="Chemist routing: rejection")
-        .Then(this.reject)
-        .Else(this.generate_coa)
+        .Annotation(title="Archived compatibility routing")
+        .Then(this.return_rejected)
+        .Else(this.batch_disposition)
     )
 
     retest = (
@@ -2909,7 +4185,13 @@ class ChemicalAnalysisFlow(flow.Flow):
         flow.View(GenerateChemicalCoATaskView.as_view())
         .Annotation(title="Generate Chemical CoA")
         .Permission("ca.approve_chemical_coa")
-        .Next(this.approve_coa)
+        .Next(this.coa_generation_decision, task_data=lambda activation: {"nonconforming_certificate": ChemicalAnalysisFlow.task_value(activation, "nonconforming_certificate", False)})
+    )
+
+    coa_generation_decision = (
+        flow.If(lambda activation: bool(ChemicalAnalysisFlow.task_value(activation, "nonconforming_certificate")))
+        .Then(this.return_rejected)
+        .Else(this.approve_coa)
     )
 
     approve_coa = (
@@ -3050,6 +4332,10 @@ class ChemicalAnalysisFlow(flow.Flow):
             "remarks": data.get("remarks"),
             "reviewed_by_id": data.get("reviewed_by_id"),
             "reviewed_at": data.get("reviewed_at"),
+            "coa_id": data.get("coa_id"),
+            "coa_generated": data.get("coa_generated", False),
+            "coa_approved": data.get("coa_approved", False),
+            "nonconforming_certificate": data.get("nonconforming_certificate", False),
         }
 
     @staticmethod

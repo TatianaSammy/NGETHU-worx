@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from django.core.exceptions import PermissionDenied
-from django.db.models import Q
 
 from core.engine.super_user import SuperUserEngine
 from core.mixins import WanjalaMixin
@@ -57,7 +56,7 @@ class CaWanjalaMixin(WanjalaMixin):
 
         if not self.has_ca_module_access(request.user):
             raise PermissionDenied(
-                "You do not have permission to access the Chemical Analysis module."
+                "Access restricted: Chemical Analysis module clearance is required."
             )
 
         if not self.is_ca_superuser(request.user):
@@ -65,7 +64,7 @@ class CaWanjalaMixin(WanjalaMixin):
 
         if self.permission_required_view and not self.check_permission("view"):
             raise PermissionDenied(
-                "You do not have permission to access this Chemical Analysis view."
+                "Access restricted: Insufficient privileges for this Chemical Analysis operation."
             )
 
         self.resolve_selected_plant()
@@ -99,7 +98,7 @@ class CaWanjalaMixin(WanjalaMixin):
         plant_id = getattr(self.request.user, "assigned_treatment_plant_id", None)
         if plant_id is None:
             raise PermissionDenied(
-                "Your account is not assigned to a treatment plant."
+                "Access restricted: Your account has no assigned treatment plant scope."
             )
         return plant_id
 
@@ -208,6 +207,12 @@ class CaWanjalaMixin(WanjalaMixin):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         plant_context = self.get_plant_context() or {}
+        can_manage_committee_secretary = (
+            self.is_ca_superuser()
+            or self.request.user.has_perm(
+                "ca.change_chemicalinspectioncommitteemember"
+            )
+        )
         context.update(
             {
                 "treatment_plant": plant_context.get("plant"),
@@ -223,6 +228,23 @@ class CaWanjalaMixin(WanjalaMixin):
                 ),
             }
         )
+
+        from .models import ChemicalInspectionCommitteeMember
+        from .services.inspection_committee import eligible_stores_committee_members
+
+        committee_plant_id = plant_context.get("plant_id")
+        eligible_store_members = eligible_stores_committee_members(committee_plant_id)
+        context["ca_can_manage_committee_secretary"] = can_manage_committee_secretary
+        context["ca_current_committee_secretary"] = eligible_store_members.filter(
+            role=ChemicalInspectionCommitteeMember.Role.SECRETARY,
+        ).select_related("user").first()
+        context["ca_committee_secretary_candidates"] = []
+        if committee_plant_id and can_manage_committee_secretary:
+            context["ca_committee_secretary_candidates"] = list(
+                eligible_store_members.select_related("user", "user__section").order_by(
+                    "user__last_name", "user__first_name", "user__username", "pk"
+                )
+            )
         if "dashboard" in getattr(self, "template_name", ""):
             from .models import (
                 Chemical,

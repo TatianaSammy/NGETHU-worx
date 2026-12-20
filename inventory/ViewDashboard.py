@@ -132,7 +132,10 @@ class DashboardView(WanjalaMixin, View):
             meta = entry.meta
             model_name = meta.get("model_name")
             model_label = meta.get("verbose_name_plural") or meta.get("verbose_name") or model_name
-            if not model_name:
+            if (
+                not model_name
+                or not registry.user_can_action(self.request.user, entry.model, "view")
+            ):
                 continue
             cards.append({
                 "key": meta.get("key"),
@@ -141,8 +144,14 @@ class DashboardView(WanjalaMixin, View):
                 "icon": meta.get("icon", "cube"),
                 "group": meta.get("group", "inventory"),
                 "capabilities": {
-                    "create": bool(meta.get("has_create")),
-                    "export": bool(meta.get("has_export")),
+                    "create": bool(
+                        meta.get("has_create")
+                        and registry.user_can_action(self.request.user, entry.model, "create")
+                    ),
+                    "export": bool(
+                        meta.get("has_export")
+                        and registry.user_can_action(self.request.user, entry.model, "export")
+                    ),
                 },
                 "urls": {
                     "list": registry.url(model_name, "list", self.app_label),
@@ -416,7 +425,7 @@ class DashboardView(WanjalaMixin, View):
 
         return {
             "app": {"name": "Inventory", "label": "Operations dashboard"},
-            "app_groups": registry.sidebar(self.app_label),
+            "app_groups": registry.sidebar(self.app_label, request=self.request),
             "models": self._model_cards(),
             "scope": scope,
             "kpis": kpis,

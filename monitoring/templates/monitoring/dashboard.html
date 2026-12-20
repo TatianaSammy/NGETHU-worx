@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#090b17">
 <link rel="stylesheet" href="{% static 'css/font_awesome/all.min.css' %}">
 
-<link rel="stylesheet" href="{% static 'monitoring/dashboard-celestial.css' %}?v=20261126">
+<link rel="stylesheet" href="{% static 'monitoring/dashboard-celestial.css' %}?v=20261217-responsive-auto-sidebar-v3">
 </head>
 <body>
 
@@ -531,6 +531,52 @@ function toast(msg, type = 'info') {
 
 const appLayout = document.querySelector('.layout');
 const sidebarToggle = document.getElementById('sidebar-toggle');
+const monitoringSidebar = appLayout?.querySelector('.sidebar');
+const mobileSidebar = window.matchMedia('(max-width: 640px)');
+const wideSidebar = window.matchMedia('(min-width: 1440px)');
+
+function resetSidebarForViewport() {
+  if (!appLayout) return;
+  const hoveredOrFocused = !mobileSidebar.matches && (
+    monitoringSidebar?.matches(':hover') ||
+    monitoringSidebar?.matches(':focus-visible') ||
+    monitoringSidebar?.querySelector(':focus-visible')
+  );
+  appLayout.classList.toggle('sidebar-collapsed', !wideSidebar.matches && !hoveredOrFocused);
+  appLayout.classList.remove('sidebar-open');
+  sidebarToggle?.setAttribute('aria-expanded', String(wideSidebar.matches || hoveredOrFocused));
+}
+
+resetSidebarForViewport();
+monitoringSidebar?.addEventListener('mouseenter', () => {
+  if (!mobileSidebar.matches) {
+    appLayout.classList.remove('sidebar-collapsed');
+    sidebarToggle?.setAttribute('aria-expanded', 'true');
+  }
+});
+monitoringSidebar?.addEventListener('mouseleave', () => {
+  if (mobileSidebar.matches) return;
+  requestAnimationFrame(() => {
+    if (monitoringSidebar.matches(':hover') || monitoringSidebar.matches(':focus-visible') || monitoringSidebar.querySelector(':focus-visible')) return;
+    appLayout.classList.toggle('sidebar-collapsed', !wideSidebar.matches);
+    sidebarToggle?.setAttribute('aria-expanded', String(wideSidebar.matches));
+  });
+});
+monitoringSidebar?.addEventListener('focusin', () => {
+  if (!mobileSidebar.matches) {
+    appLayout.classList.remove('sidebar-collapsed');
+    sidebarToggle?.setAttribute('aria-expanded', 'true');
+  }
+});
+monitoringSidebar?.addEventListener('focusout', () => {
+  requestAnimationFrame(() => {
+    if (mobileSidebar.matches || monitoringSidebar.matches(':hover') || monitoringSidebar.matches(':focus-visible') || monitoringSidebar.querySelector(':focus-visible')) return;
+    appLayout.classList.toggle('sidebar-collapsed', !wideSidebar.matches);
+    sidebarToggle?.setAttribute('aria-expanded', String(wideSidebar.matches));
+  });
+});
+mobileSidebar.addEventListener('change', resetSidebarForViewport);
+wideSidebar.addEventListener('change', resetSidebarForViewport);
 
 // ── User Dropdown Toggle & Click Outside ──
 function toggleUserDropdown(e) {
@@ -576,10 +622,14 @@ document.addEventListener('keydown', (e) => {
 
 // ── Navigation Tabs ──
 sidebarToggle?.addEventListener('click', () => {
-  const isMobile = window.matchMedia('(max-width: 640px)').matches;
-  const className = isMobile ? 'sidebar-open' : 'sidebar-collapsed';
-  appLayout.classList.toggle(className);
-  sidebarToggle.setAttribute('aria-expanded', String(appLayout.classList.contains(className)));
+  if (mobileSidebar.matches) {
+    appLayout.classList.toggle('sidebar-open');
+    sidebarToggle.setAttribute('aria-expanded', String(appLayout.classList.contains('sidebar-open')));
+    return;
+  }
+
+  appLayout.classList.toggle('sidebar-collapsed');
+  sidebarToggle.setAttribute('aria-expanded', String(!appLayout.classList.contains('sidebar-collapsed')));
 });
 
 document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -594,7 +644,7 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
     const tab = btn.dataset.tab;
     const panel = document.getElementById('tab-' + tab);
     if (panel) panel.classList.add('active');
-    if (window.matchMedia('(max-width: 640px)').matches) {
+    if (mobileSidebar.matches) {
       appLayout.classList.remove('sidebar-open');
       sidebarToggle?.setAttribute('aria-expanded', 'false');
     }

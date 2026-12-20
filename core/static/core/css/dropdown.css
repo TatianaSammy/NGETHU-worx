@@ -36,6 +36,12 @@
         box-shadow var(--t-fast);
 }
 
+/* The shared profile trigger draws its own Font Awesome chevron. Suppress
+   Bootstrap's generated caret here so the profile menu shows one indicator. */
+.user-dropdown .user-menu-trigger.dropdown-toggle::after {
+    display: none;
+}
+
 .dropdown-toggle:hover {
     background: var(--theme-surface);
     border-color: var(--theme-border);

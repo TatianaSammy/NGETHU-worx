@@ -31,15 +31,15 @@
 
     <!-- Base Design Systems -->
     <link rel="stylesheet" href="{% static 'core/css/base.css' %}">
-    <link rel="stylesheet" href="{% static 'core/css/theme.css' %}?v=20261123-cyber-executive-v1">
-    <link rel="stylesheet" href="{% static 'core/css/header.css' %}?v=20261023-standard-alert-center">
+    <link rel="stylesheet" href="{% static 'core/css/theme.css' %}?v=20261217-contrast-gate-v1">
+    <link rel="stylesheet" href="{% static 'core/css/header.css' %}?v=20261217-responsive-auto-sidebar-v3">
     <link rel="stylesheet" href="{% static 'core/css/dropdown.css' %}">
     <link rel="stylesheet" href="{% static 'accounts/css/change_password.css' %}">
     <link rel="stylesheet" href="{% static 'qc/results/css/base.css' %}">
     <link rel="stylesheet" href="{% static 'qc/results/css/excell.css' %}">
     <link rel="stylesheet" href="{% static 'qc/results/css/dashboard_v2.css' %}?v=20261117-remove-wqi-topbar">
-    <link rel="stylesheet" href="{% static 'qc/results/css/qca-navigation.css' %}?v=20261021-advanced-reports">
-    <link rel="stylesheet" href="{% static 'core/css/ca-theme-bridge.css' %}?v=20261123-cyber-executive-v1">
+    <link rel="stylesheet" href="{% static 'qc/results/css/qca-navigation.css' %}?v=20261219-qca-sidebar-half-width-v1">
+    <link rel="stylesheet" href="{% static 'core/css/ca-theme-bridge.css' %}?v=20261217-contrast-gate-v1">
     <link rel="stylesheet" href="{% static 'ca/css/components/advanced-forms.css' %}?v=20261020-focused-form">
 
     <!-- Core Scripts -->
@@ -48,7 +48,8 @@
     <script src="{% static 'core/js/pwa.js' %}?v=20261115-network-only" defer></script>
     <script src="{% static 'core/js/header.js' %}?v=20261023-standard-alert-center" defer></script>
     {% if not is_qca_insights_page %}<script src="{% static 'qc/results/js/result_card.js' %}?v=20261023-durable-qc-websocket" defer></script>{% endif %}
-    <script src="{% static 'qc/results/js/qca-navigation.js' %}?v=20261018" defer></script>
+    <script src="{% static 'qc/results/js/qca-navigation.js' %}?v=20261217-responsive-auto-sidebar-v3" defer></script>
+    <script src="{% static 'core/js/form_completeness.js' %}?v=20261217-contrast-gate-v1" defer></script>
 
     {% block extra_head %}{% endblock %}
 </head>

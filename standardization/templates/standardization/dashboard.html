@@ -4,7 +4,23 @@
 {% block title %}Standardization dashboard · QAD{% endblock %}
 
 {% block extra_styles %}
-<link rel="stylesheet" href="{% static 'standardization/css/dashboard.css' %}?v=20261121-standardization-v2">
+<link rel="stylesheet" href="{% static 'standardization/css/dashboard.css' %}?v=20261217-std-popup-v1">
+<style>
+.std-modal-backdrop{position:fixed;inset:0;z-index:12000;display:grid;place-items:center;padding:1rem;background:rgba(2,8,18,.78);backdrop-filter:blur(10px)}
+.std-modal-backdrop[hidden]{display:none}
+.std-modal-dialog{position:relative;overflow:auto;width:min(95vw,620px);max-height:92vh;padding:1.15rem 1.25rem;border:1px solid rgba(96,178,245,.42);border-radius:18px;background:radial-gradient(ellipse at 95% -10%,rgba(56,189,248,.18),transparent 52%),linear-gradient(155deg,#13253e,#0b1627);box-shadow:0 28px 80px rgba(0,0,0,.55);color:#f1f5f9!important}
+.std-modal-dialog::before{content:"";position:absolute;inset:0 0 auto 0;height:3px;background:linear-gradient(90deg,#10b981,#38bdf8,#6366f1)}
+.std-modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;margin-bottom:.75rem}
+.std-modal-head h3{margin:.15rem 0 0;color:#f8fbff!important;font-size:1.05rem;font-weight:800}
+.std-modal-head small{color:#93c5fd!important;font-size:.75rem;display:block;margin-top:.15rem}
+.std-modal-live{display:flex;align-items:center;justify-content:space-between;gap:.6rem;margin-bottom:.75rem;padding:.45rem .72rem;border:1px solid rgba(93,204,177,.35);border-radius:10px;background:rgba(16,185,129,.12);color:#a7f3d0!important;font-size:.76rem;font-weight:750}
+.std-modal-dialog .std-field label{color:#cbd5e1!important}
+.std-modal-dialog .std-input{background:#071120!important;color:#f1f5f9!important;border-color:rgba(115,174,236,.38)!important}
+.std-modal-dialog .std-input option{background:#0b1627!important;color:#f1f5f9!important}
+.std-modal-dialog .std-help{color:#94a3b8!important}
+.std-modal-dialog .std-entry-footer{border-top:1px solid rgba(148,177,222,.18);padding-top:.75rem;margin-top:.75rem}
+.std-modal-dialog .std-entry-footer span{color:#cbd5e1!important}
+</style>
 {% endblock %}
 
 {% block content %}
@@ -20,9 +36,9 @@
                 <a class="std-button std-button-quiet" href="{% url 'standardization:dashboard' %}?period={{ selected_period }}&amp;titrant={{ selected_titrant|urlencode }}&amp;q={{ search_query|urlencode }}&amp;export=csv">
                     <i class="fa-solid fa-arrow-down-to-bracket" aria-hidden="true"></i> Export CSV
                 </a>
-                <a class="std-button std-button-primary" href="{% url 'standardization:dashboard' %}?entry=1#new-standardization">
+                <button type="button" class="std-button std-button-primary" data-std-open-modal>
                     <i class="fa-solid fa-plus" aria-hidden="true"></i> Record run
-                </a>
+                </button>
             </div>
         </header>
 
@@ -59,24 +75,40 @@
             </article>
         </section>
 
-        <details class="std-entry-panel" id="new-standardization" {% if show_entry %}open{% endif %}>
-            <summary><span class="std-entry-icon"><i class="fa-solid fa-flask-vial" aria-hidden="true"></i></span><span><strong>Standardize a titrant</strong><small>Select the reference standard and titrant, then enter the run readings</small></span><i class="fa-solid fa-chevron-down std-entry-chevron" aria-hidden="true"></i></summary>
-            <form method="post" class="std-entry-form" novalidate>
-                {% csrf_token %}
-                {% if form.non_field_errors %}<div class="std-form-errors">{{ form.non_field_errors }}</div>{% endif %}
-                <div class="std-form-grid">
-                    {% for field in form %}
-                    <div class="std-field {% if field.name == 'remarks' %}std-field-wide{% endif %}">
-                        <label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %}<span aria-hidden="true"> *</span>{% endif %}</label>
-                        {{ field }}
-                        {% if field.help_text %}<small class="std-help">{{ field.help_text }}</small>{% endif %}
-                        {% for error in field.errors %}<small class="std-error">{{ error }}</small>{% endfor %}
+        <div class="std-modal-backdrop" id="new-standardization" data-std-dashboard-modal{% if not show_entry %} hidden{% endif %}>
+            <section class="std-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="std-modal-title">
+                <div class="std-modal-head">
+                    <div>
+                        <span class="std-kicker" style="color:#7dd3fc!important">REAGENT STANDARDIZATION POPUP</span>
+                        <h3 id="std-modal-title">Standardize a titrant</h3>
+                        <small>Select the reference standard and titrant, then record aliquot volume and triplicate titres.</small>
                     </div>
-                    {% endfor %}
+                    <button type="button" class="std-button std-button-quiet" data-std-close-modal aria-label="Close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                 </div>
-                <div class="std-entry-footer"><span><i class="fa-solid fa-circle-info" aria-hidden="true"></i> Average titre and calculated titrant normality are calculated automatically.</span><button class="std-button std-button-primary" type="submit"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save standardization</button></div>
-            </form>
-        </details>
+                <div class="std-modal-live" data-std-modal-live aria-live="polite">
+                    <span><i class="fa-solid fa-calculator" aria-hidden="true"></i> Live calculation</span>
+                    <span>Avg: — mL · Normality: — N</span>
+                </div>
+                <form method="post" class="std-entry-form" data-std-modal-form novalidate>
+                    {% csrf_token %}
+                    {% if form.non_field_errors %}<div class="std-form-errors">{{ form.non_field_errors }}</div>{% endif %}
+                    <div class="std-form-grid">
+                        {% for field in form %}
+                        <div class="std-field {% if field.name == 'remarks' %}std-field-wide{% endif %}">
+                            <label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %}<span aria-hidden="true"> *</span>{% endif %}</label>
+                            {{ field }}
+                            {% if field.help_text %}<small class="std-help">{{ field.help_text }}</small>{% endif %}
+                            {% for error in field.errors %}<small class="std-error">{{ error }}</small>{% endfor %}
+                        </div>
+                        {% endfor %}
+                    </div>
+                    <div class="std-entry-footer">
+                        <button type="button" class="std-button std-button-quiet" data-std-close-modal>Cancel</button>
+                        <button class="std-button std-button-primary" type="submit"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> Save standardization</button>
+                    </div>
+                </form>
+            </section>
+        </div>
 
         <section class="std-panel std-history-panel" id="standardization-records">
             <div class="std-history-heading">
@@ -99,4 +131,37 @@
         <footer class="std-footer"><span>QAD · Laboratory standardization</span><span>Values calculated from the saved raw readings</span></footer>
     </div>
 </div>
+<script>
+(() => {
+    const modal = document.querySelector("[data-std-dashboard-modal]");
+    const form = modal?.querySelector("[data-std-modal-form]");
+    const liveSpan = modal?.querySelector("[data-std-modal-live] span:last-child");
+    if (!modal || !form) return;
+    document.addEventListener("click", (event) => {
+        if (event.target.closest("[data-std-open-modal]")) {
+            modal.hidden = false;
+            window.setTimeout(() => form.querySelector("select, input:not([type='hidden'])")?.focus(), 20);
+        } else if (event.target.closest("[data-std-close-modal]") || event.target === modal) {
+            modal.hidden = true;
+        }
+    });
+    const read = (name) => parseFloat(form.querySelector(`[name="${name}"]`)?.value || "");
+    const updateCalc = () => {
+        if (!liveSpan) return;
+        const nRef = read("standard_normality");
+        const vol = read("aliquot_volume_ml");
+        const t1 = read("titre1"), t2 = read("titre2"), t3 = read("titre3");
+        const titresReady = [t1, t2, t3].every((v) => Number.isFinite(v) && v >= 0);
+        const avg = titresReady ? (t1 + t2 + t3) / 3 : NaN;
+        const norm = (Number.isFinite(nRef) && nRef > 0 && Number.isFinite(vol) && vol > 0 && Number.isFinite(avg) && avg > 0)
+            ? (nRef * vol) / avg
+            : NaN;
+        const avgLabel = Number.isFinite(avg) ? `${avg.toFixed(2)} mL` : "— mL";
+        const normLabel = Number.isFinite(norm) ? `${norm.toFixed(4)} N` : "— N";
+        liveSpan.textContent = `Avg: ${avgLabel} · Normality: ${normLabel}`;
+    };
+    form.addEventListener("input", updateCalc);
+    updateCalc();
+})();
+</script>
 {% endblock %}

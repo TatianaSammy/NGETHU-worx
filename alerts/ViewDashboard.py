@@ -257,7 +257,7 @@ class DashboardView(WanjalaMixin, View):
             "dashboard_title": "Alert Center",
             "dashboard_subtitle": f"Plant-scoped alert lifecycle · {period_days}d",
             "dashboard_icon": "bell",
-            "app_groups": registry.sidebar(self.app_label) if entries else [],
+            "app_groups": registry.sidebar(self.app_label, request=self.request) if entries else [],
             "plant": plant,
             "kpis": kpis,
             "recent_alerts": recent,

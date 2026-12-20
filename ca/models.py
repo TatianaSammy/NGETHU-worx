@@ -10,13 +10,14 @@ import math
 import secrets
 import uuid
 from datetime import timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from io import BytesIO
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.base import ContentFile
+from django.core.validators import FileExtensionValidator
 from django.db import IntegrityError, models, transaction
 from django.db.models import Count, F, Max, OuterRef, Q, Subquery
 from django.utils import timezone
@@ -33,7 +34,7 @@ from .services.formulas import (
 )
 
 from .services.policies import require_ca_actor
-from .utils.coa_pdf import create_celestial_watermark
+from .utils.coa_pdf import create_celestial_watermark, create_logo_watermark
 
 logger = logging.getLogger(__name__)
 
@@ -297,6 +298,36 @@ class ChemicalSpecification(models.Model):
                     for remark in remarks
                 ])
 
+    @property
+    def specification_summary(self):
+        unit = f" {self.unit}" if self.unit else ""
+        if self.min_limit is not None and self.max_limit is not None:
+            return f"{self.min_limit:.2f} – {self.max_limit:.2f}{unit}".strip()
+        if self.min_limit is not None:
+            return f"≥ {self.min_limit:.2f}{unit}".strip()
+        if self.max_limit is not None:
+            return f"≤ {self.max_limit:.2f}{unit}".strip()
+        return ""
+
+    def clean(self):
+        super().clean()
+        if self.chemical_id and self.method_id:
+            from .assay_procedures import (
+                basicity_method_matches_chemical,
+                is_basicity_parameter,
+                is_ph_parameter,
+                ph_method_matches_chemical,
+            )
+
+            if is_ph_parameter(self):
+                matches, reason = ph_method_matches_chemical(self.method, self.chemical)
+                if not matches:
+                    raise ValidationError({"method": reason})
+            if is_basicity_parameter(self):
+                matches, reason = basicity_method_matches_chemical(self.method, self.chemical)
+                if not matches:
+                    raise ValidationError({"method": reason})
+
     def __str__(self):
         return f"{self.chemical.name} - {self.parameter_name} (v{self.version})"
 
@@ -348,6 +379,7 @@ class ChemicalBatch(models.Model):
         BAGS = "BAGS", "BAGS"
         DRUMS = "DRUMS", "DRUMS"
         TINS = "TINS", "TINS"
+        IBC = "IBC", "IBC"
 
     sample_id = models.CharField(max_length=50, unique=True, editable=False)
     delivery_note_number = models.CharField(max_length=100, unique=True, blank=True)
@@ -630,7 +662,7 @@ class ChemicalBatch(models.Model):
                     performed_by.is_superuser
                     or performed_by.has_perm("ca.reject_chemical_batch")
                 ):
-                    raise PermissionDenied("You do not have permission to reject this chemical batch.")
+                    raise PermissionDenied("Access restricted: Batch rejection privileges are required.")
                 require_ca_actor(performed_by, plant_id=batch.treatment_plant_id)
             else:
                 require_ca_actor(
@@ -713,6 +745,12 @@ class ChemicalBatch(models.Model):
         ))
         self.supplier_collected_at = batch.supplier_collected_at
         self.supplier_collection_recorded_by = recorded_by
+        from ca.services.workflow_notifications import close_workflow_alerts
+
+        close_workflow_alerts(ChemicalWorkflowAlert.objects.filter(
+            batch_id=batch.pk,
+            alert_type__in=("ca_supplier_collection_due", "ca_supplier_collection_overdue"),
+        ))
         return batch
 
     @property
@@ -1066,97 +1104,29 @@ class ChemicalAnalysisRequest(models.Model):
         )
 
     def get_current_assigned_analysts(self, *, now=None):
-        """Return analysts currently scheduled for this task.
-
-        This method only discovers the roster. It never changes the
-        request's manual assignments.
-        """
+        """Return eligible weekly task owners rostered on the active SC shift."""
         if not self.batch_id:
             return get_user_model().objects.none()
 
-        from weeklytasks.models import DailyTaskAssignment, WeeklyDutyTask
+        from ca.analyst_eligibility import laboratory_section_for_plant
+        from weeklytasks.services.chemical_analysis import current_chemical_analysis_task_assignments
 
         now = timezone.localtime(now or timezone.now())
-        current_date = now.date()
-        current_time = now.time()
-
         plant_id = self.batch.treatment_plant_id
         if not plant_id:
             return get_user_model().objects.none()
-
-        section_id = getattr(self.batch, "section_id", None)
-        task_queryset = (
-            WeeklyDutyTask.objects
-            .filter(
-                task_template__name__iexact=self.CHEMICAL_ANALYSIS_TASK_NAME,
-                task_template__is_active=True,
-                treatment_plant_id=plant_id,
-                week__start_date__lte=current_date,
-                week__end_date__gte=current_date,
-            )
-            .order_by("-week__start_date", "-created_at")
-        )
-        if section_id:
-            task_queryset = task_queryset.filter(section_id=section_id)
-        if not task_queryset.exists():
+        laboratory_section = laboratory_section_for_plant(plant_id)
+        if laboratory_section is None:
             return get_user_model().objects.none()
-
-        assignment_queryset = DailyTaskAssignment.objects.filter(
-                task__in=task_queryset,
-                date=current_date,
-                user__is_active=True,
-                shift__is_deleted=False,
-            )
-        assignment_queryset = assignment_queryset.filter(
-            Q(user__is_superuser=True)
-            | Q(user__assigned_treatment_plant_id=plant_id)
+        assignments = current_chemical_analysis_task_assignments(
+            treatment_plant_id=plant_id,
+            section_id=laboratory_section.pk,
+            now=now,
         )
-        if section_id:
-            assignment_queryset = assignment_queryset.filter(
-                Q(user__is_superuser=True) | Q(user__section_id=section_id)
-            )
-        assignments = (
-            assignment_queryset.filter(
-                Q(user__is_superuser=True)
-                | Q(
-                    user__groups__permissions__content_type__app_label="ca",
-                    user__groups__permissions__codename="start_chemical_analysis",
-                )
-                | Q(
-                    user__user_permissions__content_type__app_label="ca",
-                    user__user_permissions__codename="start_chemical_analysis",
-                )
-            )
-            .filter(
-                Q(
-                    shift__start_time__lte=current_time,
-                    shift__end_time__gt=current_time,
-                )
-                | (
-                    Q(shift__start_time__gt=models.F("shift__end_time"))
-                    & (
-                        Q(shift__start_time__lte=current_time)
-                        | Q(shift__end_time__gt=current_time)
-                    )
-                )
-            )
-            .values_list("user_id", flat=True)
-            .distinct()
+        candidates = get_user_model().objects.filter(
+            pk__in=assignments.values("user_id"),
+            is_active=True,
         )
-
-        candidates = (
-            get_user_model().objects
-            .filter(
-                pk__in=assignments,
-                is_active=True,
-            )
-            .filter(
-                Q(is_superuser=True)
-                | Q(assigned_treatment_plant_id=plant_id)
-            )
-        )
-        if section_id:
-            candidates = candidates.filter(Q(is_superuser=True) | Q(section_id=section_id))
         candidates = self.eligible_analysts(candidates)
         return candidates.annotate(
             active_ca_workload=Count(
@@ -1176,53 +1146,17 @@ class ChemicalAnalysisRequest(models.Model):
         User = get_user_model()
         if queryset is None:
             queryset = User.objects.filter(is_active=True)
-        queryset = queryset.filter(is_active=True)
+        from ca.analyst_eligibility import eligible_chemical_analysts
 
-        # Use EXISTS subqueries for each required permission instead of nested
-        # IN (...SELECT pk...) sub-selects.  EXISTS short-circuits on the
-        # first matching row and lets PostgreSQL use covering indexes on the
-        # auth permission / group-permission tables, shrinking this lookup
-        # from several seconds to single-digit milliseconds.
-        # We go through User's forward relations (groups__permissions and
-        # user_permissions) to avoid relying on the custom reverse accessor
-        # name that the accounts app assigns to the M2M through table.
-        from django.db.models import Exists, OuterRef
-        User = get_user_model()
-
-        for codename in (
-            "start_chemical_analysis",
-            "record_chemical_result",
-            "complete_receiving_checklist",
-            "complete_chemical_analysis",
-        ):
-            has_perm = User.objects.filter(
-                pk=OuterRef("pk"),
-            ).filter(
-                Q(
-                    groups__permissions__content_type__app_label="ca",
-                    groups__permissions__codename=codename,
-                )
-                | Q(
-                    user_permissions__content_type__app_label="ca",
-                    user_permissions__codename=codename,
-                )
-            )
-            queryset = queryset.filter(
-                Q(is_superuser=True) | Exists(has_perm)
-            )
-
-        if self.batch_id and self.batch.treatment_plant_id:
-            policy = ChemicalInspectionPlantNetwork.objects.filter(
-                treatment_plant_id=self.batch.treatment_plant_id,
-            ).first()
-            if policy is None or policy.exclude_committee_from_analysis:
-                committee_ids = ChemicalInspectionCommitteeMember.objects.filter(
-                    treatment_plant_id=self.batch.treatment_plant_id,
-                    is_active=True,
-                ).values_list("user_id", flat=True)
-                queryset = queryset.exclude(pk__in=committee_ids)
-
-        return queryset.distinct()
+        treatment_plant_id = (
+            self.batch.treatment_plant_id
+            if self.batch_id and self.batch.treatment_plant_id
+            else None
+        )
+        return eligible_chemical_analysts(
+            queryset,
+            treatment_plant_id=treatment_plant_id,
+        )
 
     @staticmethod
     def _specification_snapshot_item(specification):
@@ -1287,6 +1221,11 @@ class ChemicalAnalysisRequest(models.Model):
             raise ValidationError("Analysts cannot be assigned until the committee report is approved.")
         if self.status not in {self.Status.PENDING, self.Status.IN_PROGRESS}:
             raise ValidationError("Analysts can only be assigned while the request is active.")
+
+        if manual and (not self.batch_id or not self.batch.treatment_plant_id):
+            raise ValidationError(
+                "The analysis request must be linked to a treatment-plant batch before an analyst can be assigned."
+            )
 
         if manual and assigned_by is None:
             raise ValidationError("An authorized user is required to assign analysts.")
@@ -1390,7 +1329,25 @@ class ChemicalAnalysisRequest(models.Model):
                 if committee_ids:
                     raise ValidationError("Inspection Committee members cannot be assigned as analysts for this plant.")
 
-        now = timezone.now()
+        assignment_now = timezone.now()
+        if manual and self.batch_id and self.batch.treatment_plant_id:
+            eligible_now_ids = set(
+                self.get_current_assigned_analysts(now=assignment_now)
+                .values_list("pk", flat=True)
+            )
+            ineligible_ids = set(user_ids) - eligible_now_ids
+            if ineligible_ids:
+                unavailable_names = list(
+                    get_user_model().objects.filter(pk__in=ineligible_ids)
+                    .order_by("last_name", "first_name", "username")
+                    .values_list("username", flat=True)
+                )
+                raise ValidationError(
+                    "Analysts must own the current Chemical Analysis weekly task and be "
+                    "rostered and available on the active Laboratory shift. Not eligible: "
+                    + ", ".join(unavailable_names)
+                )
+
         self._ca_assignment_actor = assigned_by if manual else None
         try:
             self.assigned_analysts.set(sorted(set(user_ids)))
@@ -1398,12 +1355,12 @@ class ChemicalAnalysisRequest(models.Model):
             self.__dict__.pop("_ca_assignment_actor", None)
 
         if manual:
-            self.manual_assigned_at = now
+            self.manual_assigned_at = assignment_now
             self.auto_assigned_at = None
             type(self).objects.filter(pk=self.pk).update(
-                manual_assigned_at=now,
+                manual_assigned_at=assignment_now,
                 auto_assigned_at=None,
-                updated_at=now,
+                updated_at=assignment_now,
             )
 
         return self.assigned_analysts.all()
@@ -1433,7 +1390,14 @@ class ChemicalAnalysisRequest(models.Model):
         return self
 
     def auto_assign_analysts_if_due(self, *, now=None):
-        """Assign only an eligible analyst rostered on shift at the current time."""
+        """Assign a current-shift owner of the weekly chemical-analysis task.
+
+        The weekly task identifies the duty owner while the SC roster confirms
+        that owner is available on the plant's active shift. Requests stay
+        unassigned when no such analyst exists. Manual selections and valid
+        automatic assignments are retained; stale automatic assignments are
+        replaced from the active shift roster.
+        """
         if not self.pk:
             return get_user_model().objects.none()
 
@@ -1450,6 +1414,9 @@ class ChemicalAnalysisRequest(models.Model):
             return get_user_model().objects.none()
 
         now = now or timezone.now()
+        if timezone.is_naive(now):
+            now = timezone.make_aware(now)
+        now = timezone.localtime(now)
 
         with transaction.atomic():
             request = (
@@ -1462,11 +1429,36 @@ class ChemicalAnalysisRequest(models.Model):
                 return request.assigned_analysts.all()
 
             if request.assigned_analysts.exists():
-                return request.assigned_analysts.all()
+                # Preserve explicit manual selections. Automatic assignments
+                # must still match the weekly owner and active SC shift now;
+                # an analyst who was eligible on an earlier shift must not
+                # block reassignment to today's eligible owner.
+                if request.manual_assigned_at:
+                    return request.assigned_analysts.all()
 
-            analysts = request.get_current_assigned_analysts(now=now)[:1]
+                assigned_ids = set(
+                    request.assigned_analysts.values_list("pk", flat=True)
+                )
+                eligible_now_ids = set(
+                    request.get_current_assigned_analysts(
+                        now=now,
+                    ).values_list("pk", flat=True)
+                )
+                if assigned_ids and assigned_ids.issubset(eligible_now_ids):
+                    return request.assigned_analysts.all()
 
-            analyst_ids = list(analysts.values_list("pk", flat=True))
+                request.assigned_analysts.clear()
+                request.auto_assigned_at = None
+                type(self).objects.filter(pk=request.pk).update(
+                    auto_assigned_at=None,
+                    updated_at=now,
+                )
+
+            analysts = request.get_current_assigned_analysts(now=now)
+
+            analyst_ids = list(
+                analysts[: self.MAX_AUTO_ASSIGNED_ANALYSTS].values_list("pk", flat=True)
+            )
             if not analyst_ids:
                 return request.assigned_analysts.all()
 
@@ -1779,9 +1771,11 @@ class ChemicalAnalysisRequest(models.Model):
             performed_by.is_superuser
             or performed_by.has_perm("ca.create_analysis_request")
         ):
-            raise PermissionDenied("You do not have permission to cancel this chemical analysis request.")
+            raise PermissionDenied("Access restricted: Analysis request cancellation privileges are required.")
         if target_status == self.Status.IN_PROGRESS and not self.is_assigned_analyst(performed_by):
-            raise PermissionDenied("Only an analyst assigned to this request may start it.")
+            from ca.services.policies import assigned_analyst_consult_message
+
+            raise PermissionDenied(assigned_analyst_consult_message(self))
 
         with transaction.atomic():
             request = (
@@ -2162,6 +2156,61 @@ class ChemicalAnalysisRequest(models.Model):
             f"{chemical_name} ({sample_id})"
         )
 
+CHEMICAL_RECEIVING_CHECKLIST = (
+    (
+        "homogeneity_phase_integrity",
+        "Confirm sample homogeneity and absence of phase separation, caking, or stratification",
+    ),
+    (
+        "moisture_hygroscopic_stability",
+        "Verify absence of moisture ingress, deliquescence, or hygroscopic agglomeration",
+    ),
+    (
+        "thermal_stability_precipitation",
+        "Confirm absence of thermal degradation, crystallization, or precipitate formation",
+    ),
+    (
+        "photochemical_oxidation_carbonation",
+        "Verify absence of photochemical decomposition, premature oxidation, or carbonation",
+    ),
+    (
+        "optical_colour_turbidity_baseline",
+        "Confirm chemical colour, clarity, and optical profile match analytical specification",
+    ),
+    (
+        "volatile_offgassing_integrity",
+        "Verify absence of abnormal odour, off-gassing, or active volatile constituent loss",
+    ),
+    (
+        "sample_container_inertness",
+        "Confirm analytical sample vessel chemical inertness and airtight hermetic seal",
+    ),
+    (
+        "coa_assay_baseline_alignment",
+        "Verify Certificate of Analysis (COA) active assay concentration and impurity profile",
+    ),
+    (
+        "sds_reactivity_matrix_clearance",
+        "Confirm Safety Data Sheet (SDS) reactivity hazards, acid digestion, and masking protocol",
+    ),
+    (
+        "analytical_holding_window",
+        "Verify sample preservation integrity and valid analytical holding window prior to assay",
+    ),
+)
+
+LEGACY_CHEMICAL_RECEIVING_CHECKLIST_KEYS = frozenset({
+    "verify_chemical_name_label",
+    "check_batch_lot_number",
+    "check_mfg_expiry_dates",
+    "check_coa",
+    "check_sds",
+    "inspect_physical_appearance",
+    "check_colour_against_spec",
+    "check_contamination_foreign_matter",
+})
+
+
 class ChecklistForWaterTreatmentChemicalAnalysis(models.Model):
     class Grade(models.TextChoices):
         STANDARD = "STANDARD", "Standard"
@@ -2222,6 +2271,8 @@ class ChecklistForWaterTreatmentChemicalAnalysis(models.Model):
     )
 
     records_verified = models.BooleanField(default=False)
+
+    receiving_checks = models.JSONField(default=dict, blank=True)
 
     handling_instructions = models.TextField(
         blank=True,
@@ -2606,8 +2657,35 @@ class ChecklistForWaterTreatmentChemicalAnalysis(models.Model):
                     "the batch chemical."
                 )
 
+        if isinstance(self.receiving_checks, dict) and self.receiving_checks:
+            is_legacy_completed = bool(
+                self.completed
+                and set(self.receiving_checks) == LEGACY_CHEMICAL_RECEIVING_CHECKLIST_KEYS
+                and all(v == "PASS" for v in self.receiving_checks.values())
+            )
+            if not is_legacy_completed:
+                missing_checks = [
+                    label
+                    for key, label in CHEMICAL_RECEIVING_CHECKLIST
+                    if self.receiving_checks.get(key) not in {"PASS", "FAIL"}
+                ]
+                failed_checks = [
+                    label
+                    for key, label in CHEMICAL_RECEIVING_CHECKLIST
+                    if self.receiving_checks.get(key) == "FAIL"
+                ]
+                if missing_checks:
+                    errors["receiving_checks"] = (
+                        "Select Pass or Fail for every receiving check before confirming."
+                    )
+                elif failed_checks:
+                    errors["receiving_checks"] = (
+                        f"Receiving checks failed ({', '.join(failed_checks)}). "
+                        "Resolve or escalate before confirming."
+                    )
+
         if not self.records_verified:
-            errors["records_verified"] = "Confirm the batch records are correct."
+            errors["records_verified"] = "Confirm all receiving checks pass and batch records are correct."
 
         if self.sampled_by_id is None:
             errors["sampled_by"] = (
@@ -2659,7 +2737,9 @@ class ChecklistForWaterTreatmentChemicalAnalysis(models.Model):
             plant_id=plant_id,
         )
         if request and not performed_by.is_superuser and not request.is_assigned_analyst(performed_by):
-            raise PermissionDenied("Only an analyst assigned to this request may complete its receiving checklist.")
+            from ca.services.policies import assigned_analyst_consult_message
+
+            raise PermissionDenied(assigned_analyst_consult_message(request))
 
         with transaction.atomic():
             checklist = (
@@ -2779,7 +2859,9 @@ class ChecklistForWaterTreatmentChemicalAnalysis(models.Model):
             plant_id=plant_id,
         )
         if request and not performed_by.is_superuser and not request.is_assigned_analyst(performed_by):
-            raise PermissionDenied("Only an analyst assigned to this request may reopen its checklist.")
+            from ca.services.policies import assigned_analyst_consult_message
+
+            raise PermissionDenied(assigned_analyst_consult_message(request))
 
         with transaction.atomic():
             checklist = (
@@ -3641,6 +3723,13 @@ class ChemicalBatchInspection(models.Model):
         inspection.reviewed_by = reviewed_by
         inspection.reviewed_at = timezone.now()
         inspection.save(update_fields=("supply_chain_decision", "supply_chain_remarks", "reviewed_by", "reviewed_at", "updated_at"))
+        from ca.services.workflow_notifications import close_workflow_alerts
+
+        close_workflow_alerts(ChemicalWorkflowAlert.objects.filter(
+            batch_id=inspection.batch_id,
+            alert_type="ca_inspection_report_rejected",
+            dedupe_key__startswith=f"inspection-report-rejected:{inspection.pk}:",
+        ))
         return inspection
 
     def __str__(self):
@@ -3743,6 +3832,12 @@ class ChemicalInspectionReportVote(models.Model):
     member = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="chemical_inspection_report_votes")
     decision = models.CharField(max_length=8, choices=Decision.choices)
     remarks = models.CharField(max_length=500, blank=True)
+    attachment = models.FileField(
+        upload_to="chemical_batch_inspections/report_vote_evidence/%Y/%m/",
+        blank=True,
+        null=True,
+        validators=[FileExtensionValidator(("pdf", "png", "jpg", "jpeg"))],
+    )
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -3754,6 +3849,17 @@ class ChemicalInspectionReportVote(models.Model):
 
     def clean(self):
         super().clean()
+        if self.decision == self.Decision.REJECT:
+            if len((self.remarks or "").strip()) < 5:
+                raise ValidationError({"remarks": "Add a reason of at least five characters to reject the report."})
+            if not self.attachment:
+                raise ValidationError({"attachment": "Attach an image or PDF as evidence to reject the report."})
+        if self.attachment:
+            if self.attachment.size > 20 * 1024 * 1024:
+                raise ValidationError({"attachment": "The evidence file must be 20 MB or smaller."})
+            suffix = self.attachment.name.rsplit(".", 1)[-1].lower() if "." in self.attachment.name else ""
+            if suffix not in {"pdf", "png", "jpg", "jpeg"}:
+                raise ValidationError({"attachment": "Attach a PDF, PNG or JPEG image."})
         if self.inspection_id and self.member_id:
             if self.inspection.status != ChemicalBatchInspection.Status.PASS:
                 raise ValidationError("Only a technically passed inspection can be reviewed.")
@@ -4703,17 +4809,13 @@ class ChemicalAnalysisProcess(Process):
 
     @transaction.atomic
     def mark_approved(self, approved_by):
+        from ca.services.policies import validate_chemist_cert_approver
+
         self._lock_for_transition()
         if self.status != self.WorkflowStatus.QA:
             raise ValidationError("Chemical analysis must be in chemist review before approval.")
 
-        if approved_by is None:
-            raise ValidationError(
-                "An approving user is required."
-            )
-
-        if not getattr(approved_by, "is_active", False):
-            raise ValidationError("An active chemist reviewer is required to approve the batch.")
+        validate_chemist_cert_approver(approved_by, self, exc_class=ValidationError)
         self._assert_actor_plant_scope(approved_by)
 
         if not self.analysis_completed_at:
@@ -4724,21 +4826,14 @@ class ChemicalAnalysisProcess(Process):
         if not self.qa_officer_id or not self.qa_reviewed_at:
             raise ValidationError("A chemist review is required before the batch can be approved.")
         qa_officer = self.qa_officer
-        if not qa_officer.is_active or not (
-            qa_officer.is_superuser or qa_officer.has_perm("ca.review_chemical_analysis")
-        ):
-            raise ValidationError("The recorded chemist reviewer is no longer authorized to review chemical analysis.")
+        validate_chemist_cert_approver(qa_officer, self, exc_class=ValidationError)
         self._assert_actor_plant_scope(qa_officer)
         is_chemist_reviewer = self.qa_officer_id == approved_by.pk
-        if is_chemist_reviewer:
-            if self.is_analysis_performer(approved_by) or not (
-                approved_by.is_superuser or approved_by.has_perm("ca.review_chemical_analysis")
-            ):
-                raise ValidationError("The chemist approving this batch must be authorized and independent of its analysis.")
-        elif not (
-            approved_by.is_superuser or approved_by.has_perm("ca.approve_chemical_batch")
-        ) or not self.is_independent_approver(approved_by):
-            raise ValidationError("Batch approval must be performed by the recorded chemist reviewer or an authorized legacy approver.")
+        if not is_chemist_reviewer and (
+            not (approved_by.is_superuser or approved_by.has_perm("ca.approve_chemical_batch"))
+            or not self.is_independent_approver(approved_by)
+        ):
+            raise ValidationError("Batch approval must be performed by an authorized Chemical Cert Approver independent of the analysis.")
 
         if ChemicalCorrectiveAction.objects.filter(
             process_id=self.pk,
@@ -4804,7 +4899,7 @@ class ChemicalAnalysisProcess(Process):
             raise ValidationError("A rejection reason is required.")
         if performed_by is None or not getattr(performed_by, "is_active", False):
             raise ValidationError("An active user is required to reject this batch.")
-        if permission != "ca.reject_chemical_batch":
+        if permission not in {"ca.reject_chemical_batch", "ca.review_chemical_analysis"}:
             raise ValidationError("Unsupported permission for chemical batch rejection.")
         if not (performed_by.is_superuser or performed_by.has_perm(permission)):
             raise ValidationError("You do not have permission to reject this batch.")
@@ -5051,6 +5146,28 @@ class ChemicalAnalysisProcess(Process):
         )
 
 
+RESULT_DECIMAL_PLACES = 2
+RESULT_DECIMAL_QUANTUM = Decimal("0.01")
+
+
+def quantize_test_result_value(value):
+    """Normalize numeric chemical test results to exact two decimal places."""
+    if value is None:
+        return None
+    dec = value if isinstance(value, Decimal) else Decimal(str(value))
+    if not dec.is_finite():
+        raise InvalidOperation("Non-finite decimal value.")
+    return dec.quantize(RESULT_DECIMAL_QUANTUM, rounding=ROUND_HALF_UP)
+
+
+def format_test_result_value(value):
+    """Format a chemical test result value with two fixed decimal places."""
+    if value is None:
+        return None
+    normalized = quantize_test_result_value(value)
+    return f"{normalized:.2f}"
+
+
 class BatchTestResult(models.Model):
     class Status(models.TextChoices):
         PASS = 'PASS', 'Pass'
@@ -5103,6 +5220,7 @@ class BatchTestResult(models.Model):
     reference_standard_name = models.CharField(max_length=180, blank=True)
     reference_standard_lot = models.CharField(max_length=120, blank=True)
     reagent_lot_numbers = models.CharField(max_length=500, blank=True)
+
     standardization = models.ForeignKey(
         "standardization.Standardization",
         on_delete=models.SET_NULL,
@@ -5142,6 +5260,14 @@ class BatchTestResult(models.Model):
             models.Index(fields=["batch", "status"], name="ca_result_batch_status_idx"),
             models.Index(fields=["analyst", "tested_at"], name="ca_result_analyst_tested_idx"),
         ]
+
+    @property
+    def display_value(self):
+        if self.value is not None:
+            return format_test_result_value(self.value)
+        if self.textual_result:
+            return str(self.textual_result)
+        return "—"
 
     def clean(self):
         super().clean()
@@ -5184,8 +5310,7 @@ class BatchTestResult(models.Model):
                 errors["parameter"] = "The parameter is not part of this request's captured specification set."
             if self.value is not None:
                 try:
-                    if not Decimal(str(self.value)).is_finite():
-                        errors["value"] = "The analytical value must be finite."
+                    self.value = quantize_test_result_value(self.value)
                 except (InvalidOperation, TypeError, ValueError):
                     errors["value"] = "The analytical value must be a finite decimal number."
             if parameter.requires_instrument and not (self.inventory_equipment_id or self.instrument_id):
@@ -5408,7 +5533,7 @@ class BatchTestResult(models.Model):
                 self.auto_remark = (
                     remark.on_pass if remark and remark.on_pass.strip()
                     else (
-                        f"Pass: result {self.value:g} {self.parameter.unit} "
+                        f"Pass: result {format_test_result_value(self.value)} {self.parameter.unit} "
                         "is within the configured specification limits."
                         if self.value is not None and (
                             self.parameter.min_limit is not None
@@ -5432,7 +5557,7 @@ class BatchTestResult(models.Model):
                         bounds.append(f"maximum {self.parameter.max_limit:g}")
                     limits = " and ".join(bounds)
                     self.auto_remark = (
-                        f"Fail: result {self.value:g} {self.parameter.unit} "
+                        f"Fail: result {format_test_result_value(self.value)} {self.parameter.unit} "
                         f"is outside the specification ({limits} {self.parameter.unit})."
                     )
                 else:
@@ -5542,7 +5667,11 @@ class ChemicalAnalysisInput(models.Model):
     def validate_values(method, values):
         if not isinstance(values, dict):
             raise ValidationError("Method input values must be a JSON object.")
+        from .assay_procedures import alumina_edta_input_definitions, is_alumina_edta_method
+
         definitions = method.get_input_definitions()
+        if is_alumina_edta_method(method) and any(k in values for k in ("V1", "V2", "V3")):
+            definitions = alumina_edta_input_definitions(definitions)
         by_name = {item["name"]: item for item in definitions if item.get("name")}
         unknown = sorted(set(values) - set(by_name))
         if unknown:
@@ -5614,11 +5743,39 @@ class ChemicalAnalysisInput(models.Model):
         return values
 
 
+class ChemicalCoACertificateSequence(models.Model):
+    year = models.PositiveSmallIntegerField(unique=True)
+    last_number = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["year"]
+
+
+@transaction.atomic
+def _next_chemical_coa_certificate_number(issued_on=None):
+    issued_on = issued_on or timezone.now()
+    if timezone.is_aware(issued_on):
+        issued_on = timezone.localtime(issued_on)
+    year = issued_on.year
+
+    sequence, _created = ChemicalCoACertificateSequence.objects.get_or_create(year=year)
+    sequence = ChemicalCoACertificateSequence.objects.select_for_update().get(pk=sequence.pk)
+    sequence.last_number += 1
+    sequence.save(update_fields=["last_number"])
+    return f"NCWSC/MD/QAD/04/FORM1/{year % 100:02d}/{sequence.last_number:03d}"
+
+
 class ChemicalCoA(models.Model):
     batch = models.OneToOneField(
         "ChemicalBatch",
         on_delete=models.CASCADE,
         related_name="coa",
+    )
+    certificate_number = models.CharField(
+        max_length=50,
+        unique=True,
+        blank=True,
+        editable=False,
     )
     title = models.CharField(
         max_length=255,
@@ -6157,6 +6314,7 @@ class ChemicalCoA(models.Model):
         content = {
             "version": self.hash_version,
             "batch_id": self.batch_id or "",
+            "certificate_number": self.certificate_number or "",
             "sample_id": self.sample_id or "",
             "title": self.title or "",
             "chemical_name": self.chemical_name or "",
@@ -6237,9 +6395,10 @@ class ChemicalCoA(models.Model):
             return digest.hexdigest()
 
         return {
-            "schema": "chemical-coa/v1",
+            "schema": "chemical-coa/v2",
             "coa_id": self.pk,
             "batch_id": self.batch_id,
+            "certificate_number": self.certificate_number or "",
             "sample_id": self.sample_id or "",
             "title": self.title or "",
             "coa_header": self.coa_header or "",
@@ -6351,7 +6510,7 @@ class ChemicalCoA(models.Model):
                 )
 
             if result.value is not None:
-                value = str(result.value)
+                value = format_test_result_value(result.value)
             elif result.textual_result:
                 value = result.textual_result
             else:
@@ -6478,56 +6637,56 @@ class ChemicalCoA(models.Model):
                 or ""
             )
 
-        if force or not self.sampling_date:
-            if getattr(
-                request,
-                "analysis_started_at",
-                None,
-            ):
-                self.sampling_date = (
-                    request.analysis_started_at.date()
-                )
-            else:
-                self.sampling_date = (
-                    getattr(
-                        batch,
-                        "received_date",
-                        None,
-                    )
-                    or timezone.now().date()
-                )
-
         latest_checklist = None
 
         if hasattr(request, "checklists"):
             latest_checklist = (
                 request.checklists
-                .order_by("-created_at")
+                .order_by("-completed_at", "-created_at")
                 .first()
             )
 
-        if force or not self.analysis_date:
-            if latest_checklist:
-                self.analysis_date = (
-                    latest_checklist.created_at.date()
-                )
-            elif getattr(
-                request,
-                "completed_at",
-                None,
-            ):
-                self.analysis_date = (
-                    request.completed_at.date()
-                )
-            elif getattr(
-                request,
-                "analysis_started_at",
-                None,
-            ):
-                self.analysis_date = (
-                    request.analysis_started_at.date()
-                )
+        if force or not self.sampling_date:
+            checklist_ts = (
+                getattr(latest_checklist, "completed_at", None)
+                or getattr(latest_checklist, "created_at", None)
+                if latest_checklist
+                else None
+            )
+            if checklist_ts:
+                self.sampling_date = checklist_ts.date()
+            elif getattr(request, "analysis_started_at", None):
+                self.sampling_date = request.analysis_started_at.date()
             else:
+                self.sampling_date = (
+                    getattr(batch, "received_date", None)
+                    or self.delivery_date
+                    or timezone.now().date()
+                )
+            if self.delivery_date and self.sampling_date < self.delivery_date:
+                self.sampling_date = self.delivery_date
+
+        if force or not self.analysis_date:
+            latest_tested_at = (
+                batch.test_results.order_by("-tested_at")
+                .values_list("tested_at", flat=True)
+                .first()
+            )
+            if getattr(request, "completed_at", None):
+                self.analysis_date = request.completed_at.date()
+            elif latest_tested_at is not None:
+                self.analysis_date = latest_tested_at.date()
+            elif getattr(request, "analysis_started_at", None):
+                self.analysis_date = request.analysis_started_at.date()
+            elif latest_checklist:
+                checklist_ts = (
+                    getattr(latest_checklist, "completed_at", None)
+                    or getattr(latest_checklist, "created_at", None)
+                )
+                self.analysis_date = checklist_ts.date()
+            else:
+                self.analysis_date = self.sampling_date
+            if self.sampling_date and self.analysis_date < self.sampling_date:
                 self.analysis_date = self.sampling_date
 
         plant_name = (
@@ -6607,6 +6766,7 @@ class ChemicalCoA(models.Model):
         if batch.status not in (
             ChemicalBatch.Status.ANALYSED,
             ChemicalBatch.Status.APPROVED,
+            ChemicalBatch.Status.REJECTED,
             ChemicalBatch.Status.UTILIZED,
             ChemicalBatch.Status.RETURNED,
         ):
@@ -6696,6 +6856,8 @@ class ChemicalCoA(models.Model):
             raise ValidationError("Save the CoA before approving it.")
         type(self).objects.select_for_update().get(pk=self.pk)
         self.refresh_from_db()
+        from ca.services.policies import validate_chemist_cert_approver
+
         batch = self.batch
         require_ca_actor(
             approved_by,
@@ -6712,13 +6874,12 @@ class ChemicalCoA(models.Model):
         self.validate_generation_requirements()
 
         process = getattr(batch, "analysis_process", None) if batch else None
-        if process:
-            performing_ids = process.performing_analyst_ids
-            if approved_by.pk in performing_ids or process.qa_officer_id == approved_by.pk or process.approver_id == approved_by.pk:
-                raise ValidationError("CoA approval must be independent of the analyst and chemist batch reviewer.")
+        validate_chemist_cert_approver(approved_by, process, exc_class=ValidationError)
         if batch.status != ChemicalBatch.Status.APPROVED:
             raise ValidationError("The chemical batch must be approved before the CoA can be approved.")
 
+        if not self.certificate_number:
+            self.certificate_number = _next_chemical_coa_certificate_number()
         self.auto_populate()
         if not self.watermark:
             self.generate_watermark()
@@ -6726,7 +6887,7 @@ class ChemicalCoA(models.Model):
         self.remarks = self.generate_remarks()
         self.approved_by = approved_by
         self.approved_on = timezone.now()
-        self.hash_version = 5
+        self.hash_version = 6
         self.approved_payload = self.build_approved_payload(
             approved_by=approved_by,
             approved_on=self.approved_on,
@@ -6739,7 +6900,7 @@ class ChemicalCoA(models.Model):
                 update_fields=[
                     "chemical_name", "supplier_name", "quantity", "delivered_to",
                     "delivery_date", "delivery_note_number", "sampling_date",
-                    "analysis_date", "coa_header", "coa_footer", "watermark", "results_summary",
+                    "analysis_date", "certificate_number", "coa_header", "coa_footer", "watermark", "results_summary",
                     "remarks", "approved_by", "approved_on", "approved_payload",
                     "verified_hash", "hash_version", "updated_at",
                 ],
@@ -6909,12 +7070,15 @@ class ChemicalCoA(models.Model):
         return self.generate_watermark()
 
     def generate_watermark(self):
-        """Create a generated watermark asset without recursively saving the CoA."""
+        """Freeze a faded company-logo watermark without recursively saving the CoA."""
         if self.is_approved and not getattr(self, "_allow_approval_write", False):
             raise ValidationError("Approved CoA assets are immutable.")
-        image = create_celestial_watermark(
-            text=f"CONTROLLED LABORATORY DOCUMENT · {self.sample_id or self.pk or 'DRAFT'}"
-        )
+        company = CompanyInfo.get_solo()
+        image = create_logo_watermark(company.logo) if company and company.logo else None
+        if image is None:
+            image = create_celestial_watermark(
+                text=f"CONTROLLED LABORATORY DOCUMENT · {self.sample_id or self.pk or 'DRAFT'}"
+            )
         buffer = BytesIO()
         image.save(buffer, format="PNG", optimize=True)
         buffer.seek(0)
@@ -7011,6 +7175,7 @@ class ChemicalCoA(models.Model):
             "integrity": self.integrity_status,
         }
 
+    @transaction.atomic
     def save(
         self,
         *args,
@@ -7020,12 +7185,20 @@ class ChemicalCoA(models.Model):
         generate_assets=False,
         **kwargs,
     ):
+        if not self.certificate_number:
+            self.certificate_number = _next_chemical_coa_certificate_number(
+                self.date_of_report or timezone.now()
+            )
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = set(kwargs["update_fields"]) | {"certificate_number"}
+
         update_fields = kwargs.get(
             "update_fields"
         )
 
         protected_fields = {
                 "batch",
+                "certificate_number",
                 "title",
                 "coa_header",
                 "coa_footer",
@@ -7061,7 +7234,7 @@ class ChemicalCoA(models.Model):
             and persisted_approval["approved_by_id"]
             and persisted_approval["approved_on"]
         )
-        if self.is_approved and not getattr(self, "_allow_approval_write", False):
+        if self.is_approved and not was_approved and not getattr(self, "_allow_approval_write", False):
             raise ValidationError("Use the authorized CoA approval action to approve a certificate.")
         if was_approved and not getattr(self, "_allow_approval_write", False):
             allowed_asset_fields = {"watermark", "qr_code", "pdf_file", "pdf_sha256", "updated_at"}
@@ -7189,7 +7362,7 @@ class ChemicalOOSInvestigation(models.Model):
             return {}
         return {
             "result_id": result.pk,
-            "value": str(result.value) if result.value is not None else None,
+            "value": format_test_result_value(result.value) if result.value is not None else None,
             "textual_result": result.textual_result,
             "status": result.status,
             "analyst_id": result.analyst_id,
@@ -7513,18 +7686,20 @@ class ChemicalWorkflowAlert(models.Model):
         require_ca_actor(actor, plant_id=plant_id)
         if alert.alert_type == "ca_inspection_committee_receipt":
             if actor.pk != alert.recipient_id:
-                raise PermissionDenied("Only the appointed committee member who received this alert may acknowledge it.")
+                raise PermissionDenied("Action restricted: Only the designated committee recipient may acknowledge this alert.")
             from ca.services.inspection_committee import acknowledge_committee_presence
 
             acknowledge_committee_presence(alert=alert, user=actor, request=request)
         elif alert.alert_type == "ca_analysis_assignment":
             if not alert.analysis_request_id or not alert.analysis_request.is_assigned_analyst(actor):
-                raise PermissionDenied("Only an analyst assigned to this request may acknowledge it.")
+                from ca.services.policies import assigned_analyst_consult_message
+
+                raise PermissionDenied(assigned_analyst_consult_message(alert.analysis_request))
         elif alert.alert_type in {"ca_assignment_pending", "ca_assignment_escalation"}:
             if not alert.analysis_request_id or not alert.analysis_request.assigned_analysts.exists():
-                raise PermissionDenied("This assignment reminder remains active until an analyst is assigned.")
+                raise PermissionDenied("Action restricted: Assignment alerts remain active until an analyst is assigned.")
         elif actor.pk != alert.recipient_id and not actor.is_superuser:
-            raise PermissionDenied("Only the notification recipient may acknowledge this alert.")
+            raise PermissionDenied("Action restricted: Only the designated recipient may acknowledge this notification.")
         if alert.acknowledged_at is None:
             alert.acknowledged_at = timezone.now()
             alert.acknowledged_by = actor

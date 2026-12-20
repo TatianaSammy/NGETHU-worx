@@ -129,7 +129,7 @@
     <section class="inventory-panel inventory-panel--page" id="inventory-panel-stock" role="tabpanel" aria-labelledby="inventory-tab-stock" data-tab-panel="stock" {% if active_tab != 'stock' %}hidden{% endif %}>
         <div class="inventory-section-heading">
             <div><span class="inventory-section-kicker">Stock control</span><h2>Items, levels & expiry</h2><p>Available quantities use the stock ledger when present and the item quantity field otherwise.</p></div>
-            {% for model in models %}{% if model.model_name == "inventoryitem" %}<a class="inventory-button inventory-button--primary" href="{{ model.urls.create }}"><i class="fas fa-plus" aria-hidden="true"></i> Add inventory item</a>{% endif %}{% endfor %}
+            {% for model in models %}{% if model.model_name == "inventoryitem" and model.capabilities.create %}<a class="inventory-button inventory-button--primary" href="{{ model.urls.create }}"><i class="fas fa-plus" aria-hidden="true"></i> Add inventory item</a>{% endif %}{% endfor %}
         </div>
         <div class="inventory-metric-strip">
             <div><span>Item records</span><strong>{{ item_count|intcomma }}</strong></div>

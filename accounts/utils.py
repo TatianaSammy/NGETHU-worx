@@ -1,5 +1,5 @@
 from typing import Optional, List, Dict, Union
-from django.http import HttpResponse
+from django.http import HttpResponse, JsonResponse
 from django.utils.translation import gettext_lazy as _
 from django.db.models import Q, QuerySet
 from asgiref.sync import sync_to_async
@@ -192,12 +192,62 @@ def get_user_landing_url(user):
         fallback
     )
 
-def lockout_response(request, *args, **kwargs) -> HttpResponse:
+def axes_normalize_username(request, credentials=None) -> Optional[str]:
+    """Normalize attempted username for per-account Axes lockout tracking."""
+    raw = None
+    if isinstance(credentials, dict):
+        raw = credentials.get("username")
+    if not raw and request is not None:
+        post_data = getattr(request, "POST", None)
+        if post_data is not None:
+            raw = post_data.get("username")
+        if not raw:
+            drf_data = getattr(request, "data", None)
+            if isinstance(drf_data, dict):
+                raw = drf_data.get("username")
+    if raw is None:
+        return None
+    normalized = str(raw).strip().upper()
+    return normalized or None
 
-    return HttpResponse(
-        _('Account locked due to too many failed login attempts. Please try again later.'),
-        status=403
-    )
+
+def lockout_response(
+    request, original_response=None, credentials=None, *args, **kwargs
+) -> HttpResponse:
+    """Return an account-scoped 429 response for locked usernames."""
+    username = axes_normalize_username(request, credentials)
+    if username:
+        message = _(
+            f"Account '{username}' is temporarily locked due to too many failed "
+            "login attempts. Please try again later or contact an administrator."
+        )
+    else:
+        message = _(
+            "This user account is temporarily locked due to too many failed "
+            "login attempts. Please try again later."
+        )
+
+    is_ajax = False
+    if request is not None:
+        headers = getattr(request, "headers", {}) or {}
+        is_ajax = (
+            headers.get("X-Requested-With") == "XMLHttpRequest"
+            or "application/json" in headers.get("Accept", "")
+        )
+
+    if is_ajax:
+        return JsonResponse(
+            {
+                "success": False,
+                "error": str(message),
+                "severity": "error",
+                "code": "account_locked",
+                "locked_username": username,
+            },
+            status=429,
+        )
+
+    return HttpResponse(str(message), status=429)
 
 def get_user_contact(user_id: int) -> Optional[Dict[str, Union[int, str, bool]]]:
 

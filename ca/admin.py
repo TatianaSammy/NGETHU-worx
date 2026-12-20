@@ -2733,12 +2733,25 @@ class ChemicalAnalysisRequestAdminForm(forms.ModelForm):
             )
             invalid.extend(user for user in users if user.pk not in eligible_ids and user not in invalid)
 
+            from ca.analyst_eligibility import currently_rostered_chemical_analysts
+
+            rostered_ids = set(
+                currently_rostered_chemical_analysts(
+                    users,
+                    treatment_plant_id=batch.treatment_plant_id,
+                ).values_list("pk", flat=True)
+            )
+            invalid.extend(
+                user for user in users
+                if user.pk not in rostered_ids and user not in invalid
+            )
+
         if invalid:
             names = ", ".join(str(user) for user in invalid[:10])
 
             raise ValidationError(
-                f"The following users lack chemical-analysis permission "
-                f"or plant access: {names}"
+                f"The following users lack chemical-analysis permission, plant access, "
+                f"or an active Laboratory shift-roster assignment: {names}"
             )
 
         return users

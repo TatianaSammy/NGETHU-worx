@@ -571,7 +571,7 @@ input:focus-visible {
 }
 
 .forgot-password-dialog h2 {
-    margin: 0;
+    margin: 0 0 0.85rem;
     font-size: 1.15rem;
     color: var(--theme-text);
 }

@@ -31,21 +31,14 @@ class SidebarBuilder:
         self.registry = registry
 
     def _permission_signature(self, user):
-        if user.is_superuser:
+        from core.engine.super_user import SuperUserEngine
+
+        if SuperUserEngine.is_superuser(user):
             return "superuser"
 
-        groups = tuple(
-            user.groups.values_list("pk", flat=True)
-        )
-
-        permissions = tuple(
-            user.user_permissions.values_list(
-                "content_type_id",
-                "codename",
-            )
-        )
-
-        return hash((groups, permissions))
+        # Include effective group permissions so revocations and grants take
+        # effect immediately instead of leaving stale links in the cache.
+        return hash(tuple(sorted(user.get_all_permissions())))
 
     def _cache_key(self, request):
         user = request.user
@@ -147,7 +140,7 @@ class SidebarBuilder:
         if cached is not None:
             return cached
 
-        registry_sidebar = self.registry.sidebar(request)
+        registry_sidebar = self.registry.sidebar(request=request)
 
         groups = defaultdict(list)
 

@@ -143,7 +143,7 @@ class BDashboardView(WanjalaMixin, TemplateView):
                 return result
 
             if not self.check_permission("view"):
-                raise PermissionDenied
+                raise PermissionDenied("Access restricted: Insufficient privileges to access analytics data.")
 
             return self.dashboard_json_response()
 

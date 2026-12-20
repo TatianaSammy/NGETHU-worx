@@ -29,7 +29,7 @@ def send_shift_chemical_flow_report(
     recipients: list[str] | None = None,
 ):
     """Compile chemical flow readings for the active shift and email/notify Section Head."""
-    from .models_ops import ChemicalFlowLog
+    from .models import ChemicalFlowLog
 
     today = timezone.localdate()
     logs = list(
@@ -96,7 +96,7 @@ def send_weekly_optimization_reminder():
 @shared_task(name="wsp.check_equipment_calibration_alerts")
 def check_equipment_calibration_alerts():
     """Alert on QAC equipment failures, calibration due within 14 days, or low lab chemical stock."""
-    from .models_ops import WSPEquipmentStatus, WSPChemicalStock
+    from .models import WSPEquipmentStatus, WSPChemicalStock
 
     soon = timezone.localdate() + timedelta(days=14)
     qac_issues = WSPEquipmentStatus.objects.filter(qac_failure_flag=True).count()

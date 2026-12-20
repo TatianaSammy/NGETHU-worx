@@ -14,6 +14,7 @@
     --wsp-amber: #f59e0b;
     --wsp-red: #ef4444;
     --wsp-sidebar-w: 290px;
+    --wsp-sidebar-collapsed-w: 72px;
 }
 
 [data-theme="night"] {
@@ -41,25 +42,6 @@
     position: sticky;
     top: 0;
     z-index: 1030;
-}
-
-.wsp-sidebar-toggle {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 36px;
-    height: 36px;
-    border-radius: 10px;
-    border: 1px solid var(--wsp-border);
-    background: var(--wsp-surface-2);
-    color: var(--wsp-text);
-    cursor: pointer;
-    transition: all 0.2s ease;
-}
-
-.wsp-sidebar-toggle:hover {
-    border-color: var(--wsp-accent);
-    color: var(--wsp-accent);
 }
 
 .wsp-header-telemetry {
@@ -130,6 +112,7 @@
 
 /* Advanced Sidebar */
 .wsp-sidebar {
+    flex: 0 0 var(--wsp-sidebar-w);
     width: var(--wsp-sidebar-w);
     min-width: var(--wsp-sidebar-w);
     background: var(--wsp-surface);
@@ -141,14 +124,8 @@
     top: 60px;
     overflow-y: auto;
     padding: 0.85rem 0.65rem 1.5rem;
-    transition: margin-left 0.25s ease, opacity 0.2s ease;
+    transition: flex-basis 0.25s ease, width 0.25s ease, min-width 0.25s ease, padding 0.25s ease, opacity 0.2s ease;
     z-index: 1010;
-}
-
-body.wsp-sidebar-collapsed .wsp-sidebar {
-    margin-left: calc(-1 * var(--wsp-sidebar-w));
-    opacity: 0;
-    pointer-events: none;
 }
 
 .wsp-sidebar-search {
@@ -252,7 +229,7 @@ body.wsp-sidebar-collapsed .wsp-sidebar {
     min-width: 0;
     background: var(--wsp-bg);
     color: var(--wsp-text);
-    padding: 1rem 1.25rem 2.5rem;
+    padding: 0 1.25rem 2.5rem;
 }
 
 .wsp-card {
@@ -473,11 +450,196 @@ body.wsp-sidebar-collapsed .wsp-sidebar {
     min-height: 310px;
 }
 
+/* WSP owns this shell: the sidebar is a flex column beside the page and the
+   header remains in normal flow above both. Override shared fixed-sidebar
+   offsets so the page touches the header and sidebar without a second gutter. */
+body:has(.wsp-header-bar) > .layout {
+    display: flex !important;
+    align-items: stretch;
+    gap: 0 !important;
+    width: 100%;
+    height: calc(100dvh - 60px);
+    min-height: 0;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+body:has(.wsp-header-bar) .wsp-sidebar {
+    margin: 0 !important;
+}
+
+body:has(.wsp-header-bar) .content-wrapper {
+    flex: 1 1 0 !important;
+    width: auto !important;
+    min-width: 0;
+    height: 100% !important;
+    min-height: 0;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+}
+
+body:has(.wsp-header-bar) main.content {
+    flex: 1 1 auto;
+    width: 100% !important;
+    min-width: 0;
+    height: 100%;
+    min-height: 0;
+    max-height: none !important;
+    gap: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: auto !important;
+}
+
+body:has(.wsp-header-bar) .wsp-workspace {
+    width: 100%;
+    min-height: 100%;
+    margin: 0 !important;
+    padding: 0 0 2.5rem;
+}
+
 @media (max-width: 992px) {
-    .wsp-sidebar {
+    body:has(.wsp-header-bar) .wsp-sidebar {
         position: fixed;
-        left: 0;
-        top: 60px;
+        inset: 60px auto 0 0;
+        flex: 0 0 var(--wsp-sidebar-collapsed-w);
+        height: auto;
+        z-index: 1050;
         box-shadow: 0 12px 30px rgba(0, 0, 0, 0.3);
+    }
+
+    body:has(.wsp-header-bar) .content-wrapper {
+        width: calc(100% - var(--wsp-sidebar-collapsed-w)) !important;
+        margin-left: var(--wsp-sidebar-collapsed-w) !important;
+    }
+
+    body:has(.wsp-header-bar) .wsp-workspace {
+        width: 100%;
+    }
+
+    body:has(.wsp-header-bar) > .layout {
+        height: calc(100dvh - 60px);
+    }
+}
+
+/* The shared navigation pattern starts as an icon rail and opens on hover or
+   keyboard focus. The state is CSS-first so it is collapsed before JS runs. */
+body:not(.wsp-sidebar-expanded) .wsp-sidebar {
+    flex-basis: var(--wsp-sidebar-collapsed-w);
+    width: var(--wsp-sidebar-collapsed-w);
+    min-width: var(--wsp-sidebar-collapsed-w);
+    padding-inline: 0.4rem;
+}
+
+body.wsp-sidebar-expanded .wsp-sidebar {
+    flex-basis: var(--wsp-sidebar-w);
+    width: var(--wsp-sidebar-w);
+    min-width: var(--wsp-sidebar-w);
+    padding: 0.85rem 0.65rem 1.5rem;
+}
+
+body:not(.wsp-sidebar-expanded) .wsp-sidebar-search,
+body:not(.wsp-sidebar-expanded) .wsp-nav-group-label,
+body:not(.wsp-sidebar-expanded) .wsp-nav-btn > .wsp-nav-badge {
+    display: none;
+}
+
+body:not(.wsp-sidebar-expanded) .wsp-nav-btn {
+    justify-content: center;
+    padding-inline: 0;
+}
+
+body:not(.wsp-sidebar-expanded) .wsp-nav-btn-left {
+    justify-content: center;
+    gap: 0;
+}
+
+body:not(.wsp-sidebar-expanded) .wsp-nav-btn-left > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+body.wsp-sidebar-expanded .wsp-sidebar-search,
+body.wsp-sidebar-expanded .wsp-nav-group-label {
+    display: flex;
+}
+
+body.wsp-sidebar-expanded .wsp-nav-btn > .wsp-nav-badge {
+    display: inline-flex;
+}
+
+body.wsp-sidebar-expanded .wsp-nav-btn {
+    justify-content: space-between;
+    padding-inline: 0.68rem;
+}
+
+body.wsp-sidebar-expanded .wsp-nav-btn-left {
+    justify-content: flex-start;
+    gap: 0.5rem;
+}
+
+body.wsp-sidebar-expanded .wsp-nav-btn-left > span {
+    position: static;
+    width: auto;
+    height: auto;
+    padding: 0;
+    margin: 0;
+    overflow: visible;
+    clip: auto;
+    white-space: normal;
+}
+
+@media (max-width: 992px) {
+    body.wsp-sidebar-expanded .wsp-sidebar {
+        width: min(var(--wsp-sidebar-w), calc(100vw - 20px));
+        min-width: min(var(--wsp-sidebar-w), calc(100vw - 20px));
+    }
+}
+
+@media (min-width: 1440px) {
+    body:not(.wsp-sidebar-expanded) .wsp-sidebar {
+        flex-basis: var(--wsp-sidebar-w);
+        width: var(--wsp-sidebar-w);
+        min-width: var(--wsp-sidebar-w);
+        padding: 0.85rem 0.65rem 1.5rem;
+    }
+
+    body:not(.wsp-sidebar-expanded) .wsp-sidebar-search,
+    body:not(.wsp-sidebar-expanded) .wsp-nav-group-label {
+        display: flex;
+    }
+
+    body:not(.wsp-sidebar-expanded) .wsp-nav-btn > .wsp-nav-badge {
+        display: inline-flex;
+    }
+
+    body:not(.wsp-sidebar-expanded) .wsp-nav-btn {
+        justify-content: space-between;
+        padding-inline: 0.68rem;
+    }
+
+    body:not(.wsp-sidebar-expanded) .wsp-nav-btn-left {
+        justify-content: flex-start;
+        gap: 0.5rem;
+    }
+
+    body:not(.wsp-sidebar-expanded) .wsp-nav-btn-left > span {
+        position: static;
+        width: auto;
+        height: auto;
+        padding: 0;
+        margin: 0;
+        overflow: visible;
+        clip: auto;
+        white-space: normal;
     }
 }

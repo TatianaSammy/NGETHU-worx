@@ -386,7 +386,7 @@ html.theme-dark .ca-my-work {
 
 .my-work-card {
     display: grid;
-    grid-template-columns: 36px minmax(0, 1fr) 200px;
+    grid-template-columns: 36px minmax(0, 1fr) 272px;
     gap: 12px;
     min-width: 0;
     padding: 11px 14px 11px 10px;
@@ -652,11 +652,14 @@ html.theme-dark .ca-my-work {
 }
 
 .my-work-execute strong {
+    display: -webkit-box;
     overflow: hidden;
-    font-size: .66rem;
+    font-size: .68rem;
     font-weight: 750;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    line-height: 1.24;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
 }
 
 .my-work-execute small {

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+import secrets
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
+from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 
 from ca.models import (
@@ -164,8 +166,11 @@ def notify_unassigned_analysis_request(analysis_request):
     now = timezone.now()
     dedupe_key = f"assignment-pending:{analysis_request.pk}"
     message = (
-        f"Assign an analyst to {batch.chemical.name} batch {batch.batch_number}."
-        if batch.chemical_id else f"Assign an analyst to batch {batch.batch_number}."
+        f"Assign an eligible Laboratory analyst rostered on the active Shift Control shift "
+        f"to {batch.chemical.name} batch {batch.batch_number}."
+        if batch.chemical_id else
+        f"Assign an eligible Laboratory analyst rostered on the active Shift Control shift "
+        f"to batch {batch.batch_number}."
     )
     changed = []
     reopened = []
@@ -243,21 +248,16 @@ def notify_unassigned_analysis_request(analysis_request):
     return changed
 
 
-def clear_assignment_notifications(analysis_request):
-    """Clear assignment prompts and escalations after an analyst is assigned."""
-    if not getattr(analysis_request, "pk", None):
-        return 0
-    if not analysis_request.assigned_analysts.exists():
-        return 0
-    alerts = list(ChemicalWorkflowAlert.objects.filter(
-        analysis_request=analysis_request,
-        alert_type__in=("ca_analysis_assignment", "ca_assignment_pending", "ca_assignment_escalation"),
-        acknowledged_at__isnull=True,
-    ).only("pk", "recipient_id"))
+def close_workflow_alerts(queryset):
+    """Close matching workflow alerts, stop voice repeats, and update live inboxes."""
+    alerts = list(
+        queryset.filter(acknowledged_at__isnull=True)
+        .values_list("pk", "recipient_id")
+    )
     if not alerts:
         return 0
     now = timezone.now()
-    ids = [item.pk for item in alerts]
+    ids = [alert_id for alert_id, _recipient_id in alerts]
     ChemicalWorkflowAlert.objects.filter(pk__in=ids).update(acknowledged_at=now)
     try:
         from alerts.models import VoiceAlert
@@ -276,20 +276,372 @@ def clear_assignment_notifications(analysis_request):
             layer = get_channel_layer()
             if not layer:
                 return
-            for item in alerts:
+            for alert_id, recipient_id in alerts:
                 async_to_sync(layer.group_send)(
-                    f"user_{item.recipient_id}_alerts",
+                    f"user_{recipient_id}_alerts",
                     {
                         "type": "alert_acknowledged",
-                        "id": f"ca_workflow_alert_{item.pk}",
+                        "id": f"ca_workflow_alert_{alert_id}",
                         "timestamp": now.isoformat(),
                     },
                 )
         except Exception:
-            logger.exception("Could not broadcast cleared CA assignment alerts")
+            logger.exception("Could not broadcast cleared CA workflow alerts")
 
     transaction.on_commit(broadcast_cleared)
     return len(alerts)
+
+
+def clear_assignment_notifications(analysis_request):
+    """Clear unassigned-request prompts and escalations after an analyst is assigned."""
+    if not getattr(analysis_request, "pk", None):
+        return 0
+    if not analysis_request.assigned_analysts.exists():
+        return 0
+    return close_workflow_alerts(ChemicalWorkflowAlert.objects.filter(
+        analysis_request=analysis_request,
+        alert_type__in=("ca_assignment_pending", "ca_assignment_escalation"),
+    ))
+
+
+def _resolve_shift_and_date_for_analyst(*, analyst, plant_id, now=None):
+    """Resolve the treatment-plant-scoped (Shift, roster_date) for an assignment."""
+    from sc.models import Shift, ShiftAssignment
+    from weeklytasks.models import DailyTaskAssignment
+
+    local_now = timezone.localtime(now or timezone.now())
+    today = local_now.date()
+    current_time = local_now.time()
+
+    active_shift = Shift.get_shift_for_time(local_now, treatment_plant=plant_id)
+    active_date = None
+    if active_shift is not None:
+        active_date = (
+            today - timedelta(days=1)
+            if active_shift.extends_past_midnight and current_time < active_shift.end_time
+            else today
+        )
+        if ShiftAssignment.objects.filter(
+            staff_id=analyst.pk,
+            shift_id=active_shift.pk,
+            date=active_date,
+            is_deleted=False,
+            shift__is_deleted=False,
+            shift__treatment_plant_id=plant_id,
+        ).exclude(attendance_status=ShiftAssignment.ATTENDANCE_ABSENT).exists():
+            return active_shift, active_date
+
+    yesterday = today - timedelta(days=1)
+    for candidate in (
+        ShiftAssignment.objects.filter(
+            staff_id=analyst.pk,
+            date=yesterday,
+            is_deleted=False,
+            shift__is_deleted=False,
+            shift__treatment_plant_id=plant_id,
+        )
+        .exclude(attendance_status=ShiftAssignment.ATTENDANCE_ABSENT)
+        .select_related("shift")
+    ):
+        if candidate.shift.extends_past_midnight and current_time < candidate.shift.end_time:
+            return candidate.shift, candidate.date
+
+    today_assignment = (
+        ShiftAssignment.objects.filter(
+            staff_id=analyst.pk,
+            date=today,
+            is_deleted=False,
+            shift__is_deleted=False,
+            shift__treatment_plant_id=plant_id,
+        )
+        .exclude(attendance_status=ShiftAssignment.ATTENDANCE_ABSENT)
+        .select_related("shift")
+        .order_by("shift__start_time", "pk")
+        .first()
+    )
+    if today_assignment is not None:
+        return today_assignment.shift, today_assignment.date
+
+    if active_shift is not None:
+        return active_shift, active_date
+
+    daily_task = (
+        DailyTaskAssignment.objects.filter(
+            user_id=analyst.pk,
+            date=today,
+            task__treatment_plant_id=plant_id,
+            shift__isnull=False,
+            shift__is_deleted=False,
+            shift__treatment_plant_id=plant_id,
+        )
+        .select_related("shift")
+        .first()
+    )
+    if daily_task is not None:
+        return daily_task.shift, daily_task.date
+
+    return None, None
+
+
+def _scheduled_section_users_for_shift(*, plant_id, section_id, shift, shift_date, now):
+    """Return active users scheduled in section_id on shift & shift_date for plant_id."""
+    from sc.models import AnnualLeave, ShiftAssignment, ShiftSupervisor
+
+    if not (plant_id and section_id and shift and shift_date):
+        return []
+
+    User = get_user_model()
+    unavailable_ids = set(
+        AnnualLeave.objects.filter(
+            treatment_plant_id=plant_id,
+            status__in=AnnualLeave.UNAVAILABLE_STATUSES,
+            start_date__lte=shift_date,
+            end_date__gte=shift_date,
+        ).values_list("staff_id", flat=True)
+    )
+    recipient_ids = set(
+        ShiftAssignment.objects.filter(
+            shift_id=shift.pk,
+            date=shift_date,
+            is_deleted=False,
+            shift__is_deleted=False,
+            shift__treatment_plant_id=plant_id,
+            staff__is_active=True,
+            staff__assigned_treatment_plant_id=plant_id,
+            staff__section_id=section_id,
+        )
+        .exclude(attendance_status=ShiftAssignment.ATTENDANCE_ABSENT)
+        .exclude(staff_id__in=unavailable_ids)
+        .values_list("staff_id", flat=True)
+    )
+    recipient_ids.update(
+        ShiftAssignment.objects.filter(
+            shift_id=shift.pk,
+            date=shift_date,
+            is_deleted=False,
+            shift__is_deleted=False,
+            shift__treatment_plant_id=plant_id,
+            staff__section_id=section_id,
+            temp_supervisor__is_active=True,
+            temp_supervisor__assigned_treatment_plant_id=plant_id,
+            temp_supervisor__section_id=section_id,
+            temp_supervisor_start__lte=now,
+            temp_supervisor_end__gte=now,
+        )
+        .exclude(temp_supervisor_id__in=unavailable_ids)
+        .values_list("temp_supervisor_id", flat=True)
+    )
+    designated_sup = ShiftSupervisor.get_active_supervisor(
+        treatment_plant_id=plant_id,
+        section_id=section_id,
+        shift_id=shift.pk,
+        assignment_date=shift_date,
+    )
+    if (
+        designated_sup is not None
+        and designated_sup.is_active
+        and designated_sup.assigned_treatment_plant_id == plant_id
+        and designated_sup.section_id == section_id
+        and designated_sup.pk not in unavailable_ids
+    ):
+        recipient_ids.add(designated_sup.pk)
+    if not recipient_ids:
+        return []
+    return list(
+        User.objects.filter(
+            pk__in=recipient_ids,
+            is_active=True,
+            assigned_treatment_plant_id=plant_id,
+            section_id=section_id,
+        ).order_by("pk")
+    )
+
+
+def analyst_target_url_for_request(analysis_request, *, user=None):
+    """Return the active workflow destination for an assigned/reassigned analyst."""
+    if not getattr(analysis_request, "pk", None):
+        return "/ca/"
+    batch = getattr(analysis_request, "batch", None)
+    if not batch:
+        return reverse("ca:request-detail", kwargs={"pk": analysis_request.pk})
+
+    process = ChemicalAnalysisProcess.objects.filter(analysis_request=analysis_request).first()
+    if process is None:
+        process = ChemicalAnalysisProcess.objects.filter(batch_id=batch.pk).first()
+    if process is not None:
+        preferred_order = {
+            "checklist": 0,
+            "start_analysis": 1,
+            "record_result": 2,
+            "retest": 3,
+            "retest_result": 4,
+            "retest_input": 5,
+            "complete_retest": 6,
+        }
+        active_tasks = [
+            task
+            for task in process.task_set.filter(status__in=("NEW", "ASSIGNED", "STARTED"))
+            if getattr(getattr(task, "flow_task", None), "name", "") in preferred_order
+        ]
+        active_tasks.sort(key=lambda t: (preferred_order[t.flow_task.name], t.pk))
+        for task in active_tasks:
+            node = task.flow_task
+            node_name = node.name
+            if node_name in {"checklist", "start_analysis", "record_result"}:
+                return reverse(
+                    "ca:batch-workflow-action",
+                    kwargs={"pk": batch.pk, "node_name": node_name},
+                )
+            try:
+                if user is not None and task.owner_id == user.pk and node.can_execute(user, task):
+                    return reverse(
+                        f"ca:chemicalanalysis:{node_name}:execute",
+                        args=[process.pk, task.pk],
+                    )
+                return reverse(
+                    "ca:batch-task-claim",
+                    kwargs={"pk": batch.pk, "task_pk": task.pk},
+                )
+            except (AttributeError, NoReverseMatch, PermissionError, TypeError):
+                continue
+
+        from ca.workflow_ui import next_stage_key
+
+        return f"{reverse('ca:batch-detail', kwargs={'pk': batch.pk})}?stage={next_stage_key(process)}"
+
+    return f"{reverse('ca:batch-detail', kwargs={'pk': batch.pk})}?stage=analysis"
+
+
+@transaction.atomic
+def notify_analyst_assignment(analysis_request, *, now=None):
+    """Create persistent assignment notifications visible to scheduled shift/section peers.
+
+    Recipients include every assigned analyst (plant-scoped) and all active users
+    scheduled on the resolved shift in the analyst's section at the batch's
+    treatment plant. Only an assigned/reassigned analyst may open or acknowledge
+    the alert.
+    """
+    if not getattr(analysis_request, "pk", None) or not getattr(analysis_request, "batch_id", None):
+        return []
+    if analysis_request.status in {
+        ChemicalAnalysisRequest.Status.COMPLETED,
+        ChemicalAnalysisRequest.Status.CANCELLED,
+    }:
+        return []
+
+    batch = analysis_request.batch
+    plant_id = getattr(batch, "treatment_plant_id", None)
+    if not plant_id:
+        return []
+
+    from ca.analyst_eligibility import laboratory_section_for_plant
+    from core.plant_section_scope import section_belongs_to_plant
+
+    assigned_analysts = [
+        analyst
+        for analyst in analysis_request.assigned_analysts.select_related("section").filter(is_active=True)
+        if analyst.is_superuser or getattr(analyst, "assigned_treatment_plant_id", None) == plant_id
+    ]
+    if not assigned_analysts:
+        return []
+
+    # Close any open assignment notifications from earlier assignment/reassignment rounds.
+    close_workflow_alerts(
+        ChemicalWorkflowAlert.objects.filter(
+            analysis_request=analysis_request,
+            alert_type="ca_analysis_assignment",
+            acknowledged_at__isnull=True,
+        )
+    )
+
+    local_now = timezone.localtime(now or timezone.now())
+    recipients_by_id = {}
+    section_shift_labels = []
+    seen_labels = set()
+    fallback_lab_section = laboratory_section_for_plant(plant_id)
+
+    for analyst in assigned_analysts:
+        recipients_by_id[analyst.pk] = analyst
+        section = analyst.section if (
+            analyst.section_id
+            and analyst.section.is_active
+            and section_belongs_to_plant(analyst.section, plant_id)
+        ) else fallback_lab_section
+        section_id = getattr(section, "pk", None)
+        shift, shift_date = _resolve_shift_and_date_for_analyst(
+            analyst=analyst,
+            plant_id=plant_id,
+            now=local_now,
+        )
+        if section_id and shift is not None and shift_date is not None:
+            label = f"{section.name} · {shift.name}"
+            if label not in seen_labels:
+                seen_labels.add(label)
+                section_shift_labels.append(label)
+            for peer in _scheduled_section_users_for_shift(
+                plant_id=plant_id,
+                section_id=section_id,
+                shift=shift,
+                shift_date=shift_date,
+                now=local_now,
+            ):
+                recipients_by_id[peer.pk] = peer
+        elif section is not None and section.name not in seen_labels:
+            seen_labels.add(section.name)
+            section_shift_labels.append(section.name)
+
+    if not recipients_by_id:
+        return []
+
+    analyst_names = ", ".join(
+        analyst.get_full_name().strip() or analyst.get_username()
+        for analyst in assigned_analysts
+    )
+    chemical_name = batch.chemical.name if batch.chemical_id else "Chemical"
+    batch_ref = batch.sample_id or batch.batch_number or str(batch.pk)
+    scope_label = "; ".join(section_shift_labels) if section_shift_labels else str(batch.treatment_plant)
+    round_token = f"{timezone.now().strftime('%Y%m%d%H%M%S%f')}-{secrets.token_hex(3)}"
+    dedupe_key = f"analysis-assignment:{analysis_request.pk}:{round_token}"
+    title = f"Analyst assigned ({analyst_names}) · {batch_ref}"
+    message = (
+        f"{analyst_names} assigned to {chemical_name} batch {batch.batch_number} "
+        f"({scope_label} · {batch.treatment_plant}). Only the assigned analyst can open this notification."
+    )
+
+    created = []
+    for recipient in recipients_by_id.values():
+        alert = ChemicalWorkflowAlert.objects.create(
+            recipient=recipient,
+            batch=batch,
+            analysis_request=analysis_request,
+            alert_type="ca_analysis_assignment",
+            title=title[:180],
+            message=message,
+            url="",
+            severity="high",
+            dedupe_key=dedupe_key,
+        )
+        open_url = reverse("ca:workflow-alert-open", kwargs={"pk": alert.pk})
+        ChemicalWorkflowAlert.objects.filter(pk=alert.pk).update(url=open_url)
+        alert.url = open_url
+        created.append(alert)
+
+    if created:
+        try:
+            from ca.signals import broadcast_dashboard_event
+
+            transaction.on_commit(lambda: broadcast_dashboard_event(
+                "chemical_workflow_alert",
+                {
+                    "alert_ids": [item.pk for item in created],
+                    "batch_id": batch.pk,
+                    "alert_type": "ca_analysis_assignment",
+                    "plant_id": plant_id,
+                },
+            ))
+        except Exception:
+            logger.exception("Could not broadcast CA analyst assignment notification")
+    return created
 
 
 def escalate_due_chemical_workflows(*, now=None):
@@ -341,8 +693,9 @@ def escalate_due_chemical_workflows(*, now=None):
                 alert_type="ca_assignment_escalation",
                 title="Chemical analysis has no assigned analyst",
                 message=(
-                    f"No eligible analyst was available for {batch.chemical.name} "
-                    f"batch {batch.batch_number}. Assign an eligible analyst at this plant."
+                    f"No eligible owner of the Water Treatment Chemical Analysis weekly task "
+                    f"was rostered and available on the active shift for {batch.chemical.name} "
+                    f"batch {batch.batch_number}. Assign a currently rostered Laboratory analyst."
                 ),
                 url=f"/ca/requests/{request.pk}/assign-analyst/",
                 severity="high",
