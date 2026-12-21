@@ -54,6 +54,15 @@ html[data-theme="dusk"] .ca-workflow-tab--current,html[data-theme="inferno"] .ca
 @media(max-width:900px){.ca-workflow-facts{grid-template-columns:repeat(2,minmax(0,1fr))}.ca-workflow-tab{flex-basis:125px}.ca-workflow-stage__heading{align-items:flex-start}}
 @media(prefers-reduced-motion:reduce){.ca-batch-workbench *{scroll-behavior:auto!important;transition:none!important}}
 
+.ca-workflow-primary-action{position:relative;isolation:isolate;overflow:hidden;border-color:#79e2e3;background:linear-gradient(112deg,#075985 0%,#087d98 36%,#087f79 68%,#075985 100%);background-size:190% 190%;box-shadow:0 8px 22px #057f9630,0 0 0 1px #ffffff14 inset;animation:ca-workflow-action-aurora 9s ease-in-out infinite}
+.ca-workflow-primary-action>span,.ca-workflow-primary-action>i{position:relative;z-index:1}
+.ca-workflow-primary-action::before{position:absolute;z-index:0;inset:-65% auto -65% -45%;width:34%;background:linear-gradient(90deg,transparent,#d8ffff50,transparent);content:"";transform:translateX(-180%) rotate(18deg);animation:ca-workflow-action-glide 7s ease-in-out infinite}
+.ca-workflow-primary-action:hover{border-color:#c3ffff;background-position:100% 50%;box-shadow:0 12px 28px #057f9640,0 0 22px #57e5dc35;filter:brightness(1.08);transform:translateY(-2px)}
+.ca-workflow-primary-action:focus-visible{outline:3px solid #53d9e6;outline-offset:3px}
+@keyframes ca-workflow-action-aurora{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+@keyframes ca-workflow-action-glide{0%,68%,100%{transform:translateX(-180%) rotate(18deg);opacity:0}76%{opacity:.8}94%{transform:translateX(480%) rotate(18deg);opacity:0}}
+@media(prefers-reduced-motion:reduce){.ca-workflow-primary-action{animation:none;background-position:50% 50%}.ca-workflow-primary-action::before{animation:none;display:none}}
+
 .ca-inspection-outcome{width:min(580px,calc(100vw - 2rem));max-width:none;margin:auto;padding:2rem;border:1px solid var(--theme-border,#dce5ec);border-radius:22px;background:var(--theme-surface,#fff);box-shadow:0 28px 90px #06172845;color:var(--theme-text,#1f2d3a)}
 .ca-inspection-outcome::backdrop{background:#071522a8;backdrop-filter:blur(5px)}
 .ca-inspection-outcome__mark{display:grid;place-items:center;width:3.25rem;height:3.25rem;margin-bottom:1.15rem;border:1px solid #bce7d7;border-radius:16px;background:#e9f8f1;color:#07805d;font-size:1.25rem}

@@ -597,12 +597,12 @@ class ChemicalWorkflowTaskView(
         ):
             return (
                 f"{reverse('ca:batch-detail', kwargs={'pk': process.batch_id})}"
-                "?stage=analysis&analysis_complete=1"
+                "?stage=quality&analysis_complete=1"
             )
         if task_name == "checklist" and process.status == ChemicalAnalysisProcess.WorkflowStatus.ANALYSIS:
-            return reverse(
-                "ca:batch-workflow-action",
-                kwargs={"pk": process.batch_id, "node_name": "record_result"},
+            return (
+                f"{reverse('ca:batch-detail', kwargs={'pk': process.batch_id})}"
+                "?stage=analysis"
             )
         return self.get_success_url()
 
