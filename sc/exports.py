@@ -386,8 +386,8 @@ def _export_ui_roster_pdf(blocks, filename, month_label, scope_description, tota
     cell_style = ParagraphStyle("UIRosterCell", parent=styles["BodyText"], fontSize=6.4, leading=7.5, spaceAfter=0)
     header_style = ParagraphStyle("UIRosterHeader", parent=cell_style, alignment=TA_CENTER, fontName="Helvetica-Bold", fontSize=6.2, leading=7, textColor=colors.white)
     body_widths = [32, 35, 42, 47, 47, 36, 40]
-    scale = available_width / sum(body_widths)
-    widths = [value * mm * scale for value in body_widths]
+    width_weight = sum(body_widths)
+    widths = [available_width * value / width_weight for value in body_widths]
     story = []
 
     logo = ""
