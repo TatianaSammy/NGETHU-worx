@@ -14,7 +14,7 @@
 
 {% block content %}
 <main class="ca-batch-command" data-register-user="{{ request.user.pk }}" data-export-base="{% url 'ca:batch-register-export' %}">
-    <nav class="ca-batch-dashboard-tabs" aria-label="Chemical batch dashboard sections">
+    <nav id="ca-dashboard-tabs" class="ca-batch-dashboard-tabs" data-ca-toggle-bar aria-label="Chemical batch dashboard sections">
         {% if can_view_batches %}
         <a id="batch-register-tab" class="ca-batch-dashboard-tab{% if active_tab == 'register' %} is-active{% endif %}"
            href="?tab=register{% if plant_context.plant_id %}&{{ plant_context.query_param }}={{ plant_context.plant_id }}{% endif %}"
@@ -39,7 +39,7 @@
     {% elif can_view_batches %}
     <section id="batch-register-panel" class="batch-console" aria-label="Chemical batch register">
 
-        <form class="batch-filters" method="get" data-register-filter-form>
+        <form id="ca-batch-filter-bar" class="batch-filters" data-ca-toggle-bar method="get" data-register-filter-form>
             <input type="hidden" name="tab" value="register">
             {% if plant_context.plant_id %}<input type="hidden" name="{{ plant_context.query_param }}" value="{{ plant_context.plant_id }}">{% endif %}
             <div class="batch-filters__primary">
@@ -84,7 +84,7 @@
             </details>
         </form>
 
-        <div class="batch-register__toolbar">
+        <div id="ca-batch-register-toolbar" class="batch-register__toolbar" data-ca-toggle-bar>
             <div class="batch-register__result-count">
                 <strong>{{ register_total }}</strong> batch{{ register_total|pluralize }}
                 {% if plant_context.is_superuser and plant_context.available_plants %}

@@ -15,7 +15,8 @@
     backdrop-filter: blur(12px);
 }
 
-#ca-context-topbar[hidden] {
+#ca-context-topbar[hidden],
+[data-ca-toggle-bar][hidden] {
     display: none !important;
 }
 

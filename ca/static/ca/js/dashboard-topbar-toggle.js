@@ -5,18 +5,24 @@
         const toggle = document.getElementById("ca-filter-toggle");
         const topbar = document.getElementById("ca-context-topbar");
         if (!toggle || !topbar) return;
+        const dashboardBars = Array.from(document.querySelectorAll("[data-ca-toggle-bar]"));
+        const storageKey = "ca-dashboard-bars-expanded";
 
         const setExpanded = (expanded) => {
             topbar.hidden = !expanded;
+            dashboardBars.forEach((bar) => {
+                bar.hidden = !expanded;
+            });
             toggle.setAttribute("aria-expanded", String(expanded));
-            toggle.setAttribute("aria-label", expanded ? "Hide Chemical Analysis top bar" : "Show Chemical Analysis top bar");
-            toggle.title = expanded ? "Hide Chemical Analysis top bar" : "Show Chemical Analysis top bar";
+            toggle.setAttribute("aria-label", expanded ? "Hide Chemical Analysis dashboard bars" : "Show Chemical Analysis dashboard bars");
+            toggle.title = expanded ? "Hide Chemical Analysis dashboard bars" : "Show Chemical Analysis dashboard bars";
             const icon = toggle.querySelector("i");
             if (icon) icon.className = expanded ? "fas fa-minus" : "fas fa-plus";
         };
 
         try {
-            setExpanded(window.sessionStorage.getItem("ca-context-topbar-expanded") !== "false");
+            const storedState = window.sessionStorage.getItem(storageKey) ?? window.sessionStorage.getItem("ca-context-topbar-expanded");
+            setExpanded(storedState !== "false");
         } catch (error) {
             setExpanded(true);
         }
@@ -25,7 +31,7 @@
             const expanded = toggle.getAttribute("aria-expanded") !== "true";
             setExpanded(expanded);
             try {
-                window.sessionStorage.setItem("ca-context-topbar-expanded", String(expanded));
+                window.sessionStorage.setItem(storageKey, String(expanded));
             } catch (error) {
                 // Browser storage is optional.
             }

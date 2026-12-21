@@ -52,9 +52,9 @@
         {% elif request.resolver_match.url_name == "dashboard" and header_app_label == "Weekly Tasks" %}
         <button type="button" class="header-filter-toggle" id="weekly-filter-toggle" aria-label="Hide roster header" aria-expanded="true" aria-controls="sc-assignment-header" title="Hide roster header"><i class="fas fa-minus" aria-hidden="true"></i></button>
         {% elif request.resolver_match.app_name == "ca" and request.resolver_match.url_name == "dashboard" %}
-        <button type="button" class="header-filter-toggle" id="ca-filter-toggle" aria-label="Hide Chemical Analysis top bar" aria-expanded="true" aria-controls="ca-context-topbar" title="Hide Chemical Analysis top bar"><i class="fas fa-minus" aria-hidden="true"></i></button>
+        <button type="button" class="header-filter-toggle" id="ca-filter-toggle" aria-label="Hide Chemical Analysis dashboard bars" aria-expanded="true" aria-controls="ca-context-topbar ca-dashboard-tabs ca-batch-filter-bar ca-batch-register-toolbar" title="Hide Chemical Analysis dashboard bars"><i class="fas fa-minus" aria-hidden="true"></i></button>
         {% elif request.resolver_match.app_name == "ca" and request.resolver_match.url_name == "dashboard-view" %}
-        <button type="button" class="header-filter-toggle" id="ca-filter-toggle" aria-label="Hide Chemical Analysis top bar" aria-expanded="true" aria-controls="ca-context-topbar" title="Hide Chemical Analysis top bar"><i class="fas fa-minus" aria-hidden="true"></i></button>
+        <button type="button" class="header-filter-toggle" id="ca-filter-toggle" aria-label="Hide Chemical Analysis dashboard bars" aria-expanded="true" aria-controls="ca-context-topbar ca-dashboard-tabs ca-batch-filter-bar ca-batch-register-toolbar" title="Hide Chemical Analysis dashboard bars"><i class="fas fa-minus" aria-hidden="true"></i></button>
         {% endif %}
 
     </div>
