@@ -522,7 +522,16 @@ class ChemicalWorkflowTaskView(
                 self.after_save(form=form, result=result)
                 keep_task_open = self.keep_task_open(result)
                 if not keep_task_open:
-                    self.get_activation().execute()
+                    activation = self.get_activation()
+                    # Domain actions can update the workflow process through a
+                    # separately locked model instance. Viewflow may retain a
+                    # different process instance on the activation, so refresh
+                    # it before advancing the task. Otherwise activation.execute()
+                    # can try to save a stale status and trip the process
+                    # transition guard after a valid disposition was recorded.
+                    if activation.process is not None:
+                        activation.process.refresh_from_db()
+                    activation.execute()
                     from .services.workflow_enhancements import record_workflow_event
 
                     process.refresh_from_db()
