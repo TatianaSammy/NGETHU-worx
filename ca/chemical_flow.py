@@ -590,6 +590,11 @@ class ChemicalWorkflowTaskView(
                 f"{reverse('ca:batch-detail', kwargs={'pk': process.batch_id})}"
                 "?stage=analysis&analysis_complete=1"
             )
+        if task_name == "checklist" and process.status == ChemicalAnalysisProcess.WorkflowStatus.ANALYSIS:
+            return reverse(
+                "ca:batch-workflow-action",
+                kwargs={"pk": process.batch_id, "node_name": "record_result"},
+            )
         return self.get_success_url()
 
     def get_success_url(self):
@@ -1384,8 +1389,15 @@ class ChecklistTaskView(ChemicalWorkflowTaskView):
             checklist_id=checklist.pk,
             completed_by_id=self.request.user.pk,
             completed_at=checklist.completed_at.isoformat() if checklist.completed_at else timezone.now().isoformat(),
-            next_action="start_analysis_from_batch",
+            next_action="open_ordered_analysis_workbench",
         )
+
+        # The checklist is the analyst's final readiness confirmation. Start
+        # analysis in this same submission so the flow advances directly to
+        # the first standardization or assay tab without another confirmation.
+        if process.is_authorized_analyst(self.request.user):
+            process.move_to_analysis(performed_by=self.request.user)
+            process.mark_analysis_started(performed_by=self.request.user)
 
         return checklist
 
@@ -3831,10 +3843,24 @@ class RejectAnalysisTaskView(ChemicalWorkflowTaskView):
 class ConfirmWorkflowActionTaskView(ChemicalWorkflowTaskView):
     form_class = ConfirmActionForm
 
+    def disposition_return_allowed(self):
+        coa = ChemicalCoA.objects.filter(batch=self.get_batch()).first()
+        return bool(coa and coa.has_failed_results)
+
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
-        kwargs.update(user=self.request.user, batch=self.get_batch(), process=self.get_process())
+        kwargs.update(
+            user=self.request.user,
+            batch=self.get_batch(),
+            process=self.get_process(),
+            allow_return=self.disposition_return_allowed(),
+        )
         return kwargs
+
+    def get_context_data(self, *, form, **extra):
+        context = super().get_context_data(form=form, **extra)
+        context["disposition_return_allowed"] = self.disposition_return_allowed()
+        return context
 
     def save_form(self, form):
         process = self.get_process()
@@ -3847,6 +3873,8 @@ class ConfirmWorkflowActionTaskView(ChemicalWorkflowTaskView):
         action = str(form.cleaned_data.get("action", "")).upper()
         if action not in {"UTILIZE", "RETURN"}:
             raise ValidationError("Invalid batch disposition.")
+        if action == "RETURN" and not coa.has_failed_results:
+            raise ValidationError("Supplier return is disabled because this batch meets its chemical specifications.")
         self.require_permission({"UTILIZE": "ca.utilize_chemical_batch", "RETURN": "ca.return_chemical_batch"}[action])
         self.set_task_data(
             action=action,
@@ -3915,6 +3943,12 @@ class ReturnChemicalBatchTaskView(ChemicalWorkflowTaskView):
         batch = self.get_batch()
         if batch.status not in {ChemicalBatch.Status.APPROVED, ChemicalBatch.Status.REJECTED}:
             raise ValidationError("The chemical batch cannot currently be returned.")
+        coa = ChemicalCoA.objects.filter(batch=batch).first()
+        if (
+            process.status == ChemicalAnalysisProcess.WorkflowStatus.APPROVED
+            and (coa is None or not coa.has_failed_results)
+        ):
+            raise ValidationError("Supplier return is disabled because this batch meets its chemical specifications.")
         quantity = form.cleaned_data.get("quantity_returned")
         batch.quantity_returned = quantity if quantity is not None else batch.quantity_received
         batch.return_reason = (form.cleaned_data.get("reason") or "").strip()

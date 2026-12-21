@@ -608,6 +608,41 @@ def _certificate_header_background() -> ImageReader:
         )
         base = Image.alpha_composite(base, glow.filter(ImageFilter.GaussianBlur(92)))
 
+        # The uploaded company mark has a white square canvas. Give that area
+        # a soft matching aurora underlay so its edge fades into the navy
+        # header instead of appearing as a hard tile. Keep the light core
+        # confined to the logo column so the white company name stays crisp.
+        logo_aurora = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        aurora_draw = ImageDraw.Draw(logo_aurora)
+        aurora_draw.ellipse(
+            (55, 28, 295, 272),
+            fill=(33, 163, 197, 52),
+        )
+        aurora_draw.ellipse(
+            (78, 48, 270, 252),
+            fill=(210, 243, 252, 192),
+        )
+        base = Image.alpha_composite(base, logo_aurora.filter(ImageFilter.GaussianBlur(28)))
+
+        # A restrained oval spiral carries the halo into the existing ribbons
+        # and makes the transition feel continuous across the certificate top.
+        logo_spiral = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        logo_spiral_draw = ImageDraw.Draw(logo_spiral)
+        spiral_points = []
+        for step in range(321):
+            progress = step / 320
+            angle = progress * math.tau * 1.28 - 0.35
+            radius = 22 + progress * 145
+            spiral_points.append((
+                170 + math.cos(angle) * radius,
+                150 + math.sin(angle) * radius * 0.7,
+            ))
+        for step, (start, end) in enumerate(zip(spiral_points, spiral_points[1:])):
+            progress = step / max(1, len(spiral_points) - 1)
+            color = (77, 215, 224) if progress < 0.55 else (99, 155, 241)
+            logo_spiral_draw.line((start, end), fill=(*color, 28), width=7, joint="curve")
+        base = Image.alpha_composite(base, logo_spiral.filter(ImageFilter.GaussianBlur(12)))
+
         ribbons = Image.new("RGBA", (width, height), (0, 0, 0, 0))
         ribbon_draw = ImageDraw.Draw(ribbons)
         palette = ((49, 202, 214), (68, 142, 246), (105, 126, 231), (43, 190, 158))

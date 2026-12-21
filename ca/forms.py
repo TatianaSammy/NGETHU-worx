@@ -3682,11 +3682,13 @@ class ConfirmActionForm(forms.Form):
         batch=None,
         user=None,
         process=None,
+        allow_return=True,
         **kwargs,
     ):
         self.batch = batch or getattr(process, "batch", None)
         self.user = user
         self.process = process
+        self.allow_return = bool(allow_return)
 
         super().__init__(
             *args,
@@ -3721,9 +3723,11 @@ class ConfirmActionForm(forms.Form):
                 "Only approved chemical batches can be utilized or returned."
             )
 
-        action = cleaned.get(
-            "action"
-        )
+        action = cleaned.get("action")
+        if action == "RETURN" and not self.allow_return:
+            raise ValidationError(
+                "Returning a conforming batch to the supplier is disabled."
+            )
 
         permission = {
             "UTILIZE": "ca.utilize_chemical_batch",

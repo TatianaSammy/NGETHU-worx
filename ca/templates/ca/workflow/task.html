@@ -5,7 +5,7 @@
 
 {% block extra_styles %}
     {{ block.super }}
-    <link rel="stylesheet" href="{% static 'ca/css/components/advanced-forms.css' %}?v=20261221-analysis-launch-v1">
+    <link rel="stylesheet" href="{% static 'ca/css/components/advanced-forms.css' %}?v=20261222-disposition-launch-v1">
     <link rel="stylesheet" href="{% static 'ca/css/components/futuristic_forms_modal.css' %}?v=20261217-contrast-gate-v1">
     {% if flow_task.name == "checklist" %}<link rel="stylesheet" href="{% static 'ca/css/pages/checklist-workflow.css' %}?v=20261218-compact-checklist-v1">{% endif %}
     <style>
@@ -1377,12 +1377,12 @@
                                 <legend>{{ form.action.label }} <span class="ca-required-star" aria-hidden="true">*</span></legend>
                                 <div class="ca-disposition-options" role="radiogroup" aria-label="{{ form.action.label }}">
                                     {% for choice in form.action %}
-                                        <label class="ca-disposition-option" for="{{ choice.id_for_label }}">
-                                            {{ choice.tag }}
+                                        <label class="ca-disposition-option{% if choice.data.value == 'RETURN' and not disposition_return_allowed %} is-disabled{% endif %}" for="{{ choice.id_for_label }}"{% if choice.data.value == 'RETURN' and not disposition_return_allowed %} aria-disabled="true" title="Supplier return is unavailable because the batch meets its chemical specifications."{% endif %}>
+                                            {% if choice.data.value == 'RETURN' and not disposition_return_allowed %}<input type="radio" name="action" id="{{ choice.id_for_label }}" value="{{ choice.data.value }}" disabled>{% else %}{{ choice.tag }}{% endif %}
                                             <span class="ca-disposition-option__icon" aria-hidden="true"><i class="fa-solid {% if choice.data.value == 'UTILIZE' %}fa-flask{% else %}fa-truck-ramp-box{% endif %}"></i></span>
                                             <span class="ca-disposition-option__copy">
                                                 <strong>{{ choice.choice_label }}</strong>
-                                                <small>{% if choice.data.value == "UTILIZE" %}Record the amount put into use on the next step.{% else %}Record the quantity returned and the return reason on the next step.{% endif %}</small>
+                                                <small>{% if choice.data.value == "UTILIZE" %}Record the amount put into use on the next step.{% elif not disposition_return_allowed %}Disabled because all analytical results meet specification.{% else %}Record the quantity returned and the return reason on the next step.{% endif %}</small>
                                             </span>
                                         </label>
                                     {% endfor %}
@@ -1400,6 +1400,66 @@
                                 {{ form.remarks }}
                                 {% if form.remarks.help_text %}<small>{{ form.remarks.help_text }}</small>{% endif %}
                                 {% if form.remarks.errors %}<div class="ca-field-errors" role="alert">{{ form.remarks.errors }}</div>{% endif %}
+                            </div>
+                        </section>
+                    {% elif flow_task.name == "utilize" %}
+                        <section class="ca-disposition-panel ca-utilization-panel" aria-labelledby="utilization-entry-title">
+                            <div class="ca-disposition-panel__intro">
+                                <p class="ca-form-eyebrow">Approved batch · {{ batch.batch_number }}</p>
+                                <h3 id="utilization-entry-title">Record chemical batch utilization</h3>
+                                <p>Enter the quantity transferred into treatment use. Leave the quantity blank to record the full received amount.</p>
+                            </div>
+                            <div class="ca-utilization-summary">
+                                <div><span>Chemical</span><strong>{{ batch.chemical.name }}</strong></div>
+                                <div><span>Available quantity</span><strong>{{ batch.quantity_received }} {{ batch.unit }}</strong></div>
+                                <div><span>Batch reference</span><strong>{{ batch.batch_number }}</strong></div>
+                            </div>
+                            <div class="ca-utilization-fields">
+                                <div class="ca-workflow-field">
+                                    <label for="{{ form.quantity_used.id_for_label }}">Quantity utilized ({{ batch.unit }})</label>
+                                    {{ form.quantity_used }}
+                                    <small class="ca-form-help">Maximum available: {{ batch.quantity_received }} {{ batch.unit }}. Leave blank to utilize the full quantity.</small>
+                                    {% if form.quantity_used.errors %}<div class="ca-field-errors" role="alert">{{ form.quantity_used.errors }}</div>{% endif %}
+                                </div>
+                                <div class="ca-workflow-field">
+                                    <label for="{{ form.remarks.id_for_label }}">Utilization remarks</label>
+                                    {{ form.remarks }}
+                                    {% if form.remarks.errors %}<div class="ca-field-errors" role="alert">{{ form.remarks.errors }}</div>{% endif %}
+                                </div>
+                            </div>
+                            <div class="ca-disposition-confirm">
+                                <label for="{{ form.confirm.id_for_label }}">{{ form.confirm }}<span>{{ form.confirm.label }} <span class="ca-required-star" aria-hidden="true">*</span></span></label>
+                                {% if form.confirm.errors %}<div class="ca-field-errors" role="alert">{{ form.confirm.errors }}</div>{% endif %}
+                            </div>
+                        </section>
+                    {% elif flow_task.name == "return_to_supplier" or flow_task.name == "return_rejected" or flow_task.name == "supplier_collection" %}
+                        <section class="ca-disposition-panel ca-utilization-panel" aria-labelledby="supplier-return-title">
+                            <div class="ca-disposition-panel__intro">
+                                <p class="ca-form-eyebrow">{% if batch.supplier_collection_due_at %}Supplier collection{% else %}Supplier return · {{ batch.batch_number }}{% endif %}</p>
+                                <h3 id="supplier-return-title">{% if batch.supplier_collection_due_at %}Record supplier collection{% else %}Record rejected batch return{% endif %}</h3>
+                                <p>{% if batch.supplier_collection_due_at %}Record the supplier handover details and confirm collection.{% else %}Record the returned quantity and the reason for returning this rejected batch.{% endif %}</p>
+                            </div>
+                            <div class="ca-utilization-summary">
+                                <div><span>Chemical</span><strong>{{ batch.chemical.name }}</strong></div>
+                                <div><span>Quantity received</span><strong>{{ batch.quantity_received }} {{ batch.unit }}</strong></div>
+                                <div><span>Batch reference</span><strong>{{ batch.batch_number }}</strong></div>
+                            </div>
+                            <div class="ca-utilization-fields">
+                                <div class="ca-workflow-field">
+                                    <label for="{{ form.quantity_returned.id_for_label }}">Quantity returned ({{ batch.unit }})</label>
+                                    {{ form.quantity_returned }}
+                                    <small class="ca-form-help">Leave blank to record the full received quantity.</small>
+                                    {% if form.quantity_returned.errors %}<div class="ca-field-errors" role="alert">{{ form.quantity_returned.errors }}</div>{% endif %}
+                                </div>
+                                <div class="ca-workflow-field">
+                                    <label for="{{ form.reason.id_for_label }}">{{ form.reason.label }} <span class="ca-required-star" aria-hidden="true">*</span></label>
+                                    {{ form.reason }}
+                                    {% if form.reason.errors %}<div class="ca-field-errors" role="alert">{{ form.reason.errors }}</div>{% endif %}
+                                </div>
+                            </div>
+                            <div class="ca-disposition-confirm">
+                                <label for="{{ form.confirm.id_for_label }}">{{ form.confirm }}<span>{{ form.confirm.label }} <span class="ca-required-star" aria-hidden="true">*</span></span></label>
+                                {% if form.confirm.errors %}<div class="ca-field-errors" role="alert">{{ form.confirm.errors }}</div>{% endif %}
                             </div>
                         </section>
                     {% else %}
