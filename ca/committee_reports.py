@@ -50,10 +50,9 @@ class CommitteeInspectionReportReviewView(LoginRequiredMixin, View):
             except (TypeError, ValueError):
                 record["completed_at_display"] = record.get("completed_at", "")
             sampling_history.append(record)
+        report_context = committee_inspection_report_context(inspection.batch, inspection)
         return {
-            "inspection": inspection,
-            "batch": inspection.batch,
-            "samples": inspection.samples.order_by("package_number"),
+            **report_context,
             "sampling_history": sampling_history,
             "votes": inspection.report_votes.select_related("member").order_by("created_at"),
             "my_vote": inspection.report_votes.filter(member=self.request.user).first(),

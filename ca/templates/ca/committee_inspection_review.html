@@ -37,6 +37,20 @@
     .ca-report-review__existing-evidence a{color:#7ee1e6;font-weight:750}
     .ca-report-review__button:disabled{opacity:.45;cursor:not-allowed;filter:saturate(.55)}
     .ca-report-review__status{padding:.75rem;border-radius:10px;background:rgba(30,129,142,.16);color:#d5f5f6}
+    .ca-report-review__inspection-details,.ca-report-review__inspection-checklist{margin-top:.8rem}
+    .ca-report-review__inspection-details{grid-column:1/-1}
+    .ca-report-review__attachments{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.8rem}
+    .ca-report-review__attachments a,.ca-report-review__attachments span{display:inline-flex;align-items:center;min-height:2rem;padding:.38rem .62rem;border:1px solid rgba(111,190,210,.4);border-radius:9px;background:rgba(9,30,48,.28);color:#7ee1e6;font-size:.7rem;font-weight:750;text-decoration:none}
+    .ca-report-review__notes,.ca-report-review__failures{margin:.8rem 0 0;padding:.7rem .8rem;border:1px solid rgba(151,179,208,.18);border-radius:10px;background:rgba(5,18,31,.2);font-size:.75rem;line-height:1.5}
+    .ca-report-review__failures{border-color:rgba(211,119,105,.35);background:rgba(150,44,49,.09)}
+    .ca-report-review__failures ul{margin:.35rem 0 0;padding-left:1.1rem}
+    .ca-report-review__checklist-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(235px,1fr));gap:.55rem}
+    .ca-report-review__check{display:flex;align-items:center;justify-content:space-between;gap:.7rem;min-height:3rem;padding:.55rem .65rem;border:1px solid rgba(151,179,208,.16);border-radius:10px;background:rgba(5,18,31,.2);font-size:.72rem;line-height:1.35}
+    .ca-report-review__check>span{min-width:0}
+    .ca-report-review__check-result{flex:none;padding:.25rem .48rem;border-radius:99px;background:#64748b;color:#fff;font-size:.61rem;letter-spacing:.04em;text-transform:uppercase}
+    .ca-report-review__check-result--pass{background:#087b58}
+    .ca-report-review__check-result--fail{background:#b63e47}
+    .ca-report-review__check-result--not-recorded,.ca-report-review__check-result--not-applicable{background:#64748b}
     @media(max-width:640px){.ca-report-review table{font-size:.69rem}.ca-report-review th,.ca-report-review td{padding:.4rem}.ca-report-review__rejection-fields{grid-template-columns:1fr}}
     /* Report and voting surfaces inherit the active application theme. */
     .ca-report-review{color:var(--theme-text)}
@@ -56,6 +70,11 @@
     .ca-report-review__evidence small,.ca-report-review__existing-evidence{color:var(--theme-text-secondary)}
     .ca-report-review__existing-evidence a{color:var(--theme-accent)}
     .ca-report-review__status{border:1px solid color-mix(in srgb,var(--theme-accent) 38%,var(--theme-border));background:color-mix(in srgb,var(--theme-accent) 12%,var(--theme-surface));color:var(--theme-text)}
+    .ca-report-review__attachments a,.ca-report-review__attachments span{border-color:var(--theme-border-strong);background:var(--theme-surface-muted);color:var(--theme-accent)}
+    .ca-report-review__notes,.ca-report-review__failures,.ca-report-review__check{border-color:var(--theme-border);background:var(--theme-surface-muted);color:var(--theme-text)}
+    .ca-report-review__failures{border-color:color-mix(in srgb,var(--color-danger) 35%,var(--theme-border))}
+    .ca-report-review__check-result--pass{background:#087b58;color:#fff}
+    .ca-report-review__check-result--fail{background:#b63e47;color:#fff}
     .ca-report-review__lower-grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,1fr);align-items:start;gap:.8rem;margin-top:.8rem}
     .ca-report-review__lower-column{display:grid;min-width:0;align-content:start;gap:.8rem}
     .ca-report-review__lower-grid .ca-report-review__card{margin-top:0!important}
@@ -97,6 +116,49 @@
             </div>
             <p class="ca-report-review__status">More than two-thirds approval submits the report and generates the analysis request.</p>
         </article>
+    </section>
+
+    <section class="ca-report-review__card ca-report-review__inspection-details" aria-labelledby="inspection-details-title">
+        <h2 id="inspection-details-title">Inspection form · recorded evidence and checks</h2>
+        <div class="ca-report-review__facts">
+            <div class="ca-report-review__fact"><span>Country of origin</span><strong>{{ inspection.get_country_of_origin_display|default:"—" }}</strong></div>
+            <div class="ca-report-review__fact"><span>Vehicle registration</span><strong>{{ inspection.vehicle_registration|default:"—" }}</strong></div>
+            <div class="ca-report-review__fact"><span>Vehicle seal number</span><strong>{{ inspection.vehicle_seal_number|default:"Not recorded" }}</strong></div>
+            <div class="ca-report-review__fact"><span>Manufacturer batch number</span><strong>{{ inspection.manufacturer_batch_number|default:"—" }}</strong></div>
+            <div class="ca-report-review__fact"><span>Manufacture date</span><strong>{{ inspection.manufacture_date|date:"d M Y"|default:"—" }}</strong></div>
+            <div class="ca-report-review__fact"><span>Expiry date</span><strong>{{ inspection.expiry_date|date:"d M Y"|default:"—" }}</strong></div>
+            <div class="ca-report-review__fact"><span>Storage conditions on label</span><strong>{{ inspection.observed_storage_conditions|default:"—" }}</strong></div>
+            <div class="ca-report-review__fact"><span>Package count · observed / expected</span><strong>{{ inspection.observed_package_count|default:"—" }} / {{ inspection.package_count }}</strong></div>
+            <div class="ca-report-review__fact"><span>Declared package weight</span><strong>{{ inspection.declared_package_weight }} {{ batch.unit }}</strong></div>
+            <div class="ca-report-review__fact"><span>Allowed weight tolerance</span><strong>±{{ inspection.weight_tolerance }} {{ batch.unit }}</strong></div>
+            <div class="ca-report-review__fact"><span>Sampling design</span><strong>{{ inspection.sampling_stage }}% · {{ inspection.sample_count }} of {{ inspection.package_count }} packages</strong></div>
+            <div class="ca-report-review__fact"><span>Random start / interval</span><strong>Package {{ inspection.random_start }} · {{ inspection.sampling_interval }}</strong></div>
+            <div class="ca-report-review__fact"><span>Inspection outcome</span><strong>{{ inspection.get_status_display }}</strong></div>
+            <div class="ca-report-review__fact"><span>Inspection completed by</span><strong>{{ completed_by_label|default:"—" }}</strong></div>
+        </div>
+        <div class="ca-report-review__attachments">
+            {% if inspection.bill_of_lading %}<a href="{{ inspection.bill_of_lading.url }}" target="_blank" rel="noopener">Bill of lading</a>{% else %}<span>Bill of lading · not attached</span>{% endif %}
+            {% if inspection.expiry_label_attachment %}<a href="{{ inspection.expiry_label_attachment.url }}" target="_blank" rel="noopener">Expiry label</a>{% else %}<span>Expiry label · not attached</span>{% endif %}
+            {% if inspection.batch_number_label_attachment %}<a href="{{ inspection.batch_number_label_attachment.url }}" target="_blank" rel="noopener">Batch number label</a>{% else %}<span>Batch number label · not attached</span>{% endif %}
+        </div>
+        <p class="ca-report-review__notes"><strong>Inspection notes:</strong> {{ inspection.inspection_notes|default:"No additional notes recorded." }}</p>
+        {% if failure_reasons %}
+            <div class="ca-report-review__failures"><strong>Recorded concerns</strong><ul>{% for reason in failure_reasons %}<li>{{ reason }}</li>{% endfor %}</ul></div>
+        {% endif %}
+    </section>
+
+    <section class="ca-report-review__card ca-report-review__inspection-checklist" aria-labelledby="inspection-checklist-title">
+        <h2 id="inspection-checklist-title">Inspection checklist · every assessed criterion</h2>
+        <div class="ca-report-review__checklist-grid">
+            {% for item in checklist %}
+                <div class="ca-report-review__check">
+                    <span>{{ item.label }}</span>
+                    <strong class="ca-report-review__check-result ca-report-review__check-result--{{ item.result|lower|slugify }}">{{ item.result|title }}</strong>
+                </div>
+            {% empty %}
+                <p>No checklist criteria were recorded for this inspection.</p>
+            {% endfor %}
+        </div>
     </section>
 
     <section class="ca-report-review__lower-grid" aria-label="Measurements and committee review">

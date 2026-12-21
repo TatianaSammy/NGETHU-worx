@@ -5,15 +5,22 @@
 
 {% block extra_css %}
     {{ block.super }}
-    <link rel="stylesheet" href="{% static 'ca/css/pages/batch-workbench.css' %}?v=20261222-celestial-handoff-v1">
+    <link rel="stylesheet" href="{% static 'ca/css/pages/batch-workbench.css' %}?v=20261222-analysis-complete-v2">
 {% endblock %}
 
 {% block content %}
 <main class="ca-batch-workbench" aria-labelledby="batch-workbench-title" data-workbench>
     {% if request.GET.analysis_complete == "1" %}
-        <div class="sr-only" role="status" aria-live="assertive" data-ca-analysis-complete-voice>
-            Chemical analysis is complete for {{ batch.chemical.name }} batch {{ batch.sample_id }}. All required parameters have been recorded.
-        </div>
+        <section class="ca-analysis-complete-banner" role="status" aria-live="assertive" aria-labelledby="ca-analysis-complete-title">
+            <span class="ca-analysis-complete-banner__mark" aria-hidden="true"><i class="fa-solid fa-award"></i></span>
+            <div class="ca-analysis-complete-banner__copy">
+                <p class="ca-analysis-complete-banner__eyebrow">LABORATORY MILESTONE · COMPLETE</p>
+                <h2 id="ca-analysis-complete-title">Congratulations — chemical analysis is complete</h2>
+                <p>All required parameters for {{ batch.chemical.name }} batch {{ batch.sample_id }} have been recorded. You are back at the batch process overview.</p>
+            </div>
+            <span class="ca-analysis-complete-banner__badge"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> {{ process.completed_test_count|default:0 }} / {{ process.required_test_count|default:0 }} complete</span>
+            <span class="sr-only" data-ca-analysis-complete-voice>Chemical analysis is complete for {{ batch.chemical.name }} batch {{ batch.sample_id }}. Congratulations. All required parameters have been recorded.</span>
+        </section>
     {% endif %}
     {% for message in messages %}
         {% if "committee-inspection-success" in message.tags or "committee-inspection-review" in message.tags %}

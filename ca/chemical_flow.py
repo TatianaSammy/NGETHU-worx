@@ -597,7 +597,7 @@ class ChemicalWorkflowTaskView(
         ):
             return (
                 f"{reverse('ca:batch-detail', kwargs={'pk': process.batch_id})}"
-                "?stage=quality&analysis_complete=1"
+                "?stage=analysis&analysis_complete=1"
             )
         if task_name == "checklist" and process.status == ChemicalAnalysisProcess.WorkflowStatus.ANALYSIS:
             return (
