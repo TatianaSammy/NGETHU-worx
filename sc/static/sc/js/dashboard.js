@@ -27,26 +27,27 @@
 
   function cascadeFilters() {
     var form = document.querySelector(".sc-assignment-filters");
-    if (!form) return;
+    var header = form && form.closest(".sc-assignment-header");
+    if (!form || !header) return;
     var toggle = document.getElementById("sc-filter-toggle");
     if (toggle) {
-      function setFiltersExpanded(expanded) {
-        form.hidden = !expanded;
+      function setHeaderExpanded(expanded) {
+        header.hidden = !expanded;
         toggle.setAttribute("aria-expanded", String(expanded));
-        toggle.setAttribute("aria-label", expanded ? "Hide roster filters" : "Show roster filters");
-        toggle.title = expanded ? "Hide roster filters" : "Show roster filters";
+        toggle.setAttribute("aria-label", expanded ? "Hide roster header" : "Show roster header");
+        toggle.title = expanded ? "Hide roster header" : "Show roster header";
         var icon = toggle.querySelector("i");
         if (icon) icon.className = expanded ? "fas fa-minus" : "fas fa-plus";
       }
       try {
-        setFiltersExpanded(window.sessionStorage.getItem("sc-roster-filters-expanded") === "true");
+        setHeaderExpanded(window.sessionStorage.getItem("sc-roster-header-expanded") !== "false");
       } catch (error) {
-        setFiltersExpanded(false);
+        setHeaderExpanded(true);
       }
       toggle.addEventListener("click", function () {
         var expanded = toggle.getAttribute("aria-expanded") !== "true";
-        setFiltersExpanded(expanded);
-        try { window.sessionStorage.setItem("sc-roster-filters-expanded", String(expanded)); } catch (error) { /* Browser storage is optional. */ }
+        setHeaderExpanded(expanded);
+        try { window.sessionStorage.setItem("sc-roster-header-expanded", String(expanded)); } catch (error) { /* Browser storage is optional. */ }
       });
     }
     var plant = form.querySelector('[name="plant"]');

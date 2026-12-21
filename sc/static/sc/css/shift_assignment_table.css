@@ -74,6 +74,7 @@ body:has(.sc-assignment-dashboard) > .layout {
   opacity: 1 !important;
   box-shadow: 0 2px 6px rgba(0, 0, 0, .06) !important;
 }
+.sc-assignment-header[hidden] { display: none !important; }
 
 .sc-assignment-title-block { min-width: 0; }
 .sc-assignment-eyebrow { display: inline-flex; align-items: center; gap: 5px; color: var(--sat-accent); font-size: .64rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }

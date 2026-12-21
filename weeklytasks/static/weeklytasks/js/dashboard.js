@@ -216,27 +216,27 @@
     var reset = document.getElementById("weekly-filter-reset");
     var filtersForm = root.querySelector(".sc-assignment-filters");
     var filterToggle = document.getElementById("weekly-filter-toggle");
-    var filterControls = document.getElementById("weekly-filter-controls");
+    var rosterHeader = root.querySelector(".sc-assignment-header");
     var plantFilter = filtersForm && filtersForm.querySelector('[name="plant"]');
     var sectionFilter = filtersForm && filtersForm.querySelector('[name="filter_section"]');
-    if (filterToggle && filterControls) {
-      function setFilterVisibility(expanded) {
+    if (filterToggle && rosterHeader) {
+      function setHeaderVisibility(expanded) {
+        rosterHeader.hidden = !expanded;
         filterToggle.setAttribute("aria-expanded", String(expanded));
-        filterToggle.setAttribute("aria-label", expanded ? "Hide filters" : "Show filters");
-        filterToggle.title = expanded ? "Hide filters" : "Show filters";
-        filterControls.hidden = !expanded;
+        filterToggle.setAttribute("aria-label", expanded ? "Hide roster header" : "Show roster header");
+        filterToggle.title = expanded ? "Hide roster header" : "Show roster header";
         var icon = filterToggle.querySelector("i");
         if (icon) icon.className = expanded ? "fas fa-minus" : "fas fa-plus";
       }
       try {
-        setFilterVisibility(window.sessionStorage.getItem("weekly-task-filters-expanded") === "true");
+        setHeaderVisibility(window.sessionStorage.getItem("weekly-task-header-expanded") !== "false");
       } catch (error) {
-        setFilterVisibility(false);
+        setHeaderVisibility(true);
       }
       filterToggle.addEventListener("click", function () {
         var expanded = filterToggle.getAttribute("aria-expanded") !== "true";
-        setFilterVisibility(expanded);
-        try { window.sessionStorage.setItem("weekly-task-filters-expanded", String(expanded)); } catch (error) { /* Browser storage is optional. */ }
+        setHeaderVisibility(expanded);
+        try { window.sessionStorage.setItem("weekly-task-header-expanded", String(expanded)); } catch (error) { /* Browser storage is optional. */ }
       });
     }
     function submitFilters() {

@@ -5,7 +5,7 @@
 {% block extra_styles %}
 <link rel="stylesheet" href="{% static 'core/css/operations_dashboard.css' %}?v=20261028-operations">
 <link rel="stylesheet" href="{% static 'sc/css/duty_roster.css' %}?v=20261116-compact-roster">
-<link rel="stylesheet" href="{% static 'sc/css/shift_assignment_table.css' %}?v=20261221-sc-header-filter-toggle">
+<link rel="stylesheet" href="{% static 'sc/css/shift_assignment_table.css' %}?v=20261221-sc-header-toggle-whole-header">
 <link rel="stylesheet" href="{% static 'weeklytasks/css/monthly_schedule.css' %}?v=20261221-header-filter-toggle-dialog-scroll">
 {% endblock %}
 
@@ -13,7 +13,7 @@
 
 {% block page_content %}
 <main class="ops-dashboard weekly-dashboard weekly-schedule-dashboard sc-assignment-dashboard sc-roster-overview" data-options-url="{% url 'weeklytasks:assignment-options' %}" data-action-url="{% url 'weeklytasks:assignment-action' %}" data-show-plant-selector="{{ show_plant_selector|yesno:'true,false' }}" id="overview">
-  <header class="sc-assignment-header">
+  <header class="sc-assignment-header" id="sc-assignment-header">
     <div class="sc-assignment-title-block">
       <span class="sc-assignment-eyebrow"><i class="fas fa-list-check" aria-hidden="true"></i> Weekly Tasks · Laboratory Routine Workplan</span>
       <h1 id="sc-assignment-title">Task schedule for {{ month_label }}</h1>
@@ -22,7 +22,7 @@
     <div class="sc-assignment-header-tools">
       <form method="get" class="sc-assignment-filters" data-cascade-section="{{ show_plant_selector|yesno:'true,false' }}" aria-label="Filter weekly task schedule">
         {% if selected_plant and not show_plant_selector %}<input type="hidden" name="plant" value="{{ selected_plant.pk }}">{% endif %}
-        <div class="weekly-filter-controls" id="weekly-filter-controls" hidden>
+        <div class="weekly-filter-controls" id="weekly-filter-controls">
         <a class="sc-assignment-period-link sc-nav-switch-btn" href="{% url 'sc:dashboard' %}?month={{ month }}&year={{ year }}{% if selected_plant %}&plant={{ selected_plant.pk }}{% endif %}{% if selected_filter_section %}&filter_section={{ selected_filter_section.pk }}{% endif %}" title="Navigate to monthly shift duty roster"><i class="fas fa-calendar-check" aria-hidden="true"></i> Monthly Duty Roster</a>
         <label><span>Month</span><select name="month">{% for value, label in month_choices %}<option value="{{ value }}" {% if month == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
         <label><span>Year</span><select name="year">{% for value in year_choices %}<option value="{{ value }}" {% if year == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></label>
@@ -159,5 +159,5 @@
 
 {% block extra_scripts %}
 {{ block.super }}
-<script src="{% static 'weeklytasks/js/dashboard.js' %}?v=20261220-filter-toggle"></script>
+<script src="{% static 'weeklytasks/js/dashboard.js' %}?v=20261221-whole-header-toggle"></script>
 {% endblock %}
