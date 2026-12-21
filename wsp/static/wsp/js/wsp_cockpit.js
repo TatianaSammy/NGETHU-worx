@@ -58,13 +58,193 @@
             .replace(/"/g, "&quot;");
     }
 
+    function getThemeTokens() {
+        const style = getComputedStyle(document.documentElement);
+        const token = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
+        return {
+            text: token("--theme-text", "#0f172a"),
+            muted: token("--theme-muted", "#64748b"),
+            surface: token("--theme-surface-strong", token("--theme-surface", "#ffffff")),
+            grid: token("--theme-border", "rgba(100, 116, 139, .2)"),
+            accent: token("--theme-accent", "#0284c7"),
+            success: token("--color-success", "#10b981"),
+            warning: token("--color-warning", "#f59e0b"),
+            danger: token("--color-danger", "#ef4444"),
+            info: token("--color-info", "#0ea5e9"),
+        };
+    }
+
     function makeChart(id, cfg) {
         const canvas = document.getElementById(id);
         if (!canvas || typeof Chart === "undefined") return;
         if (CHARTS[id]) {
             CHARTS[id].destroy();
         }
+
+        const theme = getThemeTokens();
+        const options = cfg.options || {};
+        const suppliedPlugins = options.plugins || {};
+        const suppliedLegend = suppliedPlugins.legend || {};
+        const suppliedLegendLabels = suppliedLegend.labels || {};
+        const suppliedTooltip = suppliedPlugins.tooltip || {};
+        const axisDefaults = {
+            grid: { color: theme.grid },
+            border: { color: theme.grid },
+            ticks: { color: theme.muted, maxRotation: 0, autoSkip: true },
+        };
+        const suppliedScales = options.scales || {};
+        const scales = cfg.type === "radar"
+            ? {
+                r: {
+                    grid: { color: theme.grid },
+                    angleLines: { color: theme.grid },
+                    pointLabels: { color: theme.muted, font: { size: 9 } },
+                    ticks: { color: theme.muted, backdropColor: "transparent", maxTicksLimit: 4 },
+                    ...(suppliedScales.r || {}),
+                },
+            }
+            : {
+                x: { ...axisDefaults, ...(suppliedScales.x || {}) },
+                y: { ...axisDefaults, ...(suppliedScales.y || {}) },
+                ...Object.fromEntries(Object.entries(suppliedScales).filter(([key]) => !["x", "y"].includes(key))),
+            };
+
+        cfg.options = {
+            ...options,
+            responsive: true,
+            maintainAspectRatio: false,
+            color: theme.text,
+            animation: { duration: 260, ...(options.animation || {}) },
+            plugins: {
+                ...suppliedPlugins,
+                legend: {
+                    ...suppliedLegend,
+                    labels: {
+                        color: theme.muted,
+                        usePointStyle: true,
+                        boxWidth: 8,
+                        boxHeight: 8,
+                        padding: 9,
+                        ...suppliedLegendLabels,
+                    },
+                },
+                tooltip: {
+                    backgroundColor: theme.surface,
+                    titleColor: theme.text,
+                    bodyColor: theme.text,
+                    borderColor: theme.grid,
+                    borderWidth: 1,
+                    ...suppliedTooltip,
+                },
+            },
+            scales,
+        };
         CHARTS[id] = new Chart(canvas.getContext("2d"), cfg);
+    }
+
+    function refreshChartThemes() {
+        const theme = getThemeTokens();
+        Object.values(CHARTS).forEach((chart) => {
+            if (!chart || !chart.options) return;
+            chart.options.color = theme.text;
+            const legendLabels = chart.options.plugins && chart.options.plugins.legend && chart.options.plugins.legend.labels;
+            if (legendLabels) legendLabels.color = theme.muted;
+            const tooltip = chart.options.plugins && chart.options.plugins.tooltip;
+            if (tooltip) {
+                tooltip.backgroundColor = theme.surface;
+                tooltip.titleColor = theme.text;
+                tooltip.bodyColor = theme.text;
+                tooltip.borderColor = theme.grid;
+            }
+            Object.values(chart.options.scales || {}).forEach((scale) => {
+                if (scale.grid) scale.grid.color = theme.grid;
+                if (scale.border) scale.border.color = theme.grid;
+                if (scale.ticks) scale.ticks.color = theme.muted;
+                if (scale.pointLabels) scale.pointLabels.color = theme.muted;
+                if (scale.angleLines) scale.angleLines.color = theme.grid;
+            });
+            chart.update("none");
+        });
+    }
+
+    function renderKpiDetails(key, trigger) {
+        if (!STATE || !key) return;
+        const dialog = document.getElementById("wspKpiDetails");
+        const title = document.getElementById("wspKpiDetailTitle");
+        const summary = document.getElementById("wspKpiDetailSummary");
+        const items = document.getElementById("wspKpiDetailItems");
+        if (!dialog || !title || !summary || !items) return;
+
+        const ops = STATE.ops_state || {};
+        const kpis = ops.kpis || {};
+        const valueNode = trigger.querySelector("[data-wsp-kpi-value]");
+        const cardLabel = trigger.querySelector(".wsp-kpi-lbl");
+        const metricTitle = cardLabel ? cardLabel.textContent.trim() : "WSP metric";
+        const total = Number(kpis.total_incidents || 0);
+        const resolved = Math.round(total * Number(kpis.resolved_pct || 0) / 100);
+        const sourceCounts = ops.incident_source_counts || {};
+        const detailRows = {
+            dev_score: [
+                ["WSP development score", `${Number(kpis.dev_score || 0).toFixed(1)}%`],
+                ["Implementation score", `${Number(kpis.imp_score || 0).toFixed(1)}%`],
+                ["Saved assessments", (ops.assessments || []).length],
+                ["Assessment basis", "Weighted WSP development and implementation records"],
+            ],
+            compliance_pct: [
+                ["Overall compliance", `${Number(kpis.compliance_pct || 0).toFixed(1)}%`],
+                ["Monitoring records", (ops.compliance_records || []).length],
+                ["Recorded location", (ops.compliance_records || [])[0]?.location || "No monitoring record"],
+                ["Reporting period", (ops.compliance_records || [])[0] ? `${(ops.compliance_records || [])[0].quarter} ${(ops.compliance_records || [])[0].year}` : "Not recorded"],
+            ],
+            total_incidents: [
+                ["Total incidents", total],
+                ["Estimated resolved", resolved],
+                ["Estimated open", Math.max(total - resolved, 0)],
+                ["WSP tracker", sourceCounts.wsp_native || 0],
+                ["Water quality", sourceCounts.qc_water_quality || 0],
+                ["Maintenance / quantity", sourceCounts.maintenance_quantity || 0],
+            ],
+            resolved_pct: [
+                ["Resolution rate", `${Number(kpis.resolved_pct || 0).toFixed(1)}%`],
+                ["Total incidents", total],
+                ["Estimated resolved", resolved],
+                ["Estimated still open", Math.max(total - resolved, 0)],
+                ["Tracking window", "Latest 120 days across connected project sources"],
+            ],
+            work_orders_active: [
+                ["Active work orders", kpis.work_orders_active || 0],
+                ["Recent work orders shown", (ops.work_orders || []).length],
+                ...((ops.work_orders || []).filter((order) => String(order.stage || "").toLowerCase() !== "closed").slice(0, 4).map((order) => [order.work_order_no || order.chemical_label || "Work order", `${order.plant || "Treatment plant"} · ${order.stage_label || order.stage || "Active"}`])),
+            ],
+            ccp_breaches: [
+                ["Current CCP breaches", kpis.ccp_breaches || 0],
+                ...((ops.ccp_readings || []).filter((reading) => String(reading.status || "").toLowerCase() !== "normal").slice(0, 5).map((reading) => [reading.parameter || "Control point", `${reading.value} ${reading.unit || ""} · ${reading.status || "Review"} · ${reading.plant || "Plant not set"}`])),
+            ],
+        };
+
+        title.textContent = metricTitle;
+        summary.textContent = `Current value: ${valueNode ? valueNode.textContent.trim() : "—"}`;
+        items.innerHTML = (detailRows[key] || [["Current status", "Live WSP telemetry"]])
+            .map(([label, value]) => `<div class="wsp-kpi-detail"><span class="wsp-kpi-detail__label">${esc(label)}</span><strong class="wsp-kpi-detail__value">${esc(value)}</strong></div>`)
+            .join("");
+        document.querySelectorAll("[data-wsp-kpi-card]").forEach((card) => card.setAttribute("aria-expanded", String(card === trigger)));
+        if (typeof dialog.showModal === "function") dialog.showModal();
+        else dialog.setAttribute("open", "");
+    }
+
+    function updateKpiValues(kpis) {
+        const formatters = {
+            dev_score: (value) => `${Number(value || 0).toFixed(1)}%`,
+            compliance_pct: (value) => `${Number(value || 0).toFixed(1)}%`,
+            total_incidents: (value) => new Intl.NumberFormat().format(Number(value || 0)),
+            resolved_pct: (value) => `${Number(value || 0).toFixed(0)}%`,
+            work_orders_active: (value) => new Intl.NumberFormat().format(Number(value || 0)),
+            ccp_breaches: (value) => new Intl.NumberFormat().format(Number(value || 0)),
+        };
+        document.querySelectorAll("[data-wsp-kpi-value]").forEach((node) => {
+            const key = node.dataset.wspKpiValue;
+            if (Object.prototype.hasOwnProperty.call(kpis, key)) node.textContent = formatters[key] ? formatters[key](kpis[key]) : String(kpis[key]);
+        });
     }
 
     // ------------------------------------------------------------------
@@ -77,6 +257,7 @@
         document.querySelectorAll(".wsp-nav-btn[data-wsp-nav]").forEach((b) => {
             b.classList.toggle("is-active", b.dataset.wspNav === panelId);
         });
+        requestAnimationFrame(() => Object.values(CHARTS).forEach((chart) => chart && chart.resize()));
     }
 
     function populateDepartmentUnits() {
@@ -127,6 +308,8 @@
     function renderOverview() {
         const ops = STATE.ops_state;
         const k = ops.kpis;
+        const theme = getThemeTokens();
+        updateKpiValues(k);
         const resBadge = document.getElementById("ovResolvedBadge");
         if (resBadge) resBadge.textContent = `${k.resolved_pct}% Resolved`;
 
@@ -139,7 +322,7 @@
                 datasets: [{
                     label: "Incidents (%)",
                     data: fac.map((f) => f.pct),
-                    backgroundColor: ["#ef4444", "#f97316", "#eab308", "#0ea5e9", "#10b981"],
+                    backgroundColor: [theme.danger, theme.warning, "#eab308", theme.info, theme.success],
                 }],
             },
             options: { responsive: true, maintainAspectRatio: false },
@@ -153,8 +336,8 @@
             data: {
                 labels: scLabels,
                 datasets: [
-                    { label: "Rainy Season (kg/day)", data: scLabels.map((c) => sc[c].rainy), backgroundColor: "#0284c7" },
-                    { label: "Dry Season (kg/day)", data: scLabels.map((c) => sc[c].dry), backgroundColor: "#f59e0b" },
+                    { label: "Rainy Season (kg/day)", data: scLabels.map((c) => sc[c].rainy), backgroundColor: theme.accent },
+                    { label: "Dry Season (kg/day)", data: scLabels.map((c) => sc[c].dry), backgroundColor: theme.warning },
                 ],
             },
             options: { responsive: true, maintainAspectRatio: false },
@@ -174,7 +357,7 @@
                     label: "Weighted Arithmetic WQI",
                     data: wqiItems.map((x) => x.wqi_score),
                     backgroundColor: wqiItems.map((x) =>
-                        x.wqi_score <= 25 ? "#16a34a" : x.wqi_score <= 50 ? "#0ea5e9" : x.wqi_score <= 75 ? "#eab308" : "#dc2626"
+                        x.wqi_score <= 25 ? theme.success : x.wqi_score <= 50 ? theme.info : x.wqi_score <= 75 ? theme.warning : theme.danger
                     ),
                 }],
             },
@@ -648,6 +831,24 @@
         populateDepartmentUnits();
         populateComplianceLocations();
         renderAll();
+
+        document.querySelectorAll("[data-wsp-kpi-card]").forEach((card) => {
+            card.addEventListener("click", () => renderKpiDetails(card.dataset.wspKpiCard, card));
+        });
+        const kpiDialog = document.getElementById("wspKpiDetails");
+        document.querySelector("[data-wsp-kpi-close]")?.addEventListener("click", () => {
+            if (kpiDialog && typeof kpiDialog.close === "function") kpiDialog.close();
+            else kpiDialog?.removeAttribute("open");
+        });
+        kpiDialog?.addEventListener("close", () => {
+            document.querySelectorAll("[data-wsp-kpi-card]").forEach((card) => card.setAttribute("aria-expanded", "false"));
+        });
+        kpiDialog?.addEventListener("click", (event) => {
+            if (event.target !== kpiDialog) return;
+            if (typeof kpiDialog.close === "function") kpiDialog.close();
+            else kpiDialog.removeAttribute("open");
+        });
+        window.addEventListener("themeChanged", refreshChartThemes);
 
         document.getElementById("hdrDepartment")?.addEventListener("change", populateDepartmentUnits);
         document.getElementById("compGroup")?.addEventListener("change", populateComplianceLocations);

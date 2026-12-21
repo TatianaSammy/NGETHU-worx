@@ -88,12 +88,12 @@ class DashboardView(WanjalaMixin, View):
         ops_kpis = ops_state["kpis"]
 
         kpis = [
-            {"label": "WSP Dev Score", "value": f"{ops_kpis['dev_score']:.1f}%", "icon": "fa-clipboard-check", "color": "cyan"},
-            {"label": "Compliance", "value": f"{ops_kpis['compliance_pct']:.1f}%", "icon": "fa-shield-halved", "color": "emerald"},
-            {"label": "Open / Total Inc", "value": f"{ops_kpis['total_incidents']}", "icon": "fa-triangle-exclamation", "color": "amber"},
-            {"label": "Resolved Rate", "value": f"{ops_kpis['resolved_pct']:.0f}%", "icon": "fa-check-double", "color": "emerald"},
-            {"label": "Active Work Orders", "value": ops_kpis["work_orders_active"], "icon": "fa-flask", "color": "blue"},
-            {"label": "CCP Breaches", "value": ops_kpis["ccp_breaches"], "icon": "fa-wave-square", "color": "red" if ops_kpis["ccp_breaches"] else "emerald"},
+            {"key": "dev_score", "label": "WSP Dev Score", "value": f"{ops_kpis['dev_score']:.1f}%", "icon": "fa-clipboard-check", "color": "cyan"},
+            {"key": "compliance_pct", "label": "Compliance", "value": f"{ops_kpis['compliance_pct']:.1f}%", "icon": "fa-shield-halved", "color": "emerald"},
+            {"key": "total_incidents", "label": "Total Incidents", "value": f"{ops_kpis['total_incidents']}", "icon": "fa-triangle-exclamation", "color": "amber"},
+            {"key": "resolved_pct", "label": "Resolved Rate", "value": f"{ops_kpis['resolved_pct']:.0f}%", "icon": "fa-check-double", "color": "emerald"},
+            {"key": "work_orders_active", "label": "Active Work Orders", "value": ops_kpis["work_orders_active"], "icon": "fa-flask", "color": "blue"},
+            {"key": "ccp_breaches", "label": "CCP Breaches", "value": ops_kpis["ccp_breaches"], "icon": "fa-wave-square", "color": "red" if ops_kpis["ccp_breaches"] else "emerald"},
         ]
 
         # Category scores

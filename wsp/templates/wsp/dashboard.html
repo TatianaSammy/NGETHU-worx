@@ -4,7 +4,7 @@
 {% block title %}WSP Operational Command | NCWSC{% endblock %}
 
 {% block extra_styles %}
-<link rel="stylesheet" href="{% static 'wsp/css/wsp_cockpit.css' %}?v=20261221-dashboard-topbar-toggle">
+<link rel="stylesheet" href="{% static 'wsp/css/wsp_cockpit.css' %}?v=20261221-celestial-theme-dashboard-v2">
 {% endblock %}
 
 {% block header %}
@@ -87,15 +87,28 @@
     <!-- Top KPI Strip -->
     <section class="wsp-kpi-grid" aria-label="WSP KPI Telemetry">
         {% for k in kpis %}
-        <div class="wsp-kpi-card">
-            <div>
+        <button type="button" class="wsp-kpi-card" data-wsp-kpi-card="{{ k.key }}" aria-haspopup="dialog" aria-expanded="false" aria-controls="wspKpiDetails" aria-label="{{ k.label }}: {{ k.value }}. Open metric details">
+            <div class="wsp-kpi-card__main">
                 <div class="wsp-kpi-lbl">{{ k.label }}</div>
-                <div class="wsp-kpi-val">{{ k.value }}</div>
+                <span class="wsp-kpi-val" data-wsp-kpi-value="{{ k.key }}">{{ k.value }}</span>
             </div>
-            <i class="fas {{ k.icon }} fa-lg text-info"></i>
-        </div>
+            <span class="wsp-kpi-card__action"><i class="fas {{ k.icon }}" aria-hidden="true"></i><small>Details</small></span>
+        </button>
         {% endfor %}
     </section>
+
+    <dialog id="wspKpiDetails" class="wsp-kpi-dialog" aria-labelledby="wspKpiDetailTitle">
+        <div class="wsp-kpi-dialog__header">
+            <div>
+                <span class="wsp-kpi-dialog__eyebrow">WSP metric intelligence</span>
+                <h2 id="wspKpiDetailTitle">Metric details</h2>
+                <p id="wspKpiDetailSummary">Live operational context</p>
+            </div>
+            <button type="button" class="wsp-kpi-dialog__close" data-wsp-kpi-close aria-label="Close metric details"><i class="fas fa-xmark" aria-hidden="true"></i></button>
+        </div>
+        <div id="wspKpiDetailItems" class="wsp-kpi-dialog__items"></div>
+        <div class="wsp-kpi-dialog__footer"><i class="fas fa-satellite-dish" aria-hidden="true"></i><span>Values refresh with live WSP telemetry.</span></div>
+    </dialog>
 
     <!-- ====================================================================== -->
     <!-- PANEL 1: EXECUTIVE OVERVIEW                                            -->
@@ -135,7 +148,7 @@
                         <h3 class="wsp-card-title"><i class="fas fa-wave-square text-success"></i> Live Critical Control Points (SCADA / Manual)</h3>
                         <button class="wsp-btn wsp-btn--ghost" data-wsp-nav="panel-ct-ccp">Manage CCPs</button>
                     </div>
-                    <div class="wsp-table-wrap">
+                    <div class="wsp-table-wrap wsp-overview-ccp">
                         <table class="wsp-table" id="ovCcpTable">
                             <thead><tr><th>Parameter</th><th>Value</th><th>Operational</th><th>Critical</th><th>Status</th></tr></thead>
                             <tbody></tbody>
@@ -145,11 +158,12 @@
             </div>
         </div>
         <!-- Cross-App Connected QAD Ecosystem Matrix -->
-        <div class="wsp-card mt-3">
-            <div class="wsp-card-header">
+        <details class="wsp-card wsp-ecosystem-details">
+            <summary class="wsp-card-header">
                 <h3 class="wsp-card-title"><i class="fas fa-diagram-project text-primary"></i> Interlinked Project Modules &amp; Live Source Telemetry</h3>
                 <span class="wsp-pill wsp-pill--blue">QC Non-Compliances: {{ ops.kpis.qc_nc_count }} · Maintenance: {{ ops.kpis.maint_inc_count }}</span>
-            </div>
+                <i class="wsp-ecosystem-details__chevron fas fa-chevron-down" aria-hidden="true"></i>
+            </summary>
             <div class="row g-2">
                 {% for domain in ops.interlink_matrix %}
                 <div class="col-md-6 col-xl-4">
@@ -171,7 +185,7 @@
                 </div>
                 {% endfor %}
             </div>
-        </div>
+        </details>
     </div>
 
     <!-- ====================================================================== -->
@@ -202,7 +216,7 @@
                     <div class="wsp-card-header">
                         <h3 class="wsp-card-title"><i class="fas fa-chart-bar text-info"></i> Section Weight vs Achieved</h3>
                     </div>
-                    <div class="wsp-chart-box" style="height:420px;"><canvas id="chartDevSections"></canvas></div>
+                    <div class="wsp-chart-box wsp-chart-box--large"><canvas id="chartDevSections"></canvas></div>
                 </div>
             </div>
         </div>
@@ -265,7 +279,7 @@
                     <div class="wsp-card-header">
                         <h3 class="wsp-card-title"><i class="fas fa-spider text-primary"></i> Multi-Level WSP Implementation Spider Chart</h3>
                     </div>
-                    <div class="wsp-chart-box" style="height:360px;"><canvas id="chartImpSpider"></canvas></div>
+                    <div class="wsp-chart-box wsp-chart-box--large"><canvas id="chartImpSpider"></canvas></div>
                 </div>
             </div>
         </div>
@@ -384,7 +398,7 @@
                         <input type="text" class="form-control" id="surveyShareInput" value="{{ ops.customer_survey_share_url }}" readonly>
                         <button class="btn btn-outline-info" type="button" id="copySurveyInputBtn">Copy Link</button>
                     </div>
-                    <div class="wsp-chart-box" style="height:210px;"><canvas id="chartCustomerSurvey"></canvas></div>
+                    <div class="wsp-chart-box wsp-chart-box--compact"><canvas id="chartCustomerSurvey"></canvas></div>
                 </div>
             </div>
             <div class="col-lg-7">
@@ -554,7 +568,7 @@
                     <div class="wsp-card-header">
                         <h3 class="wsp-card-title"><i class="fas fa-chart-line text-info"></i> Hourly Feed Flow Curve &amp; 2-Hourly Verification</h3>
                     </div>
-                    <div class="wsp-chart-box" style="height:220px;"><canvas id="chartFlowCurve"></canvas></div>
+                    <div class="wsp-chart-box wsp-chart-box--compact"><canvas id="chartFlowCurve"></canvas></div>
                     <div class="wsp-table-wrap mt-2">
                         <table class="wsp-table" id="flowLogsTable">
                             <thead><tr><th>Date / Hr</th><th>Plant</th><th>Chemical</th><th>Method</th><th>Actual / Target (L/hr)</th><th>2-Hr Verified</th></tr></thead>
@@ -796,5 +810,5 @@
 {% block extra_scripts %}
 {{ dashboard_json_payload|json_script:"wsp-initial-payload" }}
 <script src="{% static 'js/Chart.min.js' %}"></script>
-<script src="{% static 'wsp/js/wsp_cockpit.js' %}?v=20261221-dashboard-topbar-toggle" defer></script>
+<script src="{% static 'wsp/js/wsp_cockpit.js' %}?v=20261221-celestial-theme-dashboard-v2" defer></script>
 {% endblock %}
