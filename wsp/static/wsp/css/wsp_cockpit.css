@@ -751,23 +751,23 @@ body:has(.wsp-header-bar) main.content,
 }
 
 .wsp-workspace {
-    padding: 0.5rem 0.7rem 0.7rem;
+    padding: 0.5rem 0.7rem 0.15rem;
 }
 
 body:has(.wsp-header-bar) .wsp-workspace {
-    padding: 0.5rem 0.7rem 0.7rem;
+    padding: 0.5rem 0.7rem 0.15rem;
 }
 
 .wsp-assessment-bar {
-    padding: 0.55rem 0.65rem;
-    margin-bottom: 0.55rem;
+    padding: 0.4rem 0.65rem;
+    margin-bottom: 0.45rem;
     border-color: color-mix(in srgb, var(--wsp-accent) 28%, var(--wsp-border));
     background:
         radial-gradient(ellipse at 8% 0%, color-mix(in srgb, var(--wsp-accent) 11%, transparent), transparent 42%),
         linear-gradient(135deg, color-mix(in srgb, var(--wsp-accent) 5%, var(--wsp-surface)), var(--wsp-surface));
 }
 
-.wsp-assessment-bar > .d-flex { margin-bottom: 0.4rem !important; }
+.wsp-assessment-bar > .d-flex { margin-bottom: 0.3rem !important; }
 
 .wsp-form-grid {
     grid-template-columns: repeat(8, minmax(0, 1fr));
@@ -782,7 +782,7 @@ body:has(.wsp-header-bar) .wsp-workspace {
 
 .wsp-field .wsp-input,
 .wsp-field .wsp-select {
-    min-height: 31px;
+    min-height: 28px;
     padding: 0.28rem 0.42rem;
     font-size: 0.7rem;
 }
@@ -796,7 +796,7 @@ body:has(.wsp-header-bar) .wsp-workspace {
 .wsp-kpi-card[data-wsp-kpi-card] {
     position: relative;
     min-width: 0;
-    min-height: 66px;
+    min-height: 60px;
     padding: 0.48rem 0.6rem;
     text-align: left;
     font: inherit;
@@ -860,12 +860,12 @@ body:has(.wsp-header-bar) .wsp-workspace {
 
 #panel-overview.is-active {
     display: grid;
-    gap: 0.55rem;
+    gap: 0.4rem;
 }
 
 #panel-overview > .row {
-    --bs-gutter-x: 0.55rem;
-    --bs-gutter-y: 0.55rem;
+    --bs-gutter-x: 0.4rem;
+    --bs-gutter-y: 0.4rem;
     margin: 0;
 }
 
@@ -884,8 +884,8 @@ body:has(.wsp-header-bar) .wsp-workspace {
 }
 
 #panel-overview .wsp-card-title { min-width: 0; font-size: 0.76rem; line-height: 1.2; }
-#panel-overview .wsp-chart-box { height: clamp(104px, 14vh, 138px); }
-#panel-overview .wsp-overview-ccp { max-height: clamp(108px, 14vh, 138px); overflow: auto; }
+#panel-overview .wsp-chart-box { height: clamp(96px, 12vh, 122px); }
+#panel-overview .wsp-overview-ccp { max-height: clamp(100px, 13vh, 128px); overflow: auto; }
 #panel-overview .wsp-table { font-size: 0.69rem; }
 #panel-overview .wsp-table th,
 #panel-overview .wsp-table td { padding: 0.28rem 0.38rem; }

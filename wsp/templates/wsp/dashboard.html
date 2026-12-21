@@ -4,7 +4,7 @@
 {% block title %}WSP Operational Command | NCWSC{% endblock %}
 
 {% block extra_styles %}
-<link rel="stylesheet" href="{% static 'wsp/css/wsp_cockpit.css' %}?v=20261221-celestial-theme-dashboard-v2">
+<link rel="stylesheet" href="{% static 'wsp/css/wsp_cockpit.css' %}?v=20261221-celestial-theme-dashboard-v3">
 {% endblock %}
 
 {% block header %}
@@ -810,5 +810,5 @@
 {% block extra_scripts %}
 {{ dashboard_json_payload|json_script:"wsp-initial-payload" }}
 <script src="{% static 'js/Chart.min.js' %}"></script>
-<script src="{% static 'wsp/js/wsp_cockpit.js' %}?v=20261221-celestial-theme-dashboard-v2" defer></script>
+<script src="{% static 'wsp/js/wsp_cockpit.js' %}?v=20261221-celestial-theme-dashboard-v3" defer></script>
 {% endblock %}
