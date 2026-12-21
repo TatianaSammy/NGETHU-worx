@@ -262,17 +262,6 @@ class DashboardView(WanjalaMixin, View):
             "shift__treatment_plant__name", "section__name", "shift__start_time", "shift__name"
         ))
         export_format = (request.GET.get("export") or request.GET.get("type") or "").lower()
-        if export_format in {"csv", "xlsx", "pdf", "docx"}:
-            return export_shift_assignments(
-                assignment_rows,
-                month_start.strftime("%B %Y"),
-                export_format,
-                requirements=requirement_rows,
-                roster_assignments=roster_assignment_rows,
-                holiday_dates=calendar_holiday_dates,
-                year=year,
-                month=month,
-            )
 
         weeks = MonthlyDutyRoster.get_weeks_in_month(year, month)
         week_lookup = {
@@ -680,6 +669,28 @@ class DashboardView(WanjalaMixin, View):
             "export_urls": {file_format: query_url(export=file_format) for file_format in ("csv", "xlsx", "pdf", "docx")},
             "table_row_count": sum(week["row_count"] for week in week_lookup.values()),
         }
+        if export_format in {"csv", "xlsx", "pdf", "docx"}:
+            if scope_issue == "plant":
+                empty_message = "No treatment plant is assigned to your account — Ask an administrator to assign your account to a treatment plant."
+            elif scope_issue == "section":
+                empty_message = "No valid section is assigned to this treatment plant — Duty records remain limited to a valid section within your assigned treatment plant."
+            elif scope_issue == "invalid_plant":
+                empty_message = "The selected treatment plant is unavailable — Choose a treatment plant and section within your permitted scope."
+            elif scope_issue == "invalid_section":
+                empty_message = "The selected section is unavailable — Choose a treatment plant and section within your permitted scope."
+            elif not context["table_row_count"]:
+                empty_message = "No shift requirements are configured for this scope — Configure active shift and section requirements to populate the roster."
+            else:
+                empty_message = ""
+            return export_shift_assignments(
+                list(week_lookup.values()),
+                month_start.strftime("%B %Y"),
+                export_format,
+                scope_description=scope_description,
+                total_assignments=total_assignments,
+                table_row_count=context["table_row_count"],
+                empty_message=empty_message,
+            )
         response = render(request, self.template_name, context)
         response["Cache-Control"] = "no-store, no-cache, max-age=0, must-revalidate"
         return response

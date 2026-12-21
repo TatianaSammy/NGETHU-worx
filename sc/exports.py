@@ -61,56 +61,549 @@ ASSIGNMENT_HEADERS = (
     "Remarks",
 )
 
+ROSTER_EXPORT_HEADERS = (
+    "Week beginning–ending",
+    "Time in hours",
+    "Public holiday",
+    "Weekdays (working days)",
+    "Saturday and Sunday (weekend)",
+    "Supervisor for the week",
+    "Staff availability",
+)
+
 
 def export_shift_assignments(
-    assignments,
+    weeks,
     month_label,
     file_format,
     *,
-    requirements=(),
-    roster_assignments=None,
-    holiday_dates=(),
-    year=None,
-    month=None,
+    scope_description="",
+    total_assignments=0,
+    table_row_count=0,
+    empty_message="",
 ):
-    assignments = list(assignments)
-    rows = [_assignment_export_row(item) for item in assignments]
+    blocks = _ui_roster_export_blocks(weeks) if table_row_count else []
     safe_period = re.sub(r"[^A-Za-z0-9]+", "_", month_label).strip("_").lower()
-    export_kind = "duty_roster" if file_format in {"pdf", "docx"} else "shift_assignments"
-    filename = f"{export_kind}_{safe_period or 'schedule'}"
+    filename = f"duty_roster_{safe_period or 'schedule'}"
     if file_format == "csv":
         response = HttpResponse(content_type="text/csv; charset=utf-8")
         response.write("\ufeff")
         writer = csv.writer(response)
-        writer.writerow(ASSIGNMENT_HEADERS)
-        writer.writerows(rows)
+        writer.writerow((f"Duty roster for {month_label}",))
+        writer.writerow((_ui_scope_line(scope_description, total_assignments),))
+        writer.writerow(())
+        writer.writerow(ROSTER_EXPORT_HEADERS)
+        writer.writerows(_ui_roster_csv_rows(blocks, empty_message))
         response["Content-Disposition"] = f'attachment; filename="{filename}.csv"'
         return response
     if file_format == "xlsx":
-        return _export_assignments_xlsx(rows, filename)
+        return _export_ui_roster_xlsx(blocks, filename, month_label, scope_description, total_assignments, empty_message)
     if file_format == "pdf":
-        return _export_assignments_pdf(
-            assignments,
-            filename,
-            month_label,
-            requirements=requirements,
-            roster_assignments=roster_assignments,
-            holiday_dates=holiday_dates,
-            year=year,
-            month=month,
-        )
+        return _export_ui_roster_pdf(blocks, filename, month_label, scope_description, total_assignments, empty_message)
     if file_format == "docx":
-        return _export_assignments_docx(
-            assignments,
-            filename,
-            month_label,
-            requirements=requirements,
-            roster_assignments=roster_assignments,
-            holiday_dates=holiday_dates,
-            year=year,
-            month=month,
-        )
+        return _export_ui_roster_docx(blocks, filename, month_label, scope_description, total_assignments, empty_message)
     return HttpResponse("Unsupported export format.", status=400)
+
+
+def _ui_roster_export_blocks(weeks):
+    blocks = []
+    for week in weeks:
+        shift_rows = []
+        label = _ui_week_label(week["start"], week["end"])
+        availability_names = [
+            _ui_person_name(leave.staff)
+            for leave in week.get("leave", ())
+            if getattr(leave, "staff", None)
+        ]
+        availability = ", ".join(availability_names)
+
+        for index, row in enumerate(week.get("rows", ())):
+            categories = {slot["value"]: slot for slot in row.get("category_slots", ())}
+            category_values = []
+            for category in ("holiday", "weekday", "weekend"):
+                slot = categories.get(category, {})
+                assigned = [
+                    _ui_person_name(assignment.staff)
+                    for assignment in slot.get("assignments", ())
+                    if getattr(assignment, "staff", None)
+                ]
+                if assigned:
+                    category_values.append(", ".join(assigned))
+                elif category == "weekday" and not slot.get("date_values"):
+                    category_values.append("No other weekdays this week")
+                else:
+                    category_values.append("—")
+
+            supervisor = row.get("supervisor")
+            if supervisor:
+                supervisor_text = _ui_person_name(supervisor)
+            else:
+                supervisor_text = ", ".join(row.get("supervisor_names", ()))
+
+            shift_rows.append({
+                "values": (
+                    label if index == 0 else "",
+                    _ui_shift_label(row["shift"]),
+                    category_values[0],
+                    category_values[1],
+                    category_values[2],
+                    supervisor_text,
+                    availability if index == 0 else "",
+                ),
+            })
+
+        off_shift = {}
+        for slot in week.get("off_shift_slots", ()):
+            names = [
+                _ui_person_name(entry.person)
+                for entry in slot.get("staff", ())
+                if getattr(entry, "person", None)
+            ]
+            if names:
+                detail = ", ".join(names)
+            elif slot.get("has_staff_scope"):
+                detail = "Everyone is rostered or on annual leave."
+            else:
+                detail = "No staff configured."
+            off_shift[slot["category"]] = f"{slot['label']}\n{detail}"
+
+        blocks.append({
+            "rows": shift_rows,
+            "off_shift": off_shift if week.get("off_shift_has_dates") else {},
+        })
+    return blocks
+
+
+def _ui_person_name(person):
+    if isinstance(person, str):
+        return person
+    return person.get_full_name() or person.get_username()
+
+
+def _ui_week_label(start, end):
+    return (
+        f"{_ordinal_day(start.day)}–{_ordinal_day(end.day)} {end:%b, %Y}\n"
+        f"{start:%a, %d %b} to {end:%a, %d %b}"
+    )
+
+
+def _ordinal_day(day):
+    suffix = "th" if 10 <= day % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(day % 10, "th")
+    return f"{day}{suffix}"
+
+
+def _ui_shift_label(shift):
+    start = shift.start_time.strftime("%H:%M") if shift.start_time else ""
+    end = shift.end_time.strftime("%H:%M") if shift.end_time else ""
+    parts = [f"{start}–{end}", f"{shift.name}{' · overnight' if shift.is_overnight else ''}"]
+    if shift.handover_time:
+        handover = f"Handover {shift.handover_time:%H:%M}"
+        if shift.takeover_time:
+            handover += f" · Takeover {shift.takeover_time:%H:%M}"
+        parts.append(handover)
+    return "\n".join(parts)
+
+
+def _ui_roster_csv_rows(blocks, empty_message=""):
+    if not blocks and empty_message:
+        yield (empty_message, "", "", "", "", "", "")
+    for block in blocks:
+        for row in block["rows"]:
+            yield row["values"]
+        if block["off_shift"]:
+            yield (
+                "",
+                block["off_shift"].get("holiday", ""),
+                "",
+                "",
+                block["off_shift"].get("weekend", ""),
+                "",
+                "",
+            )
+
+
+def _ui_scope_line(scope_description, total_assignments):
+    details = [value for value in (scope_description, f"{total_assignments} assignments") if value]
+    return " · ".join(details)
+
+
+def _ui_company_brand():
+    from CompanyInfo.models import CompanyInfo
+
+    company_name = "NCWSCwaterLAB"
+    logo_bytes = None
+    try:
+        company = CompanyInfo.get_solo()
+        if company:
+            company_name = company.name or company_name
+            if company.logo:
+                with company.logo.open("rb") as logo_file:
+                    logo_bytes = logo_file.read()
+    except Exception:
+        pass
+    return company_name, logo_bytes
+
+
+def _export_ui_roster_xlsx(blocks, filename, month_label, scope_description, total_assignments, empty_message=""):
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Duty roster"
+    sheet.sheet_view.showGridLines = False
+    sheet.merge_cells("A1:G1")
+    sheet["A1"] = f"Duty roster for {month_label}"
+    sheet["A1"].font = Font(name="Aptos Display", size=16, bold=True, color="173B4B")
+    sheet["A1"].alignment = Alignment(horizontal="left", vertical="center")
+    sheet.row_dimensions[1].height = 28
+    sheet.merge_cells("A2:G2")
+    sheet["A2"] = _ui_scope_line(scope_description, total_assignments)
+    sheet["A2"].font = Font(name="Aptos", size=9, color="536B78")
+    sheet["A2"].alignment = Alignment(vertical="center")
+
+    sheet["A3"] = "Week beginning–ending"
+    sheet["B3"] = "Time in hours"
+    sheet["C3"] = "On duty"
+    sheet["F3"] = "Supervisor for the week"
+    sheet["G3"] = "Staff availability"
+    sheet["C4"] = "Public holiday"
+    sheet["D4"] = "Weekdays\n(working days)"
+    sheet["E4"] = "Saturday and Sunday\n(weekend)"
+    for address in ("A3:A4", "B3:B4", "F3:F4", "G3:G4", "C3:E3"):
+        sheet.merge_cells(address)
+
+    header_fill = PatternFill("solid", fgColor="173F52")
+    subheader_fill = PatternFill("solid", fgColor="285D72")
+    header_border = Border(bottom=Side(style="medium", color="E8B971"))
+    for row_number, fill in ((3, header_fill), (4, subheader_fill)):
+        for cell in sheet[row_number]:
+            cell.fill = fill
+            cell.font = Font(name="Aptos", size=9, bold=True, color="FFFFFF")
+            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            cell.border = header_border
+    sheet.row_dimensions[3].height = 25
+    sheet.row_dimensions[4].height = 33
+
+    body_start = 5
+    row_number = body_start
+    thin = Side(style="thin", color="9AAEB6")
+    body_border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    for week_index, block in enumerate(blocks):
+        first_shift_row = row_number
+        for shift_index, shift_row in enumerate(block["rows"]):
+            sheet.append(shift_row["values"])
+            for cell in sheet[row_number]:
+                cell.font = Font(name="Aptos", size=9, color="1D2939")
+                cell.alignment = Alignment(vertical="top", wrap_text=True)
+                cell.border = body_border
+                if week_index % 2:
+                    cell.fill = PatternFill("solid", fgColor="F0F5F7")
+            sheet.cell(row_number, 1).alignment = Alignment(horizontal="center", vertical="top", wrap_text=True)
+            sheet.cell(row_number, 2).font = Font(name="Aptos", size=9, bold=True, color="173B4B")
+            if shift_index == 0:
+                sheet.cell(row_number, 7).font = Font(name="Aptos", size=9, color="1D2939")
+            row_number += 1
+        last_shift_row = row_number - 1
+        if last_shift_row > first_shift_row:
+            sheet.merge_cells(start_row=first_shift_row, start_column=1, end_row=last_shift_row, end_column=1)
+            sheet.merge_cells(start_row=first_shift_row, start_column=7, end_row=last_shift_row, end_column=7)
+        if block["off_shift"]:
+            sheet.append([
+                "",
+                block["off_shift"].get("holiday", ""),
+                "",
+                "",
+                block["off_shift"].get("weekend", ""),
+                "",
+                "",
+            ])
+            for cell in sheet[row_number]:
+                cell.fill = PatternFill("solid", fgColor="DDEFF2")
+                cell.font = Font(name="Aptos", size=9, bold=True, color="173B4B")
+                cell.alignment = Alignment(vertical="center", wrap_text=True)
+                cell.border = body_border
+            sheet.merge_cells(start_row=row_number, start_column=2, end_row=row_number, end_column=3)
+            sheet.merge_cells(start_row=row_number, start_column=5, end_row=row_number, end_column=6)
+            sheet.cell(row_number, 2).fill = PatternFill("solid", fgColor="BDE8ED")
+            sheet.cell(row_number, 5).fill = PatternFill("solid", fgColor="D9E7F8")
+            row_number += 1
+
+    if not blocks and empty_message:
+        sheet.append([empty_message, "", "", "", "", "", ""])
+        sheet.merge_cells(start_row=row_number, start_column=1, end_row=row_number, end_column=7)
+        sheet.cell(row_number, 1).font = Font(name="Aptos", size=9, color="526777")
+        sheet.cell(row_number, 1).alignment = Alignment(vertical="center", wrap_text=True)
+
+    for column, width in zip("ABCDEFG", (27, 31, 28, 31, 32, 25, 30)):
+        sheet.column_dimensions[column].width = width
+    sheet.freeze_panes = "C5"
+    sheet.print_title_rows = "1:4"
+    sheet.print_area = f"A1:G{max(sheet.max_row, 4)}"
+    sheet.page_setup.orientation = "landscape"
+    sheet.page_setup.paperSize = sheet.PAPERSIZE_A4
+    sheet.page_setup.fitToWidth = 1
+    sheet.page_setup.fitToHeight = 0
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    sheet.page_margins.left = 0.25
+    sheet.page_margins.right = 0.25
+    sheet.page_margins.top = 0.4
+    sheet.page_margins.bottom = 0.4
+
+    output = BytesIO()
+    workbook.save(output)
+    response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    response["Content-Disposition"] = f'attachment; filename="{filename}.xlsx"'
+    return response
+
+
+def _export_ui_roster_pdf(blocks, filename, month_label, scope_description, total_assignments, empty_message=""):
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Table, TableStyle
+
+    company_name, logo_bytes = _ui_company_brand()
+    output = BytesIO()
+    page_size = landscape(A4)
+    available_width = page_size[0] - 18 * mm
+    document = SimpleDocTemplate(
+        output,
+        pagesize=page_size,
+        leftMargin=9 * mm,
+        rightMargin=9 * mm,
+        topMargin=8 * mm,
+        bottomMargin=13 * mm,
+        title=f"{company_name} - Duty roster - {month_label}",
+        author=company_name,
+    )
+    styles = getSampleStyleSheet()
+    company_style = ParagraphStyle("UIRosterCompany", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=11, leading=13, textColor=colors.HexColor("#173b4b"))
+    title_style = ParagraphStyle("UIRosterTitle", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=11, leading=13, textColor=colors.HexColor("#182230"), spaceBefore=3, spaceAfter=2)
+    scope_style = ParagraphStyle("UIRosterScope", parent=styles["Normal"], fontSize=7.5, leading=9, textColor=colors.HexColor("#526777"), spaceAfter=5)
+    cell_style = ParagraphStyle("UIRosterCell", parent=styles["BodyText"], fontSize=6.4, leading=7.5, spaceAfter=0)
+    header_style = ParagraphStyle("UIRosterHeader", parent=cell_style, alignment=TA_CENTER, fontName="Helvetica-Bold", fontSize=6.2, leading=7, textColor=colors.white)
+    body_widths = [32, 35, 42, 47, 47, 36, 40]
+    scale = available_width / sum(body_widths)
+    widths = [value * mm * scale for value in body_widths]
+    story = []
+
+    logo = ""
+    if logo_bytes:
+        try:
+            logo = Image(BytesIO(logo_bytes), width=15 * mm, height=15 * mm, kind="proportional")
+        except Exception:
+            logo = ""
+    brand = Table([[logo, Paragraph(escape(company_name), company_style)]], colWidths=[19 * mm, available_width - 19 * mm])
+    brand.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
+    story.extend((brand, Paragraph(f"Duty roster for {escape(month_label)}", title_style)))
+    scope_line = _ui_scope_line(scope_description, total_assignments)
+    if scope_line:
+        story.append(Paragraph(escape(scope_line), scope_style))
+
+    def paragraph(value, style=cell_style):
+        return Paragraph(escape(str(value or "")).replace("\n", "<br/>"), style)
+
+    data = [
+        [paragraph("WEEK BEGINNING–ENDING", header_style), paragraph("TIME IN HOURS", header_style), paragraph("ON DUTY", header_style), "", "", paragraph("SUPERVISOR FOR THE WEEK", header_style), paragraph("STAFF AVAILABILITY", header_style)],
+        ["", "", paragraph("PUBLIC HOLIDAY", header_style), paragraph("WEEKDAYS\n(working days)", header_style), paragraph("SATURDAY AND SUNDAY\n(weekend)", header_style), "", ""],
+    ]
+    spans = [(0, 0, 0, 1), (1, 0, 1, 1), (2, 0, 4, 0), (5, 0, 5, 1), (6, 0, 6, 1)]
+    off_shift_rows = []
+    for block in blocks:
+        shift_start = len(data)
+        for shift_row in block["rows"]:
+            data.append([paragraph(value) for value in shift_row["values"]])
+        shift_end = len(data) - 1
+        if shift_end > shift_start:
+            spans.extend(((0, shift_start, 0, shift_end), (6, shift_start, 6, shift_end)))
+        if block["off_shift"]:
+            off_shift_rows.append(len(data))
+            data.append([
+                "",
+                paragraph(block["off_shift"].get("holiday", "")),
+                "",
+                "",
+                paragraph(block["off_shift"].get("weekend", "")),
+                "",
+                "",
+            ])
+            spans.extend(((1, len(data) - 1, 2, len(data) - 1), (4, len(data) - 1, 5, len(data) - 1)))
+
+    if len(data) == 2:
+        spans.append((0, 2, 6, 2))
+        data.append([paragraph(empty_message or "No roster rows are available for this scope.")] + [""] * 6)
+
+    table = Table(data, repeatRows=2, colWidths=widths, hAlign="LEFT")
+    table_styles = [
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#173F52")),
+        ("BACKGROUND", (0, 1), (-1, 1), colors.HexColor("#285D72")),
+        ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#9AAEB6")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 3.5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 3.5),
+        ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+    ]
+    for span in spans:
+        table_styles.append(("SPAN", (span[0], span[1]), (span[2], span[3])))
+    for row_index in range(2, len(data)):
+        if row_index not in off_shift_rows and row_index % 2 == 1:
+            table_styles.append(("BACKGROUND", (0, row_index), (-1, row_index), colors.HexColor("#F0F5F7")))
+    for row_index in off_shift_rows:
+        table_styles.extend([
+            ("BACKGROUND", (0, row_index), (-1, row_index), colors.HexColor("#DDEFF2")),
+            ("BACKGROUND", (1, row_index), (2, row_index), colors.HexColor("#BDE8ED")),
+            ("BACKGROUND", (4, row_index), (5, row_index), colors.HexColor("#D9E7F8")),
+        ])
+    table.setStyle(TableStyle(table_styles))
+    story.append(table)
+    document.build(story, onFirstPage=_pdf_footer, onLaterPages=_pdf_footer)
+    response = HttpResponse(output.getvalue(), content_type="application/pdf")
+    response["Content-Disposition"] = f'attachment; filename="{filename}.pdf"'
+    return response
+
+
+def _export_ui_roster_docx(blocks, filename, month_label, scope_description, total_assignments, empty_message=""):
+    from docx import Document
+    from docx.enum.section import WD_ORIENT
+    from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT, WD_TABLE_ALIGNMENT
+    from docx.shared import Inches, Pt, RGBColor
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    company_name, logo_bytes = _ui_company_brand()
+    document = Document()
+    section = document.sections[0]
+    section.orientation = WD_ORIENT.LANDSCAPE
+    section.page_width, section.page_height = section.page_height, section.page_width
+    section.left_margin = Inches(.35)
+    section.right_margin = Inches(.35)
+    section.top_margin = Inches(.5)
+    section.bottom_margin = Inches(.45)
+    brand = section.header.paragraphs[0]
+    brand.alignment = 1
+    if logo_bytes:
+        try:
+            brand.add_run().add_picture(BytesIO(logo_bytes), width=Inches(.38))
+            brand.add_run("  ")
+        except Exception:
+            pass
+    brand_run = brand.add_run(company_name)
+    brand_run.bold = True
+    brand_run.font.size = Pt(10)
+    brand_run.font.color.rgb = RGBColor(23, 59, 75)
+    title = document.add_heading(f"Duty roster for {month_label}", level=1)
+    title.alignment = 0
+    for run in title.runs:
+        run.font.size = Pt(15)
+        run.font.color.rgb = RGBColor(24, 34, 48)
+    scope_line = _ui_scope_line(scope_description, total_assignments)
+    if scope_line:
+        scope_paragraph = document.add_paragraph(scope_line)
+        for run in scope_paragraph.runs:
+            run.font.size = Pt(8)
+            run.font.color.rgb = RGBColor(82, 103, 119)
+
+    table = document.add_table(rows=2, cols=7)
+    table.style = "Table Grid"
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    table.autofit = False
+    table.cell(0, 0).merge(table.cell(1, 0))
+    table.cell(0, 1).merge(table.cell(1, 1))
+    table.cell(0, 2).merge(table.cell(0, 4))
+    table.cell(0, 5).merge(table.cell(1, 5))
+    table.cell(0, 6).merge(table.cell(1, 6))
+    table.cell(0, 0).text = "Week beginning–ending"
+    table.cell(0, 1).text = "Time in hours"
+    table.cell(0, 2).text = "On duty"
+    table.cell(0, 5).text = "Supervisor for the week"
+    table.cell(0, 6).text = "Staff availability"
+    table.cell(1, 2).text = "Public holiday"
+    table.cell(1, 3).text = "Weekdays (working days)"
+    table.cell(1, 4).text = "Saturday and Sunday (weekend)"
+    widths = (1.3, 1.45, 1.3, 1.5, 1.6, 1.3, 1.55)
+
+    def shade_cell(cell, fill):
+        shading = OxmlElement("w:shd")
+        shading.set(qn("w:fill"), fill)
+        cell._tc.get_or_add_tcPr().append(shading)
+
+    for row_index, row in enumerate(table.rows):
+        for column_index, cell in enumerate(row.cells):
+            cell.width = Inches(widths[column_index])
+            cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+        header_properties = row._tr.get_or_add_trPr()
+        repeat_header = OxmlElement("w:tblHeader")
+        repeat_header.set(qn("w:val"), "true")
+        header_properties.append(repeat_header)
+    for cell in table.rows[0].cells:
+        shade_cell(cell, "173F52")
+        for paragraph in cell.paragraphs:
+            for run in paragraph.runs:
+                run.bold = True
+                run.font.color.rgb = RGBColor(255, 255, 255)
+                run.font.size = Pt(6.5)
+    for cell in table.rows[1].cells[2:5]:
+        shade_cell(cell, "285D72")
+        for paragraph in cell.paragraphs:
+            for run in paragraph.runs:
+                run.bold = True
+                run.font.color.rgb = RGBColor(255, 255, 255)
+                run.font.size = Pt(6.5)
+
+    row_fill_index = 0
+    for block in blocks:
+        shift_start = len(table.rows)
+        for shift_row in block["rows"]:
+            cells = table.add_row().cells
+            for index, value in enumerate(shift_row["values"]):
+                cells[index].text = value
+                cells[index].width = Inches(widths[index])
+                cells[index].vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.TOP
+                if row_fill_index % 2:
+                    shade_cell(cells[index], "F0F5F7")
+                for paragraph in cells[index].paragraphs:
+                    for run in paragraph.runs:
+                        run.font.size = Pt(7)
+                        if index == 1:
+                            run.bold = True
+                            run.font.color.rgb = RGBColor(23, 59, 75)
+            row_fill_index += 1
+        shift_end = len(table.rows) - 1
+        if shift_end > shift_start:
+            table.cell(shift_start, 0).merge(table.cell(shift_end, 0))
+            table.cell(shift_start, 6).merge(table.cell(shift_end, 6))
+        if block["off_shift"]:
+            cells = table.add_row().cells
+            for cell in cells:
+                shade_cell(cell, "DDEFF2")
+            cells[1].text = block["off_shift"].get("holiday", "")
+            cells[4].text = block["off_shift"].get("weekend", "")
+            cells[1].merge(cells[2])
+            cells[4].merge(cells[5])
+            shade_cell(cells[1], "BDE8ED")
+            shade_cell(cells[4], "D9E7F8")
+            for cell in (cells[1], cells[4]):
+                cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+                for paragraph in cell.paragraphs:
+                    for run in paragraph.runs:
+                        run.bold = True
+                        run.font.size = Pt(7)
+                        run.font.color.rgb = RGBColor(23, 59, 75)
+    if len(table.rows) == 2:
+        cells = table.add_row().cells
+        merged = cells[0].merge(cells[-1])
+        merged.text = empty_message or "No roster rows are available for this scope."
+        for run in merged.paragraphs[0].runs:
+            run.font.size = Pt(8)
+    output = BytesIO()
+    document.save(output)
+    response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    response["Content-Disposition"] = f'attachment; filename="{filename}.docx"'
+    return response
 
 
 def _assignment_export_row(item):
