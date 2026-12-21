@@ -462,7 +462,41 @@ class DashboardView(WanjalaMixin, View):
 
         export_format = (request.GET.get("export") or "").strip().lower()
         if export_format in {"csv", "xlsx", "pdf", "docx"}:
-            return export_weekly_tasks(matrix_rows, task_columns, period_start.strftime("%B %Y"), export_format)
+            if selected_plant:
+                scope_label = selected_plant.name
+            elif show_plant_selector:
+                scope_label = "All treatment plants"
+            else:
+                scope_label = "Plant assignment unavailable"
+            if selected_filter_section:
+                scope_label = f"{scope_label} · {selected_filter_section.name}"
+
+            if scope_issue == "plant":
+                empty_message = "No treatment plant is assigned to your account — Ask an administrator to set your plant assignment."
+            elif scope_issue == "section":
+                empty_message = "No matching section is available — Choose or request an active section configured for routine work in this plant."
+            elif scope_issue == "invalid_plant":
+                empty_message = "The selected treatment plant is unavailable — Choose a treatment plant from your permitted options."
+            elif scope_issue == "invalid_section":
+                empty_message = "The selected section is unavailable — Choose an active section configured for the selected plant."
+            elif not matrix_rows:
+                empty_message = "No weeks"
+            else:
+                empty_message = ""
+
+            return export_weekly_tasks(
+                matrix_rows,
+                task_columns,
+                period_start.strftime("%B %Y"),
+                export_format,
+                scope_label=scope_label,
+                total_task_plans=total_task_plans,
+                weekly_assignment_count=total_assignments,
+                search_query=search_query,
+                task_status_filter=task_status_filter,
+                scope_issue=bool(scope_issue),
+                empty_message=empty_message,
+            )
 
         query_url = self._query_url(request)
         export_urls = {fmt: query_url(export=fmt) for fmt in ("csv", "xlsx", "pdf", "docx")}
