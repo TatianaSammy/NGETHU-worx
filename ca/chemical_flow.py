@@ -228,7 +228,7 @@ class ChemicalWorkflowTaskView(
             "assign_analysts": "Select or reassign the permitted analyst who will carry out this chemical analysis.",
             "checklist": "Verify chemical integrity, stability, reactivity, and analytical baseline factors that directly impact laboratory test accuracy.",
             "complete_checklist": "Review the saved checklist and confirm it is complete before laboratory work begins.",
-            "start_analysis": "Only an assigned analyst can start. The system will present each required specification in turn.",
+            "start_analysis": "Confirm to open the ordered analysis workbench. Reagent standardization opens first whenever the selected methods require it, followed by the required assay parameters.",
             "record_result": "Enter the measured analytical values. The system calculates the result, checks the specification and records the appropriate pass/fail remark.",
             "record_input": "Enter the method-specific measurements and instrument inputs requested for this result.",
             "complete_analysis": "Finalize analysis after every required parameter has a result and all method inputs are recorded.",
@@ -576,6 +576,11 @@ class ChemicalWorkflowTaskView(
         """Return completed workflow steps to the batch workbench."""
         process = self.get_process()
         process.refresh_from_db()
+        if task_name == "start_analysis":
+            return reverse(
+                "ca:batch-workflow-action",
+                kwargs={"pk": process.batch_id, "node_name": "record_result"},
+            )
         if (
             task_name in {"record_result", "record_input"}
             and process.is_analysis_complete
@@ -1426,6 +1431,35 @@ class CompleteChecklistTaskView(ChemicalWorkflowTaskView):
 
 class StartAnalysisTaskView(ChemicalWorkflowTaskView):
     form_class = StartAnalysisForm
+
+    def get_context_data(self, *, form, **extra):
+        context = super().get_context_data(form=form, **extra)
+        process = self.get_process()
+        parameters = sorted(
+            list(process.required_specifications().select_related("method")),
+            key=analysis_parameter_order_key,
+        )
+        standardization_first = any(
+            RecordTestResultTaskView._parameter_requires_standardization(parameter)
+            for parameter in parameters
+        )
+        analysis_steps = []
+        if standardization_first:
+            analysis_steps.append({
+                "label": "Reagent standardization",
+                "kind": "standardization",
+            })
+        analysis_steps.extend(
+            {"label": parameter.parameter_name, "kind": "parameter"}
+            for parameter in parameters
+        )
+        request = process.analysis_request
+        context.update(
+            analysis_start_steps=analysis_steps,
+            analysis_start_standardization_first=standardization_first,
+            analysis_start_analysts=list(request.assigned_analysts.all()) if request else [],
+        )
+        return context
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()

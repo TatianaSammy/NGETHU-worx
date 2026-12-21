@@ -5,7 +5,7 @@
 
 {% block extra_styles %}
     {{ block.super }}
-    <link rel="stylesheet" href="{% static 'ca/css/components/advanced-forms.css' %}?v=20261217-contrast-gate-v1">
+    <link rel="stylesheet" href="{% static 'ca/css/components/advanced-forms.css' %}?v=20261221-analysis-launch-v1">
     <link rel="stylesheet" href="{% static 'ca/css/components/futuristic_forms_modal.css' %}?v=20261217-contrast-gate-v1">
     {% if flow_task.name == "checklist" %}<link rel="stylesheet" href="{% static 'ca/css/pages/checklist-workflow.css' %}?v=20261218-compact-checklist-v1">{% endif %}
     <style>
@@ -674,6 +674,52 @@
                 {{ alumina_procedure_state|json_script:"alumina-procedure-initial-state" }}
                 {{ alumina_standardizations|json_script:"alumina-standardizations-data" }}
                 {{ assay_field_defs|json_script:"alumina-field-defs-data" }}
+            {% elif flow_task.name == "start_analysis" %}
+                <section class="ca-analysis-launch" aria-labelledby="analysis-launch-title">
+                    <div class="ca-analysis-launch__intro">
+                        <span class="ca-analysis-launch__icon" aria-hidden="true"><i class="fa-solid fa-flask-vial"></i></span>
+                        <div>
+                            <p class="ca-form-eyebrow">Ready for laboratory work</p>
+                            <h3 id="analysis-launch-title">Start the ordered analysis sequence</h3>
+                            <p>Confirm once to open the analysis workbench at the first required step. Results are then entered in the assay order shown below.</p>
+                        </div>
+                    </div>
+
+                    <div class="ca-analysis-launch__facts">
+                        <div><span>Sample ID</span><strong>{{ batch.sample_id|default:batch.batch_number }}</strong></div>
+                        <div><span>Chemical</span><strong>{{ batch.chemical.name }}</strong></div>
+                        <div><span>Assigned analysts</span><strong>{% for analyst in analysis_start_analysts %}{% if not forloop.first %}, {% endif %}{{ analyst.get_full_name|default:analyst.get_username }}{% empty %}No analyst assigned{% endfor %}</strong></div>
+                    </div>
+
+                    <div class="ca-analysis-launch__sequence">
+                        <div class="ca-analysis-launch__sequence-head">
+                            <div><span class="ca-form-eyebrow">Analysis sequence</span><h4>Work proceeds in this order</h4></div>
+                            <span class="ca-analysis-launch__sequence-count">{{ analysis_start_steps|length }} step{{ analysis_start_steps|length|pluralize }}</span>
+                        </div>
+                        {% if analysis_start_steps %}
+                            <ol>
+                                {% for item in analysis_start_steps %}
+                                    <li{% if forloop.first %} class="is-first"{% endif %}>
+                                        <span class="ca-analysis-launch__step-number">{{ forloop.counter|stringformat:"02d" }}</span>
+                                        <span class="ca-analysis-launch__step-icon" aria-hidden="true"><i class="fa-solid {% if item.kind == 'standardization' %}fa-vial-circle-check{% else %}fa-flask{% endif %}"></i></span>
+                                        <strong>{{ item.label }}</strong>
+                                        {% if forloop.first %}<span class="ca-analysis-launch__first-tag">Starts here</span>{% endif %}
+                                    </li>
+                                {% endfor %}
+                            </ol>
+                        {% else %}
+                            <p class="ca-analysis-launch__empty">No required assay parameters are configured for this batch. Contact the laboratory administrator before starting.</p>
+                        {% endif %}
+                        {% if analysis_start_standardization_first %}
+                            <p class="ca-analysis-launch__note"><i class="fa-solid fa-circle-info" aria-hidden="true"></i> This method requires reagent standardization, so the workbench will open on Standardization first.</p>
+                        {% endif %}
+                    </div>
+
+                    <div class="ca-analysis-launch__confirm">
+                        <label for="{{ form.confirm.id_for_label }}">{{ form.confirm }}<span>{{ form.confirm.label }} <span class="ca-required-star" aria-hidden="true">*</span></span></label>
+                        {% if form.confirm.errors %}<div class="ca-field-errors" role="alert">{{ form.confirm.errors }}</div>{% endif %}
+                    </div>
+                </section>
             {% elif form_tabs %}
                 <div class="ca-inspection-tabs" data-inspection-tabs data-package-count="{{ inspection.package_count }}" data-weight-tolerance="{{ inspection.weight_tolerance }}" data-inspection-today="{{ inspection_today }}" data-bill-of-lading-recorded="{% if inspection.bill_of_lading %}true{% else %}false{% endif %}">
                     <div class="ca-inspection-tabs__list" role="tablist" aria-label="Committee inspection sections">
@@ -1385,7 +1431,7 @@
                         </button>
                     {% else %}
                         <button type="submit" class="ca-form-button ca-form-button--primary"{% if flow_task.name == "inspection_committee" %} data-inspection-submit data-quorum-ready="{% if committee_attendance.quorum_met %}true{% else %}false{% endif %}" disabled aria-disabled="true"{% elif flow_task.name == "qa_review" %} data-qa-submit data-qad-managed data-has-failed="{% if qa_stats.failed %}true{% else %}false{% endif %}" disabled aria-disabled="true"{% elif ph_procedure %} data-ph-final-submit data-ph-setup-ready="{% if not formula_setup_error %}true{% else %}false{% endif %}"{% if formula_setup_error or not ph_procedure_state.complete %} disabled aria-disabled="true"{% endif %}{% elif alumina_procedure %} data-alumina-final-submit data-alumina-setup-ready="{% if not formula_setup_error %}true{% else %}false{% endif %}"{% if formula_setup_error or not alumina_procedure_state.complete %} disabled aria-disabled="true"{% endif %}{% elif flow_task.name == "committee_report_gate" or formula_setup_error or committee_attendance and not committee_attendance.quorum_met %} disabled aria-disabled="true"{% endif %}>
-                            {% if flow_task.name == "inspection_committee" %}<i class="fa-solid fa-clipboard-check" aria-hidden="true"></i> Submit committee inspection{% elif flow_task.name == "supply_chain_review" %}<i class="fa-solid fa-scale-balanced" aria-hidden="true"></i> Record Supply Chain decision{% elif flow_task.name == "committee_report_gate" %}<i class="fa-solid fa-hourglass-half" aria-hidden="true"></i> Await committee decision{% elif flow_task.name == "qa_review" and qa_stats.failed %}<i class="fa-solid fa-file-circle-exclamation" aria-hidden="true"></i> Reject batch &amp; issue non-conforming CoA{% elif flow_task.name == "qa_review" %}<i class="fa-solid fa-certificate" aria-hidden="true"></i> Finalize review &amp; issue CoA{% elif formula_result %}<i class="fa-solid fa-calculator" aria-hidden="true"></i> Calculate, evaluate and continue{% else %}<i class="fa-solid fa-check" aria-hidden="true"></i> Save and continue{% endif %}
+                            {% if flow_task.name == "inspection_committee" %}<i class="fa-solid fa-clipboard-check" aria-hidden="true"></i> Submit committee inspection{% elif flow_task.name == "supply_chain_review" %}<i class="fa-solid fa-scale-balanced" aria-hidden="true"></i> Record Supply Chain decision{% elif flow_task.name == "committee_report_gate" %}<i class="fa-solid fa-hourglass-half" aria-hidden="true"></i> Await committee decision{% elif flow_task.name == "qa_review" and qa_stats.failed %}<i class="fa-solid fa-file-circle-exclamation" aria-hidden="true"></i> Reject batch &amp; issue non-conforming CoA{% elif flow_task.name == "qa_review" %}<i class="fa-solid fa-certificate" aria-hidden="true"></i> Finalize review &amp; issue CoA{% elif flow_task.name == "start_analysis" %}<i class="fa-solid fa-play" aria-hidden="true"></i> Confirm &amp; open first analysis step{% elif formula_result %}<i class="fa-solid fa-calculator" aria-hidden="true"></i> Calculate, evaluate and continue{% else %}<i class="fa-solid fa-check" aria-hidden="true"></i> Save and continue{% endif %}
                         </button>
                     {% endif %}
                 </div>

@@ -2987,7 +2987,7 @@ class FormulaDrivenChemicalAnalysisForm(forms.Form):
 class StartAnalysisForm(forms.Form):
     confirm = forms.BooleanField(
         required=True,
-        label="Confirm that analysis is ready to start",
+        label="I confirm that this batch is ready and I am starting laboratory analysis",
     )
 
     def __init__(
