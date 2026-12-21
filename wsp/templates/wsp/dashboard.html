@@ -4,7 +4,7 @@
 {% block title %}WSP Operational Command | NCWSC{% endblock %}
 
 {% block extra_styles %}
-<link rel="stylesheet" href="{% static 'wsp/css/wsp_cockpit.css' %}?v=20261217-responsive-auto-sidebar-v5">
+<link rel="stylesheet" href="{% static 'wsp/css/wsp_cockpit.css' %}?v=20261221-dashboard-topbar-toggle">
 {% endblock %}
 
 {% block header %}
@@ -21,7 +21,7 @@
     <div id="wspToast" class="alert alert-info py-2 px-3 mb-2 d-none" role="status" style="font-size:0.82rem;"></div>
 
     <!-- Global Main Menu & Operational Unit Control Bar -->
-    <section class="wsp-assessment-bar" aria-label="Main Menu & Operational Assessment Controls">
+    <section class="wsp-assessment-bar" id="wsp-assessment-bar" aria-label="Main Menu & Operational Assessment Controls">
         <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
             <div>
                 <strong style="font-size:0.88rem;"><i class="fas fa-sitemap text-info me-1"></i> Main Menu — Operational Unit &amp; Assessment Scope</strong>
@@ -796,5 +796,5 @@
 {% block extra_scripts %}
 {{ dashboard_json_payload|json_script:"wsp-initial-payload" }}
 <script src="{% static 'js/Chart.min.js' %}"></script>
-<script src="{% static 'wsp/js/wsp_cockpit.js' %}?v=20261217-responsive-auto-sidebar-v5" defer></script>
+<script src="{% static 'wsp/js/wsp_cockpit.js' %}?v=20261221-dashboard-topbar-toggle" defer></script>
 {% endblock %}

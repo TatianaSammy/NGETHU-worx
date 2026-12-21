@@ -15,6 +15,10 @@
     backdrop-filter: blur(12px);
 }
 
+#ca-context-topbar[hidden] {
+    display: none !important;
+}
+
 .ca-topbar-left,
 .ca-topbar-right {
     display: flex;

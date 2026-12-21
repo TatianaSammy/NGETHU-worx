@@ -95,6 +95,32 @@
         locEl.innerHTML = locs.map((l) => `<option value="${esc(l)}">${esc(l)}</option>`).join("");
     }
 
+    function initializeAssessmentBarToggle() {
+        const toggle = document.getElementById("wsp-filter-toggle");
+        const bar = document.getElementById("wsp-assessment-bar");
+        if (!toggle || !bar) return;
+
+        const setExpanded = (expanded) => {
+            bar.hidden = !expanded;
+            toggle.setAttribute("aria-expanded", String(expanded));
+            toggle.setAttribute("aria-label", expanded ? "Hide WSP top bar" : "Show WSP top bar");
+            toggle.title = expanded ? "Hide WSP top bar" : "Show WSP top bar";
+            const icon = toggle.querySelector("i");
+            if (icon) icon.className = expanded ? "fas fa-minus" : "fas fa-plus";
+        };
+
+        try {
+            setExpanded(window.sessionStorage.getItem("wsp-assessment-bar-expanded") !== "false");
+        } catch (error) {
+            setExpanded(true);
+        }
+        toggle.addEventListener("click", () => {
+            const expanded = toggle.getAttribute("aria-expanded") !== "true";
+            setExpanded(expanded);
+            try { window.sessionStorage.setItem("wsp-assessment-bar-expanded", String(expanded)); } catch (error) { /* Browser storage is optional. */ }
+        });
+    }
+
     // ------------------------------------------------------------------
     // Render Functions
     // ------------------------------------------------------------------
@@ -612,6 +638,7 @@
     }
 
     document.addEventListener("DOMContentLoaded", () => {
+        initializeAssessmentBarToggle();
         initializeSidebar();
 
         const el = document.getElementById("wsp-initial-payload");

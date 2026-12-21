@@ -270,6 +270,10 @@
     margin-bottom: 1rem;
 }
 
+.wsp-assessment-bar[hidden] {
+    display: none !important;
+}
+
 .wsp-form-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
