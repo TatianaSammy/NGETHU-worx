@@ -1428,13 +1428,26 @@ class ChemicalAnalysisRequest(models.Model):
             if request.status != type(self).Status.PENDING:
                 return request.assigned_analysts.all()
 
+            # Preserve explicit manual selections. For automatic assignment,
+            # first reconcile this week's CA task with today's active SC shift;
+            # task ownership is weekly while the people rostered on each shift
+            # can change from day to day.
+            if request.assigned_analysts.exists() and request.manual_assigned_at:
+                return request.assigned_analysts.all()
+
+            from weeklytasks.services.chemical_analysis import (
+                ensure_current_shift_chemical_analysis_owner,
+            )
+
+            ensure_current_shift_chemical_analysis_owner(
+                treatment_plant_id=request.batch.treatment_plant_id,
+                now=now,
+            )
+
             if request.assigned_analysts.exists():
-                # Preserve explicit manual selections. Automatic assignments
-                # must still match the weekly owner and active SC shift now;
-                # an analyst who was eligible on an earlier shift must not
-                # block reassignment to today's eligible owner.
-                if request.manual_assigned_at:
-                    return request.assigned_analysts.all()
+                # Automatic assignments must still match the weekly owner and
+                # active SC shift now; an analyst who was eligible on an earlier
+                # shift must not block reassignment to today's eligible owner.
 
                 assigned_ids = set(
                     request.assigned_analysts.values_list("pk", flat=True)
