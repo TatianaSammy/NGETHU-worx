@@ -4818,6 +4818,18 @@ class ChemicalAnalysisProcess(Process):
             extra_fields={"analysis_completed_at": now},
         )
 
+        try:
+            from ca.services.workflow_notifications import notify_analysis_completed
+
+            notify_analysis_completed(self, completed_by=performed_by, now=now)
+        except Exception:
+            # A notification delivery issue must not roll back finalized
+            # analysis results or make the analyst's completed submission fail.
+            logger.exception(
+                "Could not notify the duty roster that chemical analysis process %s completed",
+                self.pk,
+            )
+
         return self
 
     @transaction.atomic

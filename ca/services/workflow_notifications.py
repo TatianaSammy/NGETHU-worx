@@ -644,6 +644,146 @@ def notify_analyst_assignment(analysis_request, *, now=None):
     return created
 
 
+@transaction.atomic
+def notify_analysis_completed(process, *, completed_by=None, now=None):
+    """Notify the active Laboratory roster and eligible CoA approvers.
+
+    Notifications are idempotent for each recorded analysis completion and are
+    visible in the CA workflow inbox. The active SC shift roster is resolved at
+    the completion timestamp; assigned performers and eligible independent
+    Chemical Cert Approvers are included even if they are not in that roster.
+    """
+    if not getattr(process, "pk", None) or not getattr(process, "batch_id", None):
+        return []
+
+    batch = process.batch
+    plant_id = batch.treatment_plant_id
+    if not plant_id:
+        return []
+
+    local_now = timezone.localtime(
+        now or process.analysis_completed_at or timezone.now()
+    )
+    recipients_by_id = {}
+    from ca.analyst_eligibility import current_laboratory_roster_context
+    from sc.models import ShiftAssignment
+
+    laboratory_section, active_shift, roster_date = current_laboratory_roster_context(
+        treatment_plant_id=plant_id,
+        now=local_now,
+    )
+    if laboratory_section is not None and active_shift is not None and roster_date is not None:
+        # Include every active employee listed on the SC roster for the shift,
+        # including staff whose attendance has not been marked present yet.
+        roster_assignments = ShiftAssignment.objects.filter(
+            shift_id=active_shift.pk,
+            date=roster_date,
+            is_deleted=False,
+            shift__is_deleted=False,
+            shift__treatment_plant_id=plant_id,
+            staff__is_active=True,
+            staff__assigned_treatment_plant_id=plant_id,
+            staff__section_id=laboratory_section.pk,
+        ).select_related("staff")
+        for assignment in roster_assignments:
+            recipients_by_id[assignment.staff_id] = assignment.staff
+
+        # Add temporary and designated shift supervisors as roster recipients.
+        for user in _scheduled_section_users_for_shift(
+            plant_id=plant_id,
+            section_id=laboratory_section.pk,
+            shift=active_shift,
+            shift_date=roster_date,
+            now=local_now,
+        ):
+            recipients_by_id[user.pk] = user
+
+    assigned_analysts = []
+    if process.analysis_request_id:
+        assigned_analysts = list(
+            process.analysis_request.assigned_analysts.filter(is_active=True)
+        )
+    for user in (*assigned_analysts, completed_by, process.assigned_analyst):
+        if (
+            user is not None
+            and getattr(user, "is_active", False)
+            and (
+                user.is_superuser
+                or user.assigned_treatment_plant_id == plant_id
+            )
+        ):
+            recipients_by_id[user.pk] = user
+
+    from ca.services.policies import eligible_chemist_cert_approvers
+
+    for approver in eligible_chemist_cert_approvers(process):
+        user = approver.user
+        if user.is_superuser or user.assigned_treatment_plant_id == plant_id:
+            recipients_by_id[user.pk] = user
+
+    if not recipients_by_id:
+        logger.warning(
+            "Analysis %s completed for batch %s but no duty-roster or certificate-approver recipients were found.",
+            process.pk,
+            batch.pk,
+        )
+        return []
+
+    chemical_name = batch.chemical.name if batch.chemical_id else "Chemical"
+    batch_ref = batch.sample_id or batch.batch_number or str(batch.pk)
+    title = f"Analysis complete · {batch_ref}"
+    message = (
+        f"Chemical analysis for {chemical_name} batch {batch_ref} is complete. "
+        "All required parameters have been recorded. The batch is awaiting "
+        "independent Chemist Review and Certificate of Analysis issuance."
+    )
+    completed_at = process.analysis_completed_at or local_now
+    dedupe_key = (
+        f"analysis-complete:{process.pk}:"
+        f"{timezone.localtime(completed_at):%Y%m%d%H%M%S%f}"
+    )
+    url = f"{reverse('ca:batch-detail', kwargs={'pk': batch.pk})}?stage=quality"
+
+    created = []
+    for recipient in recipients_by_id.values():
+        alert, was_created = ChemicalWorkflowAlert.objects.get_or_create(
+            recipient=recipient,
+            dedupe_key=dedupe_key,
+            defaults={
+                "batch": batch,
+                "analysis_request_id": process.analysis_request_id,
+                "alert_type": "ca_analysis_complete",
+                "title": title[:180],
+                "message": message,
+                "url": url,
+                "severity": "medium",
+            },
+        )
+        if was_created:
+            created.append(alert)
+
+    if created:
+        try:
+            from ca.signals import broadcast_dashboard_event
+
+            transaction.on_commit(lambda: broadcast_dashboard_event(
+                "chemical_workflow_alert",
+                {
+                    "alert_ids": [alert.pk for alert in created],
+                    "batch_id": batch.pk,
+                    "process_id": process.pk,
+                    "alert_type": "ca_analysis_complete",
+                    "plant_id": plant_id,
+                },
+            ))
+        except Exception:
+            logger.exception(
+                "Could not broadcast chemical analysis completion notification for process %s",
+                process.pk,
+            )
+    return created
+
+
 def escalate_due_chemical_workflows(*, now=None):
     now = now or timezone.now()
     counts = {"assignment_pending": 0, "assignment": 0, "analysis": 0, "supplier_collection": 0, "stalled": 0}

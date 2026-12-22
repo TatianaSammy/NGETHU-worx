@@ -5,22 +5,27 @@
 
 {% block extra_css %}
     {{ block.super }}
-    <link rel="stylesheet" href="{% static 'ca/css/pages/batch-workbench.css' %}?v=20261222-analysis-complete-v2">
+    <link rel="stylesheet" href="{% static 'ca/css/pages/batch-workbench.css' %}?v=20261222-analysis-complete-v3">
 {% endblock %}
 
 {% block content %}
 <main class="ca-batch-workbench" aria-labelledby="batch-workbench-title" data-workbench>
     {% if request.GET.analysis_complete == "1" %}
-        <section class="ca-analysis-complete-banner" role="status" aria-live="assertive" aria-labelledby="ca-analysis-complete-title">
-            <span class="ca-analysis-complete-banner__mark" aria-hidden="true"><i class="fa-solid fa-award"></i></span>
-            <div class="ca-analysis-complete-banner__copy">
-                <p class="ca-analysis-complete-banner__eyebrow">LABORATORY MILESTONE · COMPLETE</p>
-                <h2 id="ca-analysis-complete-title">Congratulations — chemical analysis is complete</h2>
-                <p>All required parameters for {{ batch.chemical.name }} batch {{ batch.sample_id }} have been recorded. You are back at the batch process overview.</p>
+        <dialog class="ca-analysis-complete-dialog" data-ca-analysis-complete-dialog role="alertdialog" aria-modal="true" aria-labelledby="ca-analysis-complete-title" aria-describedby="ca-analysis-complete-message">
+            <div class="ca-analysis-complete-dialog__body">
+                <span class="ca-analysis-complete-dialog__mark" aria-hidden="true"><i class="fa-solid fa-award"></i></span>
+                <p class="ca-analysis-complete-dialog__eyebrow">LABORATORY MILESTONE · COMPLETE</p>
+                <h2 id="ca-analysis-complete-title">Congratulations — analysis is complete</h2>
+                <p class="ca-analysis-complete-dialog__message" id="ca-analysis-complete-message">All required parameters for {{ batch.chemical.name }} batch {{ batch.sample_id }} have been recorded. The batch is now awaiting Chemist Review.</p>
+                <span class="ca-analysis-complete-dialog__badge"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> {{ process.completed_test_count|default:0 }} / {{ process.required_test_count|default:0 }} parameters complete</span>
+                <span class="sr-only" data-ca-analysis-complete-voice>Chemical analysis is complete for {{ batch.chemical.name }} batch {{ batch.sample_id }}. Congratulations. All required parameters have been recorded and the batch is awaiting Chemist Review.</span>
             </div>
-            <span class="ca-analysis-complete-banner__badge"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> {{ process.completed_test_count|default:0 }} / {{ process.required_test_count|default:0 }} complete</span>
-            <span class="sr-only" data-ca-analysis-complete-voice>Chemical analysis is complete for {{ batch.chemical.name }} batch {{ batch.sample_id }}. Congratulations. All required parameters have been recorded.</span>
-        </section>
+            <div class="ca-analysis-complete-dialog__footer">
+                <span><i class="fa-solid fa-bell" aria-hidden="true"></i> The duty roster and Cert Approver have been notified.</span>
+                <button class="ca-analysis-complete-dialog__close" type="button" data-ca-analysis-complete-close>Continue</button>
+            </div>
+            <div class="ca-analysis-complete-dialog__timer" aria-hidden="true"><span></span></div>
+        </dialog>
     {% endif %}
     {% for message in messages %}
         {% if "committee-inspection-success" in message.tags or "committee-inspection-review" in message.tags %}
@@ -286,6 +291,22 @@
         (() => {
             const alertNode = document.querySelector("[data-ca-analysis-complete-voice]");
             if (!alertNode) return;
+            const dialog = document.querySelector("[data-ca-analysis-complete-dialog]");
+            const closeButton = dialog?.querySelector("[data-ca-analysis-complete-close]");
+            const closeDialog = () => {
+                if (dialog?.open) dialog.close();
+                else dialog?.removeAttribute("open");
+            };
+            if (dialog) {
+                if (typeof dialog.showModal === "function") dialog.showModal();
+                else dialog.setAttribute("open", "");
+                closeButton?.focus();
+                closeButton?.addEventListener("click", closeDialog, { once: true });
+                dialog.addEventListener("click", (event) => {
+                    if (event.target === dialog) closeDialog();
+                });
+                window.setTimeout(closeDialog, 5000);
+            }
             const message = alertNode.textContent.replace(/\s+/g, " ").trim();
             const pageUrl = new URL(window.location.href);
             pageUrl.searchParams.delete("analysis_complete");
