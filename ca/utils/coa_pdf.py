@@ -8,7 +8,7 @@ from io import BytesIO
 from typing import Any
 
 import qrcode
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4
@@ -527,13 +527,19 @@ def create_logo_watermark(logo, opacity: float = 0.30) -> Image.Image | None:
 
 
 def _company_header_logo_reader(logo) -> ImageReader | None:
-    """Blend a light square logo canvas into the certificate's dark header."""
+    """Prepare a crisp, color-rich company mark with its pale canvas feathered away."""
     if not logo:
         return None
     try:
         with logo.open("rb") as source:
             image = Image.open(source).convert("RGBA")
         image.thumbnail((1000, 1000), Image.Resampling.LANCZOS)
+        alpha_channel = image.getchannel("A")
+        rgb = Image.merge("RGB", image.split()[:3])
+        rgb = ImageEnhance.Color(rgb).enhance(1.14)
+        rgb = ImageEnhance.Contrast(rgb).enhance(1.08)
+        image = rgb.convert("RGBA")
+        image.putalpha(alpha_channel)
 
         pixels = image.load()
         width, height = image.size
@@ -632,17 +638,18 @@ def _certificate_brand_background() -> ImageReader:
 
 
 def _certificate_header_background() -> ImageReader:
-    """Create a deep, cool header with luminous oval brand-color spirals."""
+    """Create a brighter brand aurora with a seamless luminous field behind the logo."""
     global _CERTIFICATE_HEADER_BACKGROUND
     if _CERTIFICATE_HEADER_BACKGROUND is None:
         width, height = 1680, 300
         base = Image.new("RGBA", (width, height), (5, 17, 39, 255))
         draw = ImageDraw.Draw(base)
         gradient_stops = (
-            (0.0, (5, 18, 42)),
-            (0.38, (10, 38, 70)),
-            (0.72, (10, 48, 75)),
-            (1.0, (7, 24, 55)),
+            (0.0, (8, 34, 72)),
+            (0.28, (12, 68, 112)),
+            (0.57, (13, 99, 126)),
+            (0.78, (24, 77, 139)),
+            (1.0, (12, 41, 88)),
         )
         for x in range(width):
             progress = x / max(1, width - 1)
@@ -668,40 +675,49 @@ def _certificate_header_background() -> ImageReader:
         )
         base = Image.alpha_composite(base, glow.filter(ImageFilter.GaussianBlur(92)))
 
-        # Layer a cool aurora behind the company mark. The uploaded logo's
-        # pale canvas is made transparent separately, so this light field
-        # reads as a soft transition into navy instead of a white tile.
+        # Build a broad, multi-tone radial field around the company mark. The
+        # large blurred ellipses blend into the brighter header without adding
+        # a box behind the logo; its pale canvas is feathered separately.
         logo_aurora = Image.new("RGBA", (width, height), (0, 0, 0, 0))
         aurora_draw = ImageDraw.Draw(logo_aurora)
         aurora_draw.ellipse(
-            (18, 0, 324, 300),
-            fill=(33, 163, 197, 56),
+            (-170, -180, 530, 480),
+            fill=(30, 166, 207, 92),
         )
         aurora_draw.ellipse(
-            (40, 12, 302, 288),
-            fill=(44, 119, 208, 74),
+            (0, -16, 360, 316),
+            fill=(32, 137, 223, 112),
         )
         aurora_draw.ellipse(
-            (62, 28, 280, 272),
-            fill=(73, 210, 212, 52),
+            (28, 6, 332, 294),
+            fill=(40, 195, 208, 104),
         )
         aurora_draw.ellipse(
-            (83, 48, 259, 252),
-            fill=(196, 239, 250, 54),
+            (63, 32, 297, 268),
+            fill=(117, 220, 229, 66),
         )
-        base = Image.alpha_composite(base, logo_aurora.filter(ImageFilter.GaussianBlur(36)))
+        warm_edge = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        ImageDraw.Draw(warm_edge).ellipse(
+            (68, 75, 285, 304),
+            fill=(239, 179, 53, 35),
+        )
+        logo_aurora = Image.alpha_composite(
+            logo_aurora,
+            warm_edge.filter(ImageFilter.GaussianBlur(47)),
+        )
+        base = Image.alpha_composite(base, logo_aurora.filter(ImageFilter.GaussianBlur(54)))
 
-        # Fine orbital rings and distant pin lights add a quiet celestial
-        # detail without crossing the primary text baselines.
+        # A fine illuminated orbit distinguishes the logo while its feathered
+        # edge keeps the glow flowing into the surrounding color field.
         logo_orbits = Image.new("RGBA", (width, height), (0, 0, 0, 0))
         orbit_draw = ImageDraw.Draw(logo_orbits)
         for bounds, color, stroke_width in (
-            ((28, 13, 312, 287), (84, 222, 236, 56), 2),
-            ((48, 31, 292, 269), (107, 166, 255, 45), 2),
-            ((70, 51, 270, 249), (135, 230, 220, 38), 1),
+            ((24, 8, 316, 292), (119, 238, 245, 112), 3),
+            ((43, 25, 297, 275), (112, 178, 255, 78), 2),
+            ((64, 43, 276, 257), (170, 245, 225, 62), 1),
         ):
             orbit_draw.ellipse(bounds, outline=color, width=stroke_width)
-        base = Image.alpha_composite(base, logo_orbits.filter(ImageFilter.GaussianBlur(2.2)))
+        base = Image.alpha_composite(base, logo_orbits.filter(ImageFilter.GaussianBlur(2.8)))
 
         star_field = Image.new("RGBA", (width, height), (0, 0, 0, 0))
         star_draw = ImageDraw.Draw(star_field)
@@ -747,7 +763,7 @@ def _certificate_header_background() -> ImageReader:
             first, second = palette[index], palette[(index + 1) % len(palette)]
             return tuple(round(a + (b - a) * blend) for a, b in zip(first, second))
 
-        for offset, turns, alpha, line_width in ((0.1, 1.45, 62, 82), (2.25, 1.55, 45, 40), (4.35, 1.35, 38, 15)):
+        for offset, turns, alpha, line_width in ((0.1, 1.45, 78, 88), (2.25, 1.55, 58, 46), (4.35, 1.35, 48, 17)):
             points = []
             steps = 460
             for step in range(steps + 1):
@@ -769,13 +785,13 @@ def _certificate_header_background() -> ImageReader:
         ribbons = ribbons.filter(ImageFilter.GaussianBlur(19))
         base = Image.alpha_composite(base, ribbons)
 
-        # Smooth navy scrims keep all white header copy legible while the
-        # aurora and spiral ribbons remain visible around the text columns.
+        # Soft deep text zones retain contrast over the brighter gradients
+        # without interrupting the continuous color transition.
         text_scrims = Image.new("RGBA", (width, height), (0, 0, 0, 0))
         scrim_draw = ImageDraw.Draw(text_scrims)
-        scrim_draw.rounded_rectangle((265, 55, 950, 240), radius=52, fill=(3, 13, 31, 72))
-        scrim_draw.rounded_rectangle((1015, 47, 1645, 253), radius=50, fill=(3, 13, 31, 70))
-        base = Image.alpha_composite(base, text_scrims.filter(ImageFilter.GaussianBlur(23)))
+        scrim_draw.rounded_rectangle((265, 55, 950, 240), radius=52, fill=(3, 13, 31, 102))
+        scrim_draw.rounded_rectangle((1015, 47, 1645, 253), radius=50, fill=(3, 13, 31, 96))
+        base = Image.alpha_composite(base, text_scrims.filter(ImageFilter.GaussianBlur(25)))
 
         buffer = BytesIO()
         base.save(buffer, format="PNG", optimize=True)
@@ -1538,7 +1554,7 @@ def _draw_header(
     )
     c.restoreState()
     logo_reader = company.get("logo_reader")
-    logo_x, logo_y, logo_size = margin, PAGE_HEIGHT - 85, 56
+    logo_x, logo_y, logo_size = margin, PAGE_HEIGHT - 91, 64
     if logo_reader:
         try:
             c.drawImage(
