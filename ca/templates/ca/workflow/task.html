@@ -104,6 +104,32 @@
         .ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-workflow-field :is(input:not([type="checkbox"]),select){min-height:32px;padding:5px 8px}
         .ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-workflow-field textarea{min-height:56px;padding:6px 8px}
         .ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-inspection-step-actions{padding-top:7px}
+        .ca-advanced-form-panel:has(.ca-inspection-tabs) .ca-advanced-form{padding:6px 10px 0}
+        .ca-inspection-tabs{gap:5px}
+        .ca-inspection-tabs__list{gap:3px;padding:3px}
+        .ca-inspection-tab{min-height:36px;gap:7px;padding:5px 8px;font-size:.7rem}
+        .ca-inspection-tab__step{width:22px;height:22px;flex-basis:22px;border-radius:6px;font-size:.6rem}
+        .ca-inspection-tab-panel{gap:5px}
+        .ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-inspection-receipt-summary{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px 8px;padding:6px 8px}
+        .ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-inspection-receipt-summary > div{gap:1px}
+        .ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-inspection-receipt-summary span{font-size:.55rem}
+        .ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-inspection-receipt-summary strong{font-size:.65rem;line-height:1.25}
+        .ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-inspection-receipt-summary__note{gap:2px;padding-top:4px;font-size:.64rem}
+        .ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-form-sections{gap:5px}
+        .ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-form-section__heading{gap:6px;padding:4px 8px}
+        .ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-form-section__icon{width:22px;height:22px;flex-basis:22px;border-radius:6px;font-size:.65rem}
+        .ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-form-section__heading h3{font-size:.74rem}
+        .ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-form-section__heading p{margin-top:1px;font-size:.6rem}
+        .ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-workflow-fields{gap:5px 8px;padding:6px 8px}
+        .ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-workflow-field{gap:2px}
+        .ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-workflow-field > label{font-size:.64rem;line-height:1.25}
+        .ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-workflow-field :is(input:not([type="checkbox"]),select){min-height:29px;padding:4px 7px;font-size:.7rem}
+        .ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-workflow-field textarea{min-height:44px;padding:5px 7px}
+        .ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-form-help{font-size:.59rem;line-height:1.25}
+        .ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-inspection-step-actions{gap:8px;padding-top:4px}
+        .ca-inspection-gate-message{margin:5px 0 0;padding:6px 8px;font-size:.68rem;line-height:1.35}
+        @media(min-width:1100px){.ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-workflow-fields{grid-template-columns:repeat(4,minmax(0,1fr))}}
+        @media(max-width:900px){.ca-inspection-tab-panel[data-inspection-tab-panel="committee"] .ca-inspection-receipt-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
         .ca-inspection-confirm-dialog{border-color:var(--theme-border-strong);background:var(--theme-surface);color:var(--theme-text)}
         .ca-inspection-confirm-dialog h2{color:var(--theme-text)}
         .ca-inspection-confirm-dialog p{color:var(--theme-text-secondary)}
