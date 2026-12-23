@@ -1570,10 +1570,22 @@ class ChemicalBatchDetailView(
         workflow_stages, selected_stage, current_stage, workflow_progress = self._workflow_stage_context(
             batch, process, analysis_request, checklist, coa
         )
+        analysis_complete_ready = bool(
+            process
+            and process.analysis_completed_at
+            and process.is_analysis_complete
+            and not process.has_pending_tests
+            and not process.pending_inputs.exists()
+        )
+        analysis_complete_alert = analysis_complete_ready and (
+            self.request.GET.get("analysis_complete") == "1"
+            or process.is_analysis_performer(user)
+        )
 
         context.update(
             {
                 "process": process,
+                "analysis_complete_alert": analysis_complete_alert,
                 "analysis_request": analysis_request,
                 "analyst_assignment_url": (
                     reverse("ca:request-assign-analyst", kwargs={"pk": analysis_request.pk})

@@ -10,8 +10,8 @@
 
 {% block content %}
 <main class="ca-batch-workbench" aria-labelledby="batch-workbench-title" data-workbench>
-    {% if request.GET.analysis_complete == "1" %}
-        <dialog class="ca-analysis-complete-dialog" data-ca-analysis-complete-dialog role="alertdialog" aria-modal="true" aria-labelledby="ca-analysis-complete-title" aria-describedby="ca-analysis-complete-message">
+    {% if analysis_complete_alert %}
+        <dialog class="ca-analysis-complete-dialog" data-ca-analysis-complete-dialog data-ca-analysis-complete-batch="{{ batch.pk }}" data-ca-analysis-complete-at="{{ process.analysis_completed_at|date:'U' }}" open role="alertdialog" aria-modal="true" aria-labelledby="ca-analysis-complete-title" aria-describedby="ca-analysis-complete-message">
             <div class="ca-analysis-complete-dialog__body">
                 <span class="ca-analysis-complete-dialog__mark" aria-hidden="true"><i class="fa-solid fa-award"></i></span>
                 <p class="ca-analysis-complete-dialog__eyebrow">LABORATORY MILESTONE · COMPLETE</p>
@@ -297,9 +297,28 @@
                 if (dialog?.open) dialog.close();
                 else dialog?.removeAttribute("open");
             };
+            const explicitCompletion = new URL(window.location.href).searchParams.get("analysis_complete") === "1";
+            const completionKey = dialog
+                ? `qad-ca-analysis-complete:${dialog.dataset.caAnalysisCompleteBatch}:${dialog.dataset.caAnalysisCompleteAt}`
+                : "";
+            if (dialog && completionKey && !explicitCompletion) {
+                try {
+                    if (window.localStorage.getItem(completionKey) === "1") {
+                        closeDialog();
+                        return;
+                    }
+                } catch (_) {}
+            }
+            if (completionKey) {
+                try { window.localStorage.setItem(completionKey, "1"); } catch (_) {}
+            }
             if (dialog) {
-                if (typeof dialog.showModal === "function") dialog.showModal();
-                else dialog.setAttribute("open", "");
+                if (typeof dialog.showModal === "function") {
+                    if (dialog.open) dialog.close();
+                    dialog.showModal();
+                } else {
+                    dialog.setAttribute("open", "");
+                }
                 closeButton?.focus();
                 closeButton?.addEventListener("click", closeDialog, { once: true });
                 dialog.addEventListener("click", (event) => {

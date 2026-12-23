@@ -581,9 +581,9 @@ class ChemicalWorkflowTaskView(
             # The workflow transaction is already committed. A success notice
             # must never turn a completed inspection into an apparent failure.
             logger.exception("Could not prepare the success notice for %s", task_name)
-        return redirect(self.get_task_success_url(task_name))
+        return redirect(self.get_task_success_url(task_name, result=result))
 
-    def get_task_success_url(self, task_name):
+    def get_task_success_url(self, task_name, *, result=None):
         """Return completed workflow steps to the batch workbench."""
         process = self.get_process()
         process.refresh_from_db()
@@ -592,10 +592,18 @@ class ChemicalWorkflowTaskView(
                 "ca:batch-workflow-action",
                 kwargs={"pk": process.batch_id, "node_name": "record_result"},
             )
+        result_is_required_assay = (
+            isinstance(result, BatchTestResult)
+            and result.batch_id == process.batch_id
+            and result.parameter_id in set(
+                process.required_specifications().values_list("pk", flat=True)
+            )
+        )
         if (
-            task_name in {"record_result", "record_input"}
+            result_is_required_assay
             and process.is_analysis_complete
             and not process.has_pending_tests
+            and not process.pending_inputs.exists()
         ):
             return (
                 f"{reverse('ca:batch-detail', kwargs={'pk': process.batch_id})}"
