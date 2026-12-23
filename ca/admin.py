@@ -1014,6 +1014,9 @@ class ChemicalBatchAdmin(
         na = obj.test_results.filter(
             status=BatchTestResult.Status.NA
         ).count()
+        not_rated = obj.test_results.filter(
+            status=BatchTestResult.Status.NOT_RATED
+        ).count()
         pending = obj.test_results.filter(
             Q(status__isnull=True)
             | Q(status="")
@@ -1024,6 +1027,7 @@ class ChemicalBatchAdmin(
             f"Pass: {passed} | "
             f"Fail: {failed} | "
             f"N/A: {na} | "
+            f"Not rated: {not_rated} | "
             f"Pending: {pending}"
         )
 
@@ -1922,6 +1926,11 @@ class BatchTestResultAdmin(
         if status == BatchTestResult.Status.NA:
             return format_html(
                 '<span style="color:#475569;font-weight:700;">N/A</span>'
+            )
+
+        if status == BatchTestResult.Status.NOT_RATED:
+            return format_html(
+                '<span style="color:#b45309;font-weight:700;">NOT RATED</span>'
             )
 
         return format_html(

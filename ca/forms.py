@@ -2744,7 +2744,6 @@ class FormulaDrivenChemicalAnalysisForm(forms.Form):
         }
         self.standardization_mandatory = bool(
             self.standardization_input_names
-            and (self.is_alumina_measurement or self.is_basicity_measurement)
         )
 
         if self.standardization_input_names and not self.is_ph_measurement:
@@ -2975,6 +2974,47 @@ class FormulaDrivenChemicalAnalysisForm(forms.Form):
                         f"Computed basicity ({metrics['basicity_percent']:.2f}%) exceeds 100.00% (OH/Al > 3.00). "
                         "Verify % Al₂O₃, sample mass (m), and titrant readings."
                     )
+
+        method_tags = getattr(getattr(self.parameter, "method", None), "tags", None) or []
+        if isinstance(method_tags, str):
+            method_tags = [method_tags]
+        method_tags = {str(tag).strip().casefold() for tag in method_tags}
+        if method_tags & {"quicklime_iodine", "quicklime_sugar", "quicklime_silica_insoluble"}:
+            initial_loi_mass = cleaned.get("m_loi")
+            loss_mass = cleaned.get("m_loss")
+            if initial_loi_mass is not None and loss_mass is not None and loss_mass >= initial_loi_mass:
+                self.add_error("m_loss", "Loss on ignition must be less than the initial quicklime test mass.")
+            if method_tags & {"quicklime_iodine"}:
+                blank_titre, sample_titre = cleaned.get("V1"), cleaned.get("V2")
+                if blank_titre is not None and sample_titre is not None and sample_titre >= blank_titre:
+                    self.add_error("V2", "The sample titre must be below the matching blank titre for the available-lime calculation.")
+            elif method_tags & {"quicklime_sugar"}:
+                blank_titre, sample_titre = cleaned.get("A"), cleaned.get("B")
+                if blank_titre is not None and sample_titre is not None and sample_titre >= blank_titre:
+                    self.add_error("B", "The sample titre must be below the matching blank titre for the available-lime calculation.")
+            elif "quicklime_silica_insoluble" in method_tags:
+                residue_mass, sample_mass = cleaned.get("m1"), cleaned.get("m2")
+                if residue_mass is not None and sample_mass is not None and residue_mass > sample_mass:
+                    self.add_error("m1", "The ignited insoluble residue cannot exceed the original sample mass.")
+        elif "hydrated_lime_iodine" in method_tags:
+            iodine_normality = cleaned.get("N1")
+            thiosulphate_normality = cleaned.get("N2")
+            sample_titre = cleaned.get("V")
+            if all(value is not None for value in (iodine_normality, thiosulphate_normality, sample_titre)):
+                if sample_titre * thiosulphate_normality >= Decimal("75") * iodine_normality:
+                    self.add_error("V", "The thiosulphate titre must be below the iodine equivalent (75 × N₁) for the available-lime calculation.")
+        elif "hydrated_lime_sugar" in method_tags:
+            blank_titre, sample_titre = cleaned.get("A"), cleaned.get("B")
+            if blank_titre is not None and sample_titre is not None and sample_titre >= blank_titre:
+                self.add_error("B", "The sample titre must be below the matching blank titre for the available-lime calculation.")
+        elif "hydrated_lime_volatile" in method_tags:
+            initial_mass, dried_mass = cleaned.get("m1"), cleaned.get("m2")
+            if initial_mass is not None and dried_mass is not None and dried_mass > initial_mass:
+                self.add_error("m2", "Mass after drying cannot exceed the initial sample mass; verify constant-mass weighing.")
+        elif "lime_silica_insoluble" in method_tags:
+            residue_mass, sample_mass = cleaned.get("m1"), cleaned.get("m2")
+            if residue_mass is not None and sample_mass is not None and residue_mass > sample_mass:
+                self.add_error("m1", "The ignited insoluble residue cannot exceed the original sample mass.")
         return cleaned
 
     def as_input_dictionary(self):

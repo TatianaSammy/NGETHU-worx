@@ -194,6 +194,7 @@ def _status_text(status: str | None) -> str:
         "PASS": "PASS",
         "FAIL": "FAIL",
         "NA": "N/A",
+        "NOT_RATED": "NOT RATED",
     }.get(status, "PENDING")
 
 
@@ -206,6 +207,9 @@ def _status_colors(status: str | None):
 
     if status == "NA":
         return LIGHT, MUTED
+
+    if status == "NOT_RATED":
+        return AMBER_BG, AMBER
 
     return AMBER_BG, AMBER
 
@@ -1374,6 +1378,7 @@ def _draw_grid(
                     "PASS",
                     "FAIL",
                     "N/A",
+                    "NOT RATED",
                     "PENDING",
                 }
             ):
@@ -1381,6 +1386,7 @@ def _draw_grid(
                     "PASS": "PASS",
                     "FAIL": "FAIL",
                     "N/A": "NA",
+                    "NOT RATED": "NOT_RATED",
                     "PENDING": None,
                 }[status_value]
 
@@ -1953,6 +1959,11 @@ def _draw_conformity_summary(
             MUTED,
         ),
         (
+            "NOT RATED",
+            stats["not_rated"],
+            AMBER,
+        ),
+        (
             "PASS RATE",
             f'{stats["pass_rate"]:.1f}%',
             CYAN_DARK,
@@ -1964,8 +1975,8 @@ def _draw_conformity_summary(
     width = (
         PAGE_WIDTH
         - 84
-        - gap * 5
-    ) / 6
+        - gap * 6
+    ) / 7
 
     for index, (
         label,
@@ -1991,11 +2002,21 @@ def _draw_conformity_summary(
         fill = AMBER_BG
         foreground = AMBER
         symbol = "!"
+    elif stats["fail"] > 0 and stats["not_rated"] > 0:
+        disposition = "NON-CONFORMING · LIMITS INCOMPLETE"
+        fill = RED_BG
+        foreground = RED
+        symbol = "×"
     elif stats["fail"] > 0:
         disposition = "DOES NOT CONFORM"
         fill = RED_BG
         foreground = RED
         symbol = "×"
+    elif stats["not_rated"] > 0:
+        disposition = "CONFORMITY NOT DETERMINED"
+        fill = AMBER_BG
+        foreground = AMBER
+        symbol = "?"
     else:
         disposition = "CONFORMS TO SPECIFICATION"
         fill = GREEN_BG
@@ -3089,6 +3110,7 @@ def _draw_compact_coa_body(c, coa, qr_reader, watermark_reader):
         ("PARAMETERS", stats["total"], BLUE),
         ("PASSED", stats["pass"], GREEN),
         ("FAILED", stats["fail"], RED),
+        ("NOT RATED", stats["not_rated"], AMBER),
         ("PENDING", stats["pending"], AMBER),
         ("PASS RATE", f'{stats["pass_rate"]:.1f}%', CYAN_DARK),
     ]
@@ -3104,8 +3126,12 @@ def _draw_compact_coa_body(c, coa, qr_reader, watermark_reader):
 
     if stats["pending"]:
         disposition, status_color, badge_bg = "ANALYSIS INCOMPLETE", AMBER, AMBER_BG
+    elif stats["fail"] and stats["not_rated"]:
+        disposition, status_color, badge_bg = "NON-CONFORMING · LIMITS INCOMPLETE", RED, RED_BG
     elif stats["fail"]:
         disposition, status_color, badge_bg = "NON-CONFORMING · REPORT ONLY", RED, RED_BG
+    elif stats["not_rated"]:
+        disposition, status_color, badge_bg = "CONFORMITY NOT DETERMINED", AMBER, AMBER_BG
     else:
         disposition, status_color, badge_bg = "CONFORMS TO SPECIFICATION", GREEN, GREEN_BG
     badge_w = 158
@@ -3144,9 +3170,15 @@ def _draw_compact_coa_body(c, coa, qr_reader, watermark_reader):
     if stats["pending"]:
         statement_color, statement_bg = AMBER, AMBER_BG
         statement = "Testing or review is incomplete. This draft is not an issued Certificate of Analysis."
+    elif stats["fail"] and stats["not_rated"]:
+        statement_color, statement_bg = RED, RED_BG
+        statement = "One or more results are outside approved limits. Other measured parameters have no approved acceptance limits, so full conformity cannot be determined. This report records results without authorizing chemical use."
     elif stats["fail"]:
         statement_color, statement_bg = RED, RED_BG
         statement = "One or more results are outside the applicable specification limits. This report records a non-conforming outcome."
+    elif stats["not_rated"]:
+        statement_color, statement_bg = AMBER, AMBER_BG
+        statement = "One or more measured parameters have no configured acceptance limit. Results are reported for chemist assessment; conformity cannot be concluded for those parameters."
     elif getattr(coa, "is_approved", False):
         statement_color, statement_bg = GREEN, GREEN_BG
         statement = "The batch conforms to the specifications shown above, based on the laboratory results recorded for this sample."
@@ -3297,7 +3329,7 @@ def _draw_compact_coa_body(c, coa, qr_reader, watermark_reader):
     summary = (
         f'{stats["total"]} parameters · {stats["pass"]} pass · '
         f'{stats["fail"]} fail · {stats["pending"]} pending · '
-        f'{stats["na"]} N/A'
+        f'{stats["na"]} N/A · {stats["not_rated"]} not rated'
     )
     _draw_paragraph(c, summary, text_x, auth_top - 71, text_width, font_size=5.8, leading=6.8, color=NAVY, bold=True)
 

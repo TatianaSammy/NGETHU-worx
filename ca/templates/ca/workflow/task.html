@@ -365,6 +365,8 @@
                         {% if result_has_minimum and result_has_maximum %} · {% endif %}
                         {% if result_has_maximum %}max {{ result_maximum }}{% endif %}
                         {{ result_unit }}
+                    {% elif result_is_report_only_without_limits %}
+                        No acceptance limit · result reported as Not rated
                     {% else %}
                         Limits not configured
                     {% endif %}
@@ -607,7 +609,7 @@
                             </li>
                         {% endfor %}
                     </ol>
-                    <p class="ca-ph-procedure__message" data-alumina-message role="status" aria-live="polite">{% if alumina_procedure_state.remaining_seconds %}Wait at least 5 seconds between checks. The next step will unlock shortly.{% elif alumina_procedure_state.prompt_due %}Record the chronological measurement in the popup to unlock the next step.{% elif alumina_procedure_state.complete %}All timed steps complete. Click Calculate, evaluate and continue.{% else %}Check step 1 (or click Standardize fresh now) to begin.{% endif %}</p>
+                    <p class="ca-ph-procedure__message" data-alumina-message role="status" aria-live="polite">{% if alumina_procedure_state.remaining_seconds %}Wait for the method-prescribed duration between procedure checks; the next step will unlock automatically.{% elif alumina_procedure_state.prompt_due %}Record the chronological measurement in the popup to unlock the next step.{% elif alumina_procedure_state.complete %}All timed steps complete. Click Calculate, evaluate and continue.{% else %}Check step 1 (or click Standardize fresh now) to begin.{% endif %}</p>
 
                     <div class="ca-alumina-telemetry" aria-label="Live assay telemetry summary">
                         {% if alumina_procedure_meta.kind == "alumina_edta" %}
@@ -891,11 +893,15 @@
                                 <h3>Chemist Review &amp; Automatic Certificate of Analysis Issuance</h3>
                                 <p>Verify all final laboratory measurements against specification limits. Accepting a passing analysis approves the batch and issues its digitally signed Certificate of Analysis.</p>
                                 {% if qa_stats.failed %}<p class="ca-form-help">Rejecting a non-conforming analysis issues an unapproved Certificate of Analysis for record keeping. If remarks are blank, the failed parameter names are recorded automatically as the rejection reason. The certificate does not authorize use of the batch.</p>{% endif %}
+                                {% if qa_stats.not_rated %}<p class="ca-form-help">{{ qa_stats.not_rated }} result{{ qa_stats.not_rated|pluralize }} have no configured acceptance limit. Review the measured values and record the chemist's conformity decision; those results are not marked as passing.</p>{% endif %}
                             </div>
                             <div class="ca-qa-coa-badges">
                                 <span class="ca-qa-coa-badge is-pass"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> {{ qa_stats.passed|default:0 }} / {{ qa_stats.total|default:0 }} Passed</span>
                                 {% if qa_stats.failed %}
                                     <span class="ca-qa-coa-badge is-fail"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> {{ qa_stats.failed }} Failed</span>
+                                {% endif %}
+                                {% if qa_stats.not_rated %}
+                                    <span class="ca-qa-coa-badge"><i class="fa-solid fa-circle-question" aria-hidden="true"></i> {{ qa_stats.not_rated }} Not rated</span>
                                 {% endif %}
                             </div>
                         </div>
@@ -2477,7 +2483,13 @@
             : 0
     );
 
-    const clockLabel = (secs) => `00:${String(Math.max(0, secs)).padStart(2, "0")}`;
+    const clockLabel = (secs) => {
+        const total = Math.max(0, Number(secs) || 0);
+        const hours = Math.floor(total / 3600);
+        const minutes = Math.floor((total % 3600) / 60);
+        const seconds = total % 60;
+        return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+    };
 
     const setMessage = (text, isError = false) => {
         if (!messageEl) return;
@@ -2645,7 +2657,7 @@
         } else if (state.prompt_due && state.pending_field) {
             setMessage(`Step ${state.pending_step} checked. Save ${getFieldMeta(state.pending_field).label} in the popup to continue.`);
         } else if (wait > 0) {
-            setMessage(`Wait at least 5 seconds between steps. Next step unlocks in ${clockLabel(wait)}.`);
+            setMessage(`Method wait: ${clockLabel(state.wait_seconds || wait)}. Step ${state.next_step || "next"} unlocks in ${clockLabel(wait)}.`);
         } else {
             setMessage(`Step ${state.next_step || 1} is ready.`);
         }
@@ -2660,7 +2672,7 @@
                 window.clearInterval(countdownTimer);
                 countdownTimer = null;
             }
-        }, 250);
+        }, 1000);
     };
 
     const renderDynamicInputs = (group) => {

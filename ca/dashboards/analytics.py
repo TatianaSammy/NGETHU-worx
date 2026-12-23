@@ -359,9 +359,15 @@ def real_time_quality_index():
 
     qs = BatchTestResult.objects.values("status")
 
-    total = qs.count()
+    total = qs.filter(status__in=["PASS", "FAIL"]).count()
     if total == 0:
-        return {"quality_index": 0}
+        return {
+            "quality_index": 0,
+            "pass_rate": 0,
+            "fail_rate": 0,
+            "total": 0,
+            "not_rated": qs.filter(status="NOT_RATED").count(),
+        }
 
     pass_count = qs.filter(status="PASS").count()
     fail_count = qs.filter(status="FAIL").count()
@@ -371,4 +377,5 @@ def real_time_quality_index():
         "pass_rate": round(pass_count / total, 4),
         "fail_rate": round(fail_count / total, 4),
         "total": total,
+        "not_rated": qs.filter(status="NOT_RATED").count(),
     }

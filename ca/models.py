@@ -2028,6 +2028,7 @@ class ChemicalAnalysisRequest(models.Model):
             status__in=[
                 BatchTestResult.Status.PASS,
                 BatchTestResult.Status.FAIL,
+                BatchTestResult.Status.NOT_RATED,
             ]
         ).values_list(
             "parameter_id",
@@ -2073,6 +2074,7 @@ class ChemicalAnalysisRequest(models.Model):
                 "pass": 0,
                 "fail": 0,
                 "na": 0,
+                "not_rated": 0,
             }
 
         queryset = self.batch.test_results
@@ -2087,6 +2089,9 @@ class ChemicalAnalysisRequest(models.Model):
             ).count(),
             "na": queryset.filter(
                 status=BatchTestResult.Status.NA
+            ).count(),
+            "not_rated": queryset.filter(
+                status=BatchTestResult.Status.NOT_RATED
             ).count(),
         }
 
@@ -5198,6 +5203,7 @@ class BatchTestResult(models.Model):
         PASS = 'PASS', 'Pass'
         FAIL = 'FAIL', 'Fail'
         NA = 'NA', 'Not Applicable'
+        NOT_RATED = 'NOT_RATED', 'Not rated'
 
     batch = models.ForeignKey(ChemicalBatch, on_delete=models.CASCADE, related_name='test_results')
     parameter = models.ForeignKey(ChemicalSpecification, on_delete=models.SET_NULL, null=True)
@@ -5273,7 +5279,7 @@ class BatchTestResult(models.Model):
                 name="ca_unique_batch_parameter_result",
             ),
             models.CheckConstraint(
-                condition=Q(status__isnull=True) | Q(status__in=["PASS", "FAIL", "NA"]),
+                condition=Q(status__isnull=True) | Q(status__in=["PASS", "FAIL", "NA", "NOT_RATED"]),
                 name="ca_result_status_valid",
             ),
             models.CheckConstraint(
@@ -5587,6 +5593,11 @@ class BatchTestResult(models.Model):
                     )
                 else:
                     self.auto_remark = "Fail: the analytical result was recorded as failing."
+            elif self.status == self.Status.NOT_RATED:
+                self.auto_remark = (
+                    "Not rated: no approved acceptance limit is configured for this parameter. "
+                    "The measured value is reported for chemist assessment; conformity cannot be concluded."
+                )
             else:
                 self.auto_remark = "Not applicable."
             if "INSTRUMENT_MAINTENANCE_DUE" in (self.quality_flags or []):
@@ -6234,11 +6245,13 @@ class ChemicalCoA(models.Model):
             passed=Count("pk", filter=Q(status=BatchTestResult.Status.PASS)),
             failed=Count("pk", filter=Q(status=BatchTestResult.Status.FAIL)),
             not_applicable=Count("pk", filter=Q(status=BatchTestResult.Status.NA)),
+            not_rated=Count("pk", filter=Q(status=BatchTestResult.Status.NOT_RATED)),
             pending=Count("pk", filter=Q(status__isnull=True) | Q(status="")),
         )
         return {
             "total": counts["total"], "pass": counts["passed"],
             "fail": counts["failed"], "na": counts["not_applicable"],
+            "not_rated": counts["not_rated"],
             "pending": counts["pending"],
         }
 
@@ -6468,11 +6481,28 @@ class ChemicalCoA(models.Model):
             status=BatchTestResult.Status.FAIL
         ).exists()
 
+        not_rated = queryset.filter(
+            status=BatchTestResult.Status.NOT_RATED
+        ).exists()
+
+        if failed and not_rated:
+            return (
+                "NON-CONFORMING: one or more results are outside approved specifications. "
+                "Other measured parameters have no approved acceptance limits, so full conformity cannot be determined. "
+                "This certificate records the results and does not authorize chemical use."
+            )
+
         if failed:
             return (
                 "NON-CONFORMING: one or more final analytical results remain outside the approved specifications. "
                 "This certificate records the final outcome and does not authorize chemical use. "
                 "Not suitable for use."
+            )
+
+        if not_rated:
+            return (
+                "CONFORMITY NOT DETERMINED: one or more analytical results have no approved acceptance limits. "
+                "The measured values are reported for chemist assessment; this certificate does not assert that those parameters conform."
             )
 
         applicable_count = queryset.exclude(
@@ -7134,10 +7164,11 @@ class ChemicalCoA(models.Model):
         passed = counts["pass"]
         failed = counts["fail"]
         na = counts["na"]
+        not_rated = counts["not_rated"]
         pending = counts["pending"]
 
         applicable = max(
-            total - na,
+            total - na - not_rated,
             0,
         )
 
@@ -7176,6 +7207,7 @@ class ChemicalCoA(models.Model):
             "pass": passed,
             "fail": failed,
             "na": na,
+            "not_rated": not_rated,
             "pending": pending,
             "applicable": applicable,
             "pass_rate": pass_rate,

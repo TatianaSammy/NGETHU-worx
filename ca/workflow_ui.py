@@ -72,7 +72,14 @@ def stage_for_task_name(task_name: str | None) -> str | None:
 
 def _analysis_label_for_spec(spec) -> str:
     """Format a concise parameter analysis phrase for dynamic action buttons."""
-    from .assay_procedures import is_alumina_parameter, is_basicity_parameter, is_ph_parameter
+    from .assay_procedures import (
+        is_alumina_parameter,
+        is_basicity_parameter,
+        is_lime_available_parameter,
+        is_lime_silica_parameter,
+        is_lime_volatile_parameter,
+        is_ph_parameter,
+    )
 
     if spec is None:
         return "laboratory analysis"
@@ -101,7 +108,14 @@ _determination_label_for_spec = _analysis_label_for_spec
 
 def analysis_parameter_order_key(spec):
     """Canonical order shared by action labels and the result-entry view."""
-    from .assay_procedures import is_alumina_parameter, is_basicity_parameter, is_ph_parameter
+    from .assay_procedures import (
+        is_alumina_parameter,
+        is_basicity_parameter,
+        is_lime_available_parameter,
+        is_lime_silica_parameter,
+        is_lime_volatile_parameter,
+        is_ph_parameter,
+    )
 
     if is_alumina_parameter(spec):
         priority = 0
@@ -109,8 +123,14 @@ def analysis_parameter_order_key(spec):
         priority = 1
     elif is_ph_parameter(spec):
         priority = 2
-    else:
+    elif is_lime_available_parameter(spec):
         priority = 3
+    elif is_lime_volatile_parameter(spec):
+        priority = 4
+    elif is_lime_silica_parameter(spec):
+        priority = 5
+    else:
+        priority = 10
     return priority, getattr(spec, "pk", 0) or 0
 
 

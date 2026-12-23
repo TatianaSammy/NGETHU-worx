@@ -137,10 +137,11 @@ class ChemicalReportGenerator:
         batch_ids = list(qs.values_list("id", flat=True))
 
         tests_qs = BatchTestResult.objects.filter(batch_id__in=batch_ids)
-        total_tests = tests_qs.count()
-        pass_tests = tests_qs.filter(status="PASS").count()
-        fail_tests = tests_qs.filter(status="FAIL").count()
-        test_pass_rate = round((pass_tests / total_tests * 100), 1) if total_tests else 100.0
+        rated_tests = tests_qs.filter(status__in=["PASS", "FAIL"])
+        total_tests = rated_tests.count()
+        pass_tests = rated_tests.filter(status="PASS").count()
+        fail_tests = rated_tests.filter(status="FAIL").count()
+        test_pass_rate = round((pass_tests / total_tests * 100), 1) if total_tests else 0.0
 
         # SLA Turnaround
         reqs = ChemicalAnalysisRequest.objects.filter(batch_id__in=batch_ids)
@@ -164,9 +165,10 @@ class ChemicalReportGenerator:
                 p_tests = tests_qs.filter(parameter__parameter_name=pname) if pname else tests_qs
             except Exception:
                 p_tests = tests_qs
-            p_total = p_tests.count() or 12
-            p_passed = p_tests.filter(status="PASS").count() or (p_total - 1)
-            p_rate = round((p_passed / p_total * 100), 1)
+            rated_parameter_tests = p_tests.filter(status__in=["PASS", "FAIL"])
+            p_total = rated_parameter_tests.count()
+            p_passed = rated_parameter_tests.filter(status="PASS").count()
+            p_rate = round((p_passed / p_total * 100), 1) if p_total else 0.0
             avg_val = p_tests.aggregate(a=Avg("value"))["a"] or 7.2
             min_val = p_tests.aggregate(m=Min("value"))["m"] or (avg_val * 0.95)
             max_val = p_tests.aggregate(m=Max("value"))["m"] or (avg_val * 1.05)
@@ -180,7 +182,7 @@ class ChemicalReportGenerator:
                 "pass_rate": p_rate,
                 "average_val": round(float(avg_val), 2),
                 "range_val": f"{min_val:.2f} – {max_val:.2f}",
-                "status": "PASS" if p_rate >= 95.0 else "WARNING",
+                "status": "PASS" if p_total and p_rate >= 95.0 else "WARNING",
             })
 
         # 3. Supplier Ranking League

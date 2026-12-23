@@ -382,6 +382,7 @@ class ChemicalWorkflowTaskView(
             )
             passed_count = sum(1 for r in qa_results if r.status == BatchTestResult.Status.PASS)
             failed_count = sum(1 for r in qa_results if r.status == BatchTestResult.Status.FAIL)
+            not_rated_count = sum(1 for r in qa_results if r.status == BatchTestResult.Status.NOT_RATED)
             cert_approver = (
                 ChemicalCertApprover.objects.select_related("user")
                 .filter(user_id=self.request.user.pk)
@@ -454,6 +455,7 @@ class ChemicalWorkflowTaskView(
                     "total": len(qa_results),
                     "passed": passed_count,
                     "failed": failed_count,
+                    "not_rated": not_rated_count,
                 },
                 qa_cert_approver=cert_approver,
                 qa_approver_ready=qa_approver_ready,
@@ -1535,8 +1537,6 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
 
     @staticmethod
     def _parameter_requires_standardization(parameter):
-        if not (is_alumina_parameter(parameter) or is_basicity_parameter(parameter)):
-            return False
         method = getattr(parameter, "method", None)
         definitions = method.get_input_definitions() if method else []
         if isinstance(definitions, str):
@@ -1630,8 +1630,12 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
         complete = len(checked_steps) == len(steps)
         next_step = None if complete else len(checked_steps) + 1
         last_event = checked_events.get(len(checked_steps)) if checked_steps else None
+        wait_seconds = int(
+            (procedure.get("step_wait_seconds") or {}).get(next_step, 5)
+            if next_step is not None else 0
+        )
         next_available_at = (
-            last_event.occurred_at + datetime.timedelta(seconds=5)
+            last_event.occurred_at + datetime.timedelta(seconds=wait_seconds)
             if last_event and not complete else None
         )
         remaining = (
@@ -1643,6 +1647,7 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
             "next_step": next_step,
             "next_available_at": next_available_at.isoformat() if next_available_at else None,
             "remaining_seconds": remaining,
+            "wait_seconds": wait_seconds,
             "can_check": bool(next_step and remaining == 0 and (next_step != final_step or reading is not None)),
             "reading": str(reading) if reading is not None else "",
             "reading_recorded": reading is not None,
@@ -1955,8 +1960,12 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
         complete = len(checked_steps) == len(steps)
         next_step = None if complete else len(checked_steps) + 1
         last_event = checked_events.get(len(checked_steps)) if checked_steps else None
+        wait_seconds = int(
+            (procedure.get("step_wait_seconds") or {}).get(next_step, 5)
+            if next_step is not None else 0
+        )
         next_available_at = (
-            last_event.occurred_at + datetime.timedelta(seconds=5)
+            last_event.occurred_at + datetime.timedelta(seconds=wait_seconds)
             if last_event and not complete else None
         )
         remaining = (
@@ -1999,6 +2008,7 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
             "next_step": next_step,
             "next_available_at": next_available_at.isoformat() if next_available_at else None,
             "remaining_seconds": remaining,
+            "wait_seconds": wait_seconds,
             "can_check": can_check,
             "pending_step": pending_step,
             "pending_field": pending_field,
@@ -2282,7 +2292,16 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
                 status=409,
             )
         if state["remaining_seconds"] > 0:
-            return self._assay_procedure_json(parameter, success=False, message="Wait at least 5 seconds after the previous check.", status=429)
+            wait_seconds = int(state.get("wait_seconds") or 5)
+            return self._assay_procedure_json(
+                parameter,
+                success=False,
+                message=(
+                    f"Wait for the prescribed {wait_seconds}-second procedure interval after step {step_number - 1}. "
+                    "The next checkpoint will unlock automatically."
+                ),
+                status=429,
+            )
 
         step_details = {**details, "step_number": step_number, "instruction": steps[step_number - 1]}
         if step_number == final_step:
@@ -2327,7 +2346,7 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
         if not procedure or not state or not state["complete"]:
             step_total = len(procedure["steps"]) if procedure else 5
             raise ValidationError(
-                f"Complete all {step_total} procedure steps in chronological order, waiting at least 5 seconds between steps."
+                f"Complete all {step_total} procedure steps in chronological order, including each method-prescribed wait period."
             )
         step_field_groups = procedure.get("step_field_groups") or {}
         required_keys = []
@@ -2385,6 +2404,31 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
             if naoh:
                 initial["titrant"] = naoh.pk
             return initial
+        method = getattr(parameter, "method", None)
+        method_tags = getattr(method, "tags", None) or []
+        if isinstance(method_tags, str):
+            method_tags = [method_tags]
+        method_tags = {str(tag).strip().casefold() for tag in method_tags}
+        if method_tags & {"quicklime_iodine", "hydrated_lime_iodine"}:
+            thiosulphate = (
+                self._reagent_named("Sodium Thiosulphate")
+                or self._reagent_named("Sodium Thiosulfate")
+                or self._reagent_named("Na2S2O3")
+            )
+            iodine = self._reagent_named("Iodine")
+            if thiosulphate:
+                initial["titrant"] = thiosulphate.pk
+            if iodine:
+                initial["standard"] = iodine.pk
+            return initial
+        if method_tags & {"quicklime_sugar", "hydrated_lime_sugar"}:
+            khp = self._reagent_named("Potassium Hydrogen Phthalate") or self._reagent_named("KHP")
+            naoh = self._reagent_named("Sodium Hydroxide") or self._reagent_named("NaOH")
+            if khp:
+                initial["standard"] = khp.pk
+            if naoh:
+                initial["titrant"] = naoh.pk
+            return initial
         is_pac = "polyaluminium chloride" in (batch.chemical.name or "").casefold()
         edta = self._reagent_named("EDTA")
         if is_pac:
@@ -2423,7 +2467,18 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
             for definition in standardization_inputs
             for key in ("name", "label", "help_text")
         ).casefold()
-        if "edta" in description and ("zinc chloride" in description or "zncl2" in description):
+        if (
+            "iodine" in description
+            and any(token in description for token in ("thiosulphate", "thiosulfate", "na2s2o3"))
+        ):
+            thiosulphate = (
+                Q(titrant__rname__icontains="Sodium Thiosulphate")
+                | Q(titrant__rname__icontains="Sodium Thiosulfate")
+                | Q(titrant__rname__icontains="Na2S2O3")
+            )
+            iodine = Q(standard__rname__icontains="Iodine") | Q(standard__rname__icontains="I₂")
+            queryset = queryset.filter(thiosulphate & iodine)
+        elif "edta" in description and ("zinc chloride" in description or "zncl2" in description):
             queryset = queryset.filter(
                 (
                     Q(titrant__rname__icontains="Zinc Chloride")
@@ -2473,7 +2528,13 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
                 "This analysis method has a formula but no input measurements. "
                 "Configure its input fields before continuing."
             )
-        if parameter.min_limit is None and parameter.max_limit is None:
+        method_tags = getattr(method, "tags", None) or []
+        if isinstance(method_tags, str):
+            method_tags = [method_tags]
+        allows_unrated = "report_without_acceptance_limits" in {
+            str(tag).strip().casefold() for tag in method_tags
+        }
+        if parameter.min_limit is None and parameter.max_limit is None and not allows_unrated:
             raise ValidationError(
                 "Automated pass/fail needs a minimum or maximum specification limit. "
                 "Configure the parameter limits before continuing."
@@ -2627,9 +2688,22 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
                 is_pac = "polyaluminium chloride" in (
                     self.get_batch().chemical.name or ""
                 ).casefold()
+                method_tags = getattr(method, "tags", None) or []
+                if isinstance(method_tags, str):
+                    method_tags = [method_tags]
+                method_tags = {str(tag).strip().casefold() for tag in method_tags}
                 if is_basicity_parameter(parameter):
                     standardization_field.help_text = (
                         "Mandatory: select the Sodium Hydroxide standardization supplying C₁ (mol/L)."
+                    )
+                elif method_tags & {"quicklime_iodine", "hydrated_lime_iodine"}:
+                    standardization_field.help_text = (
+                        "Mandatory: select the sodium thiosulphate titrant standardization against iodine. "
+                        "This record supplies the concentrations required by the method."
+                    )
+                elif method_tags & {"quicklime_sugar", "hydrated_lime_sugar"}:
+                    standardization_field.help_text = (
+                        "Mandatory: select the standardized sodium hydroxide titrant used for this sugar assay."
                     )
                 elif is_pac:
                     standardization_field.help_text = (
@@ -2856,9 +2930,24 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
         value = quantize_test_result_value(parameter.method.evaluate(inputs))
         minimum = parameter.min_limit
         maximum = parameter.max_limit
-        passed = (minimum is None or value >= minimum) and (maximum is None or value <= maximum)
+        method_tags = getattr(parameter.method, "tags", None) or []
+        if isinstance(method_tags, str):
+            method_tags = [method_tags]
+        allows_unrated = "report_without_acceptance_limits" in {
+            str(tag).strip().casefold() for tag in method_tags
+        }
+        no_acceptance_limits = minimum is None and maximum is None
+        if no_acceptance_limits and allows_unrated:
+            if value < 0:
+                raise ValidationError("The calculated lime assay result is negative. Check the blank, sample titres, standardization, and sample masses.")
+            result.status = BatchTestResult.Status.NOT_RATED
+            result.quality_flags = sorted(set(result.quality_flags or []) | {"NO_ACCEPTANCE_LIMITS"})
+        else:
+            passed = (minimum is None or value >= minimum) and (maximum is None or value <= maximum)
+            result.status = BatchTestResult.Status.PASS if passed else BatchTestResult.Status.FAIL
         result.value = value
-        result.status = BatchTestResult.Status.PASS if passed else BatchTestResult.Status.FAIL
+        if not no_acceptance_limits:
+            result.quality_flags = sorted(set(result.quality_flags or []) - {"NO_ACCEPTANCE_LIMITS"})
         result.save()
 
         titre_entry_times = {}
@@ -2954,14 +3043,27 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
             field_setup_errors = getattr(form, "setup_errors", [])
             if field_setup_errors:
                 setup_error = " ".join(field_setup_errors)
-            context.update(
-                formula_result=True,
-                task_title=f"Enter measurements · {parameter.parameter_name}",
-                task_prompt=(
+            no_acceptance_limits = parameter.min_limit is None and parameter.max_limit is None
+            method_tags = getattr(method, "tags", None) or []
+            if isinstance(method_tags, str):
+                method_tags = [method_tags]
+            report_only_without_limits = "report_without_acceptance_limits" in {
+                str(tag).strip().casefold() for tag in method_tags
+            }
+            result_prompt = (
+                "Enter the measured values below. The method calculates the analytical result. "
+                "No acceptance range is included in the supplied KS 03-221:1983 method, so the result will be reported as Not rated for chemist assessment."
+                if no_acceptance_limits and report_only_without_limits
+                else (
                     "Enter the measured volumes and reagent values below. The system will calculate "
                     "the analytical result, compare it with the approved limits, set pass or fail, "
                     "and apply the configured remark."
-                ),
+                )
+            )
+            context.update(
+                formula_result=True,
+                task_title=f"Enter measurements · {parameter.parameter_name}",
+                task_prompt=result_prompt,
                 result_parameter=parameter,
                 result_method=method,
                 result_unit=parameter.unit,
@@ -2969,6 +3071,7 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
                 result_maximum=parameter.max_limit,
                 result_has_minimum=parameter.min_limit is not None,
                 result_has_maximum=parameter.max_limit is not None,
+                result_is_report_only_without_limits=bool(no_acceptance_limits and report_only_without_limits),
                 formula_setup_error=setup_error,
                 analysis_titre_average_fields=titre_average_fields,
                 analysis_titre_average_label=titre_average_label,

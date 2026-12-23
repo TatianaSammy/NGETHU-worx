@@ -69,7 +69,7 @@ registry.kpis.register(
                      ChemicalBatch.objects.count()) * 40
             +
             safe_div(BatchTestResult.objects.filter(status=BatchTestResult.Status.PASS).count(),
-                     max(BatchTestResult.objects.count(), 1)) * 40
+                     max(BatchTestResult.objects.filter(status__in=[BatchTestResult.Status.PASS, BatchTestResult.Status.FAIL]).count(), 1)) * 40
             +
             safe_div(ChemicalCoA.objects.filter(pdf_file__isnull=False).count(),
                      max(ChemicalCoA.objects.count(), 1)) * 20
@@ -323,7 +323,7 @@ registry.kpis.register(
         "pass_rate": round(
             safe_div(
                 BatchTestResult.objects.filter(status="PASS").count(),
-                max(BatchTestResult.objects.count(), 1)
+                max(BatchTestResult.objects.filter(status__in=["PASS", "FAIL"]).count(), 1)
             ) * 100,
             2
         ),

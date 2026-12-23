@@ -165,6 +165,168 @@ ALUMINIUM_SULPHATE_BASICITY_PROCEDURE_STEPS = (
     "Titrate against standardized NaOH (C₁) under constant stirring to a persistent faint pink end-point; record actual NaOH volume used (V₁).",
 )
 
+QUICKLIME_IODINE_PROCEDURE_STEPS = (
+    "Select the current sodium-thiosulphate / iodine standardization record. The iodine solution must be freshly standardized against sodium thiosulphate before use.",
+    "For the ignited-basis correction, weigh about 1.000 g of rough-ground quicklime to the nearest milligram into a tared, lidded 20–30 mL platinum crucible.",
+    "Heat at 900–1000 °C for the initial 20-minute period.",
+    "After the initial period, cool on a copper block in an efficient desiccator and weigh rapidly. Start a subsequent 5-minute heating period; repeat 5-minute heating, cooling, and weighing cycles as needed until constant mass is reached.",
+    "After the final constant-mass check, record the loss in mass m_loss.",
+    "Accurately weigh about 1.000 g of a separate representative quicklime portion into a glass-stoppered conical flask. Add about 30 mL boiling, carbon-dioxide-free water; shake for 4–10 minutes and cool.",
+    "Add excess freshly standardized 1 M iodine (about 5 mL). Stir occasionally until the lime dissolves, allowing about 10 minutes; dilute to 500 mL and mix. Record the iodine volume used so the blank matches it.",
+    "Prepare a blank with exactly the same iodine volume and water treatment as the sample. Titrate excess iodine with standardized sodium thiosulphate; add starch near the endpoint and record the blank titre V₁.",
+    "Pipette 25 mL of the prepared sample solution and titrate excess iodine with standardized sodium thiosulphate, adding starch near the endpoint. Record the sample titre V₂.",
+    "Verify V₁ exceeds V₂, then calculate available lime as CaO on the ignited basis using the measured loss-on-ignition correction factor.",
+)
+
+QUICKLIME_SUGAR_PROCEDURE_STEPS = (
+    "Select the current sodium-hydroxide standardization record. Prepare the prescribed rectified spirit, 0.1 M hydrochloric acid, approximately 15% m/v sugar solution in carbon-dioxide-free water, and phenolphthalein reagent.",
+    "For the ignited-basis correction, weigh about 1.000 g of rough-ground quicklime to the nearest milligram into a tared, lidded platinum crucible.",
+    "Heat at 900–1000 °C for the initial 20-minute period.",
+    "After the initial period, cool on a copper block in an efficient desiccator and weigh rapidly. Start a subsequent 5-minute heating period; repeat 5-minute heating, cooling, and weighing cycles as needed until constant mass is reached.",
+    "After the final constant-mass check, record the loss in mass m_loss.",
+    "Accurately weigh about 1.000 g of finely powdered quicklime into a 500 mL volumetric flask and wet it with the minimum amount of rectified spirit.",
+    "Add about 400 mL of approximately 15% m/v sugar solution and shake for 3 hours. Dilute to 500 mL, filter through a coarse dry filter, and discard the first 25 mL of filtrate.",
+    "Pipette 50 mL of filtrate into a flask and add 50 mL standard 0.1 M hydrochloric acid.",
+    "Titrate the sample with standardized sodium hydroxide using phenolphthalein. Record the sample titre B.",
+    "Run a blank using 50 mL sugar solution and 50 mL standard 0.1 M hydrochloric acid; titrate with sodium hydroxide and record blank titre A. Calculate available lime as CaO on the ignited basis.",
+)
+
+HYDRATED_LIME_IODINE_PROCEDURE_STEPS = (
+    "Select the current sodium-thiosulphate / iodine standardization record. Use the linked iodine and thiosulphate normalities for the calculation.",
+    "Accurately weigh 0.10–0.20 g hydrated lime to the nearest 0.01 g into a glass-stoppered conical flask and add about 80 mL boiling water.",
+    "Shake for 30 minutes until hydration is complete.",
+    "Cool the suspension. Add a known excess of standardized iodine solution (75 mL). Stir occasionally until the lime dissolves; the solution after excess iodine should be deep red, about the colour of 10 mL iodine in 100 mL water. Allow about 10 minutes for complete reaction.",
+    "Titrate the excess iodine with standardized 0.1 N sodium thiosulphate. Record the thiosulphate titre V and calculate available lime as Ca(OH)₂.",
+)
+
+HYDRATED_LIME_SUGAR_PROCEDURE_STEPS = (
+    "Select the current sodium-hydroxide standardization record. Prepare the prescribed rectified spirit, 0.1 M hydrochloric acid, approximately 15% m/v sugar solution in carbon-dioxide-free water, and phenolphthalein reagent.",
+    "Accurately weigh about 1.000 g finely powdered hydrated lime into a 500 mL volumetric flask and wet with the minimum amount of rectified spirit.",
+    "Add about 400 mL sugar solution and shake for 3 hours. Dilute to 500 mL, filter through a coarse dry filter, and discard the first 25 mL of filtrate.",
+    "Pipette 50 mL filtrate into a flask and add 50 mL standard 0.1 M hydrochloric acid.",
+    "Titrate the sample using standardized sodium hydroxide and phenolphthalein. Record the sample titre B.",
+    "Run a blank with 50 mL sugar solution plus 50 mL standard hydrochloric acid, titrate with sodium hydroxide, and record blank titre A. Calculate available lime as Ca(OH)₂.",
+)
+
+HYDRATED_LIME_VOLATILE_PROCEDURE_STEPS = (
+    "Finely powder a representative hydrated lime sample and prepare a clean, dry 30 mL platinum or silica dish.",
+    "Weigh about 1.00 g of sample to the nearest 0.01 g into the dish and record the initial sample mass m₁.",
+    "Dry at 105 ± 2 °C to constant mass. Cool the dish in a desiccator, weigh, and record the dried sample mass m₂.",
+    "Confirm m₂ does not exceed m₁, then calculate volatile matter at 105 °C as (m₁ − m₂) × 100 / m₁.",
+)
+
+LIME_SILICA_PROCEDURE_STEPS = (
+    "Accurately weigh 1.000 g of lime into a beaker and add 50 mL water; mix thoroughly.",
+    "Add 10–15 mL concentrated hydrochloric acid and boil for 15 minutes.",
+    "Filter the mixture and wash the residue thoroughly with hot water until the washings are free of chloride.",
+    "Transfer the residue to a previously weighed platinum crucible and place it in an electric furnace.",
+    "Raise the temperature slowly to 1000 ± 50 °C and hold for about 15 minutes.",
+    "Cool in a desiccator and weigh the crucible with residue. Repeat heating to constant mass and record residue mass m₁; record original sample mass m₂.",
+    "Calculate silica and acid-insoluble matter as m₁ × 100 / m₂.",
+)
+
+QUICKLIME_SILICA_PROCEDURE_STEPS = (
+    "For the ignited-basis correction, weigh about 1.000 g of rough-ground quicklime to the nearest milligram into a tared, lidded 20–30 mL platinum crucible.",
+    "Heat at 900–1000 °C for the initial 20-minute period.",
+    "After the initial period, cool on a copper block in an efficient desiccator and weigh rapidly. Start a subsequent 5-minute heating period; repeat 5-minute heating, cooling, and weighing cycles as needed until constant mass is reached.",
+    "After the final constant-mass check, record the loss in mass m_loss.",
+    "Accurately weigh 1.000 g of a separate lime portion as m₂ into a beaker and add 50 mL water; mix thoroughly.",
+    "Add 10–15 mL concentrated hydrochloric acid.",
+    "Boil for 15 minutes.",
+    "Filter and wash the residue thoroughly with hot water until the washings are free of chlorides.",
+    "Transfer the residue carefully to a previously weighed platinum crucible.",
+    "Raise the temperature slowly to 1000 ± 50 °C and hold for about 15 minutes.",
+    "Cool in a desiccator and weigh. Repeat heating to constant mass, then record residue mass m₁.",
+    "Calculate silica and acid-insoluble matter on the ignited basis as m₁ × 100 / (m₂ × ((m_loi − m_loss) / m_loi)).",
+)
+
+
+def is_lime_available_parameter(parameter) -> bool:
+    name = str(getattr(parameter, "parameter_name", "") or "").casefold()
+    return "available lime" in name
+
+
+def is_lime_volatile_parameter(parameter) -> bool:
+    name = str(getattr(parameter, "parameter_name", "") or "").casefold()
+    return "volatile matter" in name and ("lime" in name or "105" in name)
+
+
+def is_lime_silica_parameter(parameter) -> bool:
+    name = str(getattr(parameter, "parameter_name", "") or "").casefold()
+    return "silica" in name and ("insoluble" in name or "lime" in name)
+
+
+def lime_procedure_for_parameter(*, chemical=None, parameter=None, method=None):
+    """Return the KS 03-221:1983 lime procedure selected by its method tags."""
+    method = method or getattr(parameter, "method", None)
+    if method is None:
+        return None
+    resolved_chemical = chemical or getattr(parameter, "chemical", None)
+    chemical_name = str(getattr(resolved_chemical, "name", "Lime") or "Lime").strip()
+    method_name = str(getattr(method, "method", "Lime analysis") or "Lime analysis")
+    tags = getattr(method, "tags", None) or []
+    if isinstance(tags, str):
+        tags = [tags]
+    tags = {str(item).strip().casefold() for item in tags}
+    configs = {
+        "quicklime_iodine": (QUICKLIME_IODINE_PROCEDURE_STEPS, "quicklime_iodine", {1: ("standardization",), 2: ("m_loi",), 5: ("m_loss",), 6: ("m",), 7: ("iodine_volume_ml",), 8: ("V1",), 9: ("V2",), 10: ()}, "Quicklime available-lime iodometric assay with ignited-basis correction", {4: 20 * 60, 5: 5 * 60, 8: 10 * 60}),
+        "quicklime_sugar": (QUICKLIME_SUGAR_PROCEDURE_STEPS, "quicklime_sugar", {1: ("standardization",), 2: ("m_loi",), 5: ("m_loss",), 6: ("m",), 7: (), 8: (), 9: ("B",), 10: ("A",), 11: ()}, "Quicklime available-lime sugar assay for dispute resolution", {4: 20 * 60, 5: 5 * 60, 8: 3 * 60 * 60}),
+        "hydrated_lime_iodine": (HYDRATED_LIME_IODINE_PROCEDURE_STEPS, "hydrated_lime_iodine", {1: ("standardization",), 2: ("m",), 5: ("V",)}, "Hydrated lime available-lime iodometric assay", {4: 30 * 60, 5: 10 * 60}),
+        "hydrated_lime_sugar": (HYDRATED_LIME_SUGAR_PROCEDURE_STEPS, "hydrated_lime_sugar", {1: ("standardization",), 2: ("m",), 3: (), 4: (), 5: ("B",), 6: ("A",)}, "Hydrated lime available-lime sugar assay for dispute resolution", {4: 3 * 60 * 60}),
+        "hydrated_lime_volatile": (HYDRATED_LIME_VOLATILE_PROCEDURE_STEPS, "hydrated_lime_volatile", {1: (), 2: ("m1",), 3: ("m2",), 4: ()}, "Hydrated lime volatile matter at 105 °C", {}),
+        "lime_silica_insoluble": (LIME_SILICA_PROCEDURE_STEPS, "lime_silica_insoluble", {1: ("m2",), 2: (), 3: (), 4: (), 5: (), 6: ("m1",), 7: ()}, "Lime silica and acid-insoluble residue", {3: 15 * 60, 6: 15 * 60}),
+        "quicklime_silica_insoluble": (QUICKLIME_SILICA_PROCEDURE_STEPS, "quicklime_silica_insoluble", {1: ("m_loi",), 4: ("m_loss",), 5: ("m2",), 11: ("m1",), 12: ()}, "Quicklime silica and acid-insoluble residue on the ignited basis", {3: 20 * 60, 4: 5 * 60, 7: 15 * 60, 11: 15 * 60}),
+    }
+    selected = next((key for key in configs if key in tags), None)
+    if selected is None:
+        return None
+    steps, kind, groups, title, step_wait_seconds = configs[selected]
+    step_field_groups = {number: tuple(fields) for number, fields in groups.items()}
+    step_fields = {
+        number: fields[0]
+        for number, fields in step_field_groups.items()
+        if fields
+    }
+    definitions = method.get_input_definitions() if hasattr(method, "get_input_definitions") else []
+    def_map = {
+        str(item.get("name") or "").strip(): item
+        for item in (definitions or [])
+        if isinstance(item, dict) and item.get("name")
+    }
+    field_names = {name for group in step_field_groups.values() for name in group if name != "standardization"}
+    step_ranges = {
+        name: _merge_step_range(
+            {"unit": def_map.get(name, {}).get("unit", ""), "prompt_kind": "inputs"},
+            def_map.get(name),
+        )
+        for name in field_names
+    }
+    return {
+        "key": f"{selected}_ks03221_v1",
+        "kind": kind,
+        "chemical_label": chemical_name,
+        "method_name": method_name,
+        "eyebrow": f"KS 03-221:1983 · {len(steps)} sequential procedure checks · {chemical_name}",
+        "title": f"{chemical_name} — {title}",
+        "description": (
+            "Follow the referenced bench procedure in order. The displayed step durations and temperatures are from KS 03-221:1983; "
+            "enter the actual measured values at the matching checkpoints."
+        ),
+        "step_count": len(steps),
+        "final_step": len(steps),
+        "steps": steps,
+        "step_fields": step_fields,
+        "step_field_groups": step_field_groups,
+        "step_ranges": step_ranges,
+        "step_wait_seconds": step_wait_seconds,
+        "titre_steps": {},
+        "standardization_normality_fields": tuple(
+            definition.get("name")
+            for definition in (definitions or [])
+            if isinstance(definition, dict) and definition.get("uses_standardization")
+        ),
+    }
+
 
 def _tokens(value: object) -> set[str]:
     return set(re.sub(r"[^a-z0-9]+", " ", str(value or "").casefold()).split())
@@ -666,6 +828,18 @@ def build_assay_procedure_for_parameter(
         for d in (definitions or [])
         if isinstance(d, dict) and str(d.get("name") or "").strip()
     }
+
+    lime_proc = lime_procedure_for_parameter(
+        chemical=chemical,
+        parameter=parameter,
+        method=resolved_method,
+    )
+    if lime_proc is not None:
+        lime_proc["step_ranges"] = {
+            name: _merge_step_range(config, def_map.get(name))
+            for name, config in lime_proc.get("step_ranges", {}).items()
+        }
+        return lime_proc
 
     alum_proc = alumina_procedure_for_chemical(
         chemical=chemical,

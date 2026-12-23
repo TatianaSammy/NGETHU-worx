@@ -29,6 +29,8 @@
                 <span class="badge badge-danger">Fail</span>
             {% elif result.status == "NA" %}
                 <span class="badge">N/A</span>
+            {% elif result.status == "NOT_RATED" %}
+                <span class="badge badge-warning">Not rated</span>
             {% elif result.status %}
                 <span class="badge">
                     {{ result.get_status_display|default:result.status }}
@@ -102,6 +104,8 @@
                         <span class="badge badge-danger">Fail</span>
                     {% elif result.status == "NA" %}
                         <span class="badge">N/A</span>
+                    {% elif result.status == "NOT_RATED" %}
+                        <span class="badge badge-warning">Not rated</span>
                     {% else %}
                         {{ result.get_status_display|default:result.status|default:"—" }}
                     {% endif %}
