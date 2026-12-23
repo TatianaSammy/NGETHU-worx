@@ -2688,6 +2688,7 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
                 is_pac = "polyaluminium chloride" in (
                     self.get_batch().chemical.name or ""
                 ).casefold()
+                method = getattr(parameter, "method", None)
                 method_tags = getattr(method, "tags", None) or []
                 if isinstance(method_tags, str):
                     method_tags = [method_tags]
