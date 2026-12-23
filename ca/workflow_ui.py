@@ -75,6 +75,7 @@ def _analysis_label_for_spec(spec) -> str:
     from .assay_procedures import (
         is_alumina_parameter,
         is_basicity_parameter,
+        is_calcium_hypochlorite_available_chlorine_parameter,
         is_lime_available_parameter,
         is_lime_silica_parameter,
         is_lime_volatile_parameter,
@@ -92,6 +93,8 @@ def _analysis_label_for_spec(spec) -> str:
     raw_name = str(getattr(spec, "parameter_name", "") or "").strip()
     if is_alumina_parameter(spec):
         return "Aluminium Oxide (Al₂O₃) analysis"
+    if is_calcium_hypochlorite_available_chlorine_parameter(spec):
+        return "available chlorine analysis"
     if not raw_name:
         return "laboratory analysis"
     lowered = raw_name.casefold()
@@ -111,6 +114,7 @@ def analysis_parameter_order_key(spec):
     from .assay_procedures import (
         is_alumina_parameter,
         is_basicity_parameter,
+        is_calcium_hypochlorite_available_chlorine_parameter,
         is_lime_available_parameter,
         is_lime_silica_parameter,
         is_lime_volatile_parameter,
@@ -123,12 +127,14 @@ def analysis_parameter_order_key(spec):
         priority = 1
     elif is_ph_parameter(spec):
         priority = 2
-    elif is_lime_available_parameter(spec):
+    elif is_calcium_hypochlorite_available_chlorine_parameter(spec):
         priority = 3
-    elif is_lime_volatile_parameter(spec):
+    elif is_lime_available_parameter(spec):
         priority = 4
-    elif is_lime_silica_parameter(spec):
+    elif is_lime_volatile_parameter(spec):
         priority = 5
+    elif is_lime_silica_parameter(spec):
+        priority = 6
     else:
         priority = 10
     return priority, getattr(spec, "pk", 0) or 0

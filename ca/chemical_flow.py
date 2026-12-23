@@ -2409,7 +2409,7 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
         if isinstance(method_tags, str):
             method_tags = [method_tags]
         method_tags = {str(tag).strip().casefold() for tag in method_tags}
-        if method_tags & {"quicklime_iodine", "hydrated_lime_iodine"}:
+        if method_tags & {"quicklime_iodine", "hydrated_lime_iodine", "calcium_hypochlorite_available_chlorine"}:
             thiosulphate = (
                 self._reagent_named("Sodium Thiosulphate")
                 or self._reagent_named("Sodium Thiosulfate")
@@ -2696,7 +2696,7 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
                     standardization_field.help_text = (
                         "Mandatory: select the Sodium Hydroxide standardization supplying C₁ (mol/L)."
                     )
-                elif method_tags & {"quicklime_iodine", "hydrated_lime_iodine"}:
+                elif method_tags & {"quicklime_iodine", "hydrated_lime_iodine", "calcium_hypochlorite_available_chlorine"}:
                     standardization_field.help_text = (
                         "Mandatory: select the sodium thiosulphate titrant standardization against iodine. "
                         "This record supplies the concentrations required by the method."

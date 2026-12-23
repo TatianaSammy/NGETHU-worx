@@ -240,6 +240,106 @@ QUICKLIME_SILICA_PROCEDURE_STEPS = (
     "Calculate silica and acid-insoluble matter on the ignited basis as m₁ × 100 / (m₂ × ((m_loi − m_loss) / m_loi)).",
 )
 
+CALCIUM_HYPOCHLORITE_AVAILABLE_CHLORINE_STEPS = (
+    "Confirm PPE and a functioning fume hood are available. Select the current standardized sodium-thiosulphate record; do not bring acid into contact with dry calcium hypochlorite or the full stock preparation.",
+    "Accurately weigh about 5.0 g calcium hypochlorite powder and record the actual sample mass m.",
+    "Dissolve the sample carefully in distilled water, transfer quantitatively to a 250 mL volumetric flask, make to the mark, and mix thoroughly. Record dilution volume D.",
+    "Keep the preparation uniformly mixed while pipetting a 25 mL aliquot into a clean conical flask. Record aliquot volume a; the aliquot represents W = m × a / D grams of sample.",
+    "Add potassium iodide crystals to the diluted sample aliquot and swirl until dissolved.",
+    "In the fume hood, add the approved measured amount of approximately 10% v/v acetic acid to the KI-containing aliquot only. The supplied SOP does not state an acid volume: use the amount in the locally validated procedure, never guess it. Swirl and begin titration immediately.",
+    "Titrate liberated iodine with standardized sodium thiosulphate. Near the pale-yellow endpoint add 1–2 mL of 1% starch indicator, then continue until the blue-black colour just disappears. Record the cumulative titre V, including any burette refills.",
+    "Calculate available chlorine as Cl₂: V × N × 3.545 / W, equivalently V × N × 3.545 × D / (m × a). Compare with the 65.00% minimum specification.",
+)
+
+
+def is_calcium_hypochlorite_available_chlorine_parameter(parameter) -> bool:
+    method = getattr(parameter, "method", None)
+    tags = getattr(method, "tags", None) or []
+    if isinstance(tags, str):
+        tags = [tags]
+    if "calcium_hypochlorite_available_chlorine" in {
+        str(tag).strip().casefold() for tag in tags
+    }:
+        return True
+    name = str(getattr(parameter, "parameter_name", "") or "").casefold()
+    chemical = getattr(parameter, "chemical", None)
+    chemical_name = str(getattr(chemical, "name", "") or "").casefold()
+    return "available chlorine" in name and "calcium hypochlorite" in chemical_name
+
+
+def calcium_hypochlorite_procedure_for_parameter(*, chemical=None, parameter=None, method=None):
+    """Build the controlled available-chlorine procedure for calcium hypochlorite powder."""
+    method = method or getattr(parameter, "method", None)
+    if method is None:
+        return None
+    tags = getattr(method, "tags", None) or []
+    if isinstance(tags, str):
+        tags = [tags]
+    tags = {str(tag).strip().casefold() for tag in tags}
+    if "calcium_hypochlorite_available_chlorine" not in tags:
+        return None
+
+    resolved_chemical = chemical or getattr(parameter, "chemical", None)
+    chemical_name = str(getattr(resolved_chemical, "name", "Calcium Hypochlorite") or "Calcium Hypochlorite").strip()
+    definitions = method.get_input_definitions() if hasattr(method, "get_input_definitions") else []
+    def_map = {
+        str(item.get("name") or "").strip(): item
+        for item in (definitions or [])
+        if isinstance(item, dict) and item.get("name")
+    }
+    step_field_groups = {
+        1: ("standardization",),
+        2: ("sample_mass_g",),
+        3: ("dilution_volume_ml",),
+        4: ("aliquot_volume_ml",),
+        6: ("acid_volume_ml",),
+        7: ("V",),
+    }
+    step_ranges = {
+        name: _merge_step_range(
+            {"unit": def_map.get(name, {}).get("unit", ""), "prompt_kind": "inputs"},
+            def_map.get(name),
+        )
+        for fields in step_field_groups.values()
+        for name in fields
+        if name != "standardization"
+    }
+    return {
+        "key": "calcium_hypochlorite_available_chlorine_iodometric_v1",
+        "kind": "calcium_hypochlorite_available_chlorine",
+        "chemical_label": chemical_name,
+        "method_name": str(getattr(method, "method", "Available chlorine iodometric assay")),
+        "eyebrow": f"Calcium Hypochlorite · {len(CALCIUM_HYPOCHLORITE_AVAILABLE_CHLORINE_STEPS)} sequential steps · Iodometric assay",
+        "title": f"{chemical_name} — Available Chlorine as Cl₂",
+        "description": (
+            "Use the approved dilute-acetic-acid dose from the locally validated bench SOP. "
+            "The supplied procedure omits that volume, so the application does not invent one. "
+            "At 5.0 g / 250 mL / 25 mL and 0.1000 N titrant, 65.00% available chlorine "
+            "corresponds to a cumulative titre of about 91.68 mL; record all 50 mL burette fills."
+        ),
+        "safeguards": (
+            "Calcium hypochlorite is a strong oxidizer. Use required PPE and a functioning fume hood.",
+            "Never add acid to dry calcium hypochlorite or to the full sample stock; acidify only the KI-containing diluted aliquot.",
+            "Use only the acid volume established by the approved local method. Stop and follow the laboratory emergency procedure if chlorine is suspected.",
+        ),
+        "step_count": len(CALCIUM_HYPOCHLORITE_AVAILABLE_CHLORINE_STEPS),
+        "final_step": len(CALCIUM_HYPOCHLORITE_AVAILABLE_CHLORINE_STEPS),
+        "steps": CALCIUM_HYPOCHLORITE_AVAILABLE_CHLORINE_STEPS,
+        "step_fields": {
+            1: "standardization",
+            2: "sample_mass_g",
+            3: "dilution_volume_ml",
+            4: "aliquot_volume_ml",
+            6: "acid_volume_ml",
+            7: "V",
+        },
+        "step_field_groups": step_field_groups,
+        "step_ranges": step_ranges,
+        "step_wait_seconds": {},
+        "titre_steps": {"V": 7},
+        "standardization_normality_fields": ("N",),
+    }
+
 
 def is_lime_available_parameter(parameter) -> bool:
     name = str(getattr(parameter, "parameter_name", "") or "").casefold()
@@ -828,6 +928,18 @@ def build_assay_procedure_for_parameter(
         for d in (definitions or [])
         if isinstance(d, dict) and str(d.get("name") or "").strip()
     }
+
+    hypochlorite_proc = calcium_hypochlorite_procedure_for_parameter(
+        chemical=chemical,
+        parameter=parameter,
+        method=resolved_method,
+    )
+    if hypochlorite_proc is not None:
+        hypochlorite_proc["step_ranges"] = {
+            name: _merge_step_range(config, def_map.get(name))
+            for name, config in hypochlorite_proc.get("step_ranges", {}).items()
+        }
+        return hypochlorite_proc
 
     lime_proc = lime_procedure_for_parameter(
         chemical=chemical,

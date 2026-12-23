@@ -3015,6 +3015,25 @@ class FormulaDrivenChemicalAnalysisForm(forms.Form):
             residue_mass, sample_mass = cleaned.get("m1"), cleaned.get("m2")
             if residue_mass is not None and sample_mass is not None and residue_mass > sample_mass:
                 self.add_error("m1", "The ignited insoluble residue cannot exceed the original sample mass.")
+        elif "calcium_hypochlorite_available_chlorine" in method_tags:
+            sample_mass = cleaned.get("sample_mass_g")
+            dilution_volume = cleaned.get("dilution_volume_ml")
+            aliquot_volume = cleaned.get("aliquot_volume_ml")
+            titre = cleaned.get("V")
+            normality = cleaned.get("N")
+            acid_volume = cleaned.get("acid_volume_ml")
+            if sample_mass is not None and sample_mass <= 0:
+                self.add_error("sample_mass_g", "Sample mass must be greater than zero.")
+            if dilution_volume is not None and dilution_volume <= 0:
+                self.add_error("dilution_volume_ml", "Dilution volume must be greater than zero.")
+            if aliquot_volume is not None and dilution_volume is not None and aliquot_volume > dilution_volume:
+                self.add_error("aliquot_volume_ml", "The aliquot cannot exceed the prepared dilution volume.")
+            if normality is not None and normality <= 0:
+                self.add_error("N", "Standardized sodium thiosulphate normality must be greater than zero.")
+            if acid_volume is not None and acid_volume <= 0:
+                self.add_error("acid_volume_ml", "Record the positive acetic-acid volume specified by the approved local procedure.")
+            if titre is not None and titre <= 0:
+                self.add_error("V", "Record a positive cumulative sodium thiosulphate titre.")
         return cleaned
 
     def as_input_dictionary(self):
