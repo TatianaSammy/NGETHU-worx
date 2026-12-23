@@ -2529,7 +2529,11 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
             if parameter is None:
                 raise ValidationError("The selected analysis parameter is not required for this batch.")
             if parameter.pk in completed_ids:
-                raise ValidationError("This analysis parameter is already complete.")
+                # Old tabs and post-standardization links may still point to
+                # the parameter that was just completed. Resolve those stale
+                # links to the next required parameter so the workflow keeps
+                # moving in order instead of stranding the analyst.
+                selected_id = None
         pending = self._ordered_parameters(
             spec for spec in required if spec.pk not in completed_ids
         )
@@ -2652,9 +2656,16 @@ class RecordTestResultTaskView(ChemicalWorkflowTaskView):
                 (spec for spec in required if spec.pk == int(requested_id)),
                 None,
             )
-            if requested_parameter is None or requested_parameter.pk in completed:
-                raise ValidationError("The selected standardization target is not pending for this analysis.")
-            if next_parameter is None or requested_parameter.pk != next_parameter.pk:
+            if requested_parameter is None:
+                raise ValidationError("The selected standardization target is not required for this analysis.")
+            if requested_parameter.pk in completed:
+                # A stale page can submit the parameter that was just
+                # completed. Route its standardization to the current next
+                # parameter instead of forcing the analyst to restart.
+                requested_parameter = next_parameter
+            if requested_parameter is None:
+                raise ValidationError("There are no pending analysis parameters for standardization.")
+            if requested_parameter.pk != next_parameter.pk:
                 next_label = next_parameter.parameter_name if next_parameter else "the pending analysis"
                 raise ValidationError(
                     f"Analysis must follow the required order. Complete {next_label} next."
@@ -4027,7 +4038,12 @@ class CommitteeInspectionFlowTask(flow.View):
 
 class ChemicalAnalysisFlow(flow.Flow):
     process_class = ChemicalAnalysisProcess
-    lock_impl = lock.select_for_update_lock
+    # Viewflow's default SELECT FOR UPDATE lock retries NOWAIT failures inside
+    # the same atomic block. PostgreSQL marks that transaction as failed, so
+    # releasing the savepoint raises a 500 Service Notice when two browser
+    # requests open the same workflow together. A blocking process-row lock
+    # safely serializes those requests instead.
+    lock_impl = lock.SelectForUpdateLock(nowait=False, attempts=1)
 
     start = (
         flow.Start(StartChemicalBatchView.as_view())

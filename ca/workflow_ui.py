@@ -142,6 +142,30 @@ def _resolve_next_analysis_spec(process, task=None):
     return len(completed_ids), (pending[0] if pending else None), None
 
 
+def _analysis_standardization_required(spec) -> bool:
+    """Use the result-entry rule to decide whether standardization is a handoff."""
+    if spec is None:
+        return False
+    # Lazy import avoids a module cycle: chemical_flow imports the ordering
+    # helpers in this module while the workflow classes are being defined.
+    from .chemical_flow import RecordTestResultTaskView
+
+    return RecordTestResultTaskView._parameter_requires_standardization(spec)
+
+
+def _analysis_standardization_recorded(process, spec) -> bool:
+    if process is None or spec is None:
+        return False
+    from .models import ChemicalWorkflowEvent
+
+    return ChemicalWorkflowEvent.objects.filter(
+        process=process,
+        event_type__in=("alumina_input_recorded", "assay_input_recorded"),
+        details__parameter_id=spec.pk,
+        details__field_name="standardization",
+    ).exists()
+
+
 def proceed_label_for_task(
     task_name: str | None,
     stage_key: str | None = None,
@@ -170,8 +194,15 @@ def proceed_label_for_task(
 
     if stage == "analysis" or task_name in {"start_analysis", "record_result", "record_input"}:
         if process is not None and task_name in {"record_result", "record_input"}:
-            completed_count, next_spec, _ = _resolve_next_analysis_spec(process, task=task)
-            if completed_count > 0 and next_spec is not None:
+            _, next_spec, _ = _resolve_next_analysis_spec(process, task=task)
+            if next_spec is not None:
+                if (
+                    _analysis_standardization_required(next_spec)
+                    and not _analysis_standardization_recorded(process, next_spec)
+                ):
+                    parameter_label = _analysis_label_for_spec(next_spec)
+                    parameter_name = parameter_label.removesuffix(" analysis")
+                    return f"Now proceed to {parameter_name} reagent standardization"
                 return f"Now proceed to {_analysis_label_for_spec(next_spec)}"
         if chemical_name:
             return f"Now proceed to {chemical_name} laboratory analysis"

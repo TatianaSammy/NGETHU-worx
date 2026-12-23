@@ -2713,13 +2713,13 @@ class DynamicWorkflowActionButtonAndChromeTests(TestCase):
         )
         self.assertEqual(
             proceed_label_for_task("record_result", process=self.process, task=self.task),
-            "Now proceed to Aluminium Sulphate Dyn laboratory analysis",
+            "Now proceed to Aluminium Oxide (Al₂O₃) analysis",
         )
 
         self.client.force_login(self.analyst)
         res_initial = self.client.get("/ca/tasks/")
         self.assertEqual(res_initial.status_code, 200)
-        self.assertIn("Now proceed to Aluminium Sulphate Dyn laboratory analysis", res_initial.content.decode("utf-8"))
+        self.assertIn("Now proceed to Aluminium Oxide (Al₂O₃) analysis", res_initial.content.decode("utf-8"))
 
         # Complete first parameter -> button transforms dynamically to pH analysis
         BatchTestResult.objects.create(
