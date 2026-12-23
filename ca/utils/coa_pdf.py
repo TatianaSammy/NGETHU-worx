@@ -48,75 +48,38 @@ WHITE = colors.white
 
 
 def _register_fonts() -> tuple[str, str, str, str]:
-    regular = "Helvetica"
-    bold = "Helvetica-Bold"
-    italic = "Helvetica-Oblique"
-    mono = "Courier"
-
     candidates = (
         (
-            "DejaVu",
-            "DejaVuSans.ttf",
-            "DejaVuBold",
-            "DejaVuSans-Bold.ttf",
-            "DejaVuOblique",
-            "DejaVuSans-Oblique.ttf",
-            "DejaVuMono",
-            "DejaVuSansMono.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
         ),
         (
-            "DejaVu",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            "DejaVuBold",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-            "DejaVuOblique",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
-            "DejaVuMono",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+            "/usr/share/fonts/dejavu/DejaVuSerif.ttf",
+            "/usr/share/fonts/dejavu/DejaVuSerif-Bold.ttf",
         ),
     )
 
-    for (
-        regular_name,
-        regular_file,
-        bold_name,
-        bold_file,
-        italic_name,
-        italic_file,
-        mono_name,
-        mono_file,
-    ) in candidates:
+    for regular_file, bold_file in candidates:
+        if not (os.path.isfile(regular_file) and os.path.isfile(bold_file)):
+            continue
+
         try:
-            pdfmetrics.registerFont(
-                TTFont(regular_name, regular_file)
+            regular_name = "DejaVuSerif"
+            bold_name = "DejaVuSerifBold"
+            pdfmetrics.registerFont(TTFont(regular_name, regular_file))
+            pdfmetrics.registerFont(TTFont(bold_name, bold_file))
+            pdfmetrics.registerFontFamily(
+                regular_name,
+                normal=regular_name,
+                bold=bold_name,
+                italic=regular_name,
+                boldItalic=bold_name,
             )
-            pdfmetrics.registerFont(
-                TTFont(bold_name, bold_file)
-            )
-
-            try:
-                pdfmetrics.registerFont(
-                    TTFont(italic_name, italic_file)
-                )
-                italic = italic_name
-            except Exception:
-                pass
-
-            try:
-                pdfmetrics.registerFont(
-                    TTFont(mono_name, mono_file)
-                )
-                mono = mono_name
-            except Exception:
-                pass
-
-            regular = regular_name
-            bold = bold_name
-            break
+            return regular_name, bold_name, regular_name, regular_name
         except Exception:
             continue
 
-    return regular, bold, italic, mono
+    return "Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica"
 
 
 BODY_FONT, BOLD_FONT, ITALIC_FONT, MONO_FONT = _register_fonts()
@@ -332,15 +295,15 @@ def _load_font(
     bold: bool = False,
 ):
     candidates = (
-        "DejaVuSans-Bold.ttf"
+        "DejaVuSerif-Bold.ttf"
         if bold
-        else "DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+        else "DejaVuSerif.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
         if bold
-        else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf"
+        else "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSerif-Bold.ttf"
         if bold
-        else "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+        else "/usr/share/fonts/dejavu/DejaVuSerif.ttf",
     )
 
     for path in candidates:
@@ -642,18 +605,18 @@ def _certificate_brand_background() -> ImageReader:
 
 
 def _certificate_header_background() -> ImageReader:
-    """Create a brighter brand aurora with a seamless luminous field behind the logo."""
+    """Create a luminous white certificate header with restrained brand-color orbits."""
     global _CERTIFICATE_HEADER_BACKGROUND
     if _CERTIFICATE_HEADER_BACKGROUND is None:
-        width, height = 1680, 300
-        base = Image.new("RGBA", (width, height), (5, 17, 39, 255))
-        draw = ImageDraw.Draw(base)
+        width, height = 1800, 360
+        base = Image.new("RGBA", (width, height), (253, 254, 255, 255))
+        base_draw = ImageDraw.Draw(base)
         gradient_stops = (
-            (0.0, (8, 34, 72)),
-            (0.28, (12, 68, 112)),
-            (0.57, (13, 99, 126)),
-            (0.78, (24, 77, 139)),
-            (1.0, (12, 41, 88)),
+            (0.0, (247, 252, 255)),
+            (0.22, (255, 255, 255)),
+            (0.53, (250, 254, 255)),
+            (0.78, (252, 255, 252)),
+            (1.0, (255, 253, 247)),
         )
         for x in range(width):
             progress = x / max(1, width - 1)
@@ -664,138 +627,97 @@ def _certificate_header_background() -> ImageReader:
                     blend = (progress - start) / (end - start)
                     color = tuple(round(a + (b - a) * blend) for a, b in zip(first, second))
                     break
-            draw.line((x, 0, x, height), fill=(*color, 255))
+            base_draw.line((x, 0, x, height), fill=(*color, 255))
 
-        center_x, center_y = round(width * 0.79), round(height * 0.55)
-        glow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        glow_draw = ImageDraw.Draw(glow)
-        glow_draw.ellipse(
-            (center_x - 470, center_y - 260, center_x + 470, center_y + 260),
-            fill=(28, 145, 188, 52),
+        brand = (
+            (50, 150, 75),   # company green
+            (19, 143, 208),  # water cyan
+            (35, 75, 151),   # company blue
+            (242, 169, 0),   # company gold
         )
-        glow_draw.ellipse(
-            (center_x - 300, center_y - 185, center_x + 300, center_y + 185),
-            fill=(48, 95, 183, 42),
-        )
-        base = Image.alpha_composite(base, glow.filter(ImageFilter.GaussianBlur(92)))
-
-        # Build a broad, multi-tone radial field around the company mark. The
-        # large blurred ellipses blend into the brighter header without adding
-        # a box behind the logo; its pale canvas is feathered separately.
-        logo_aurora = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        aurora_draw = ImageDraw.Draw(logo_aurora)
-        aurora_draw.ellipse(
-            (-170, -180, 530, 480),
-            fill=(30, 166, 207, 92),
-        )
-        aurora_draw.ellipse(
-            (0, -16, 360, 316),
-            fill=(32, 137, 223, 112),
-        )
-        aurora_draw.ellipse(
-            (28, 6, 332, 294),
-            fill=(40, 195, 208, 104),
-        )
-        aurora_draw.ellipse(
-            (63, 32, 297, 268),
-            fill=(117, 220, 229, 66),
-        )
-        warm_edge = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        ImageDraw.Draw(warm_edge).ellipse(
-            (68, 75, 285, 304),
-            fill=(239, 179, 53, 35),
-        )
-        logo_aurora = Image.alpha_composite(
-            logo_aurora,
-            warm_edge.filter(ImageFilter.GaussianBlur(47)),
-        )
-        base = Image.alpha_composite(base, logo_aurora.filter(ImageFilter.GaussianBlur(54)))
-
-        # A fine illuminated orbit distinguishes the logo while its feathered
-        # edge keeps the glow flowing into the surrounding color field.
-        logo_orbits = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        orbit_draw = ImageDraw.Draw(logo_orbits)
-        for bounds, color, stroke_width in (
-            ((24, 8, 316, 292), (119, 238, 245, 112), 3),
-            ((43, 25, 297, 275), (112, 178, 255, 78), 2),
-            ((64, 43, 276, 257), (170, 245, 225, 62), 1),
+        aurora = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        aurora_draw = ImageDraw.Draw(aurora)
+        for bounds, color, alpha in (
+            ((-260, -170, 520, 510), brand[1], 42),
+            ((160, -210, 840, 470), brand[0], 24),
+            ((680, -240, 1510, 520), brand[2], 24),
+            ((1260, -170, 2020, 500), brand[3], 28),
+            ((1180, -120, 1930, 470), brand[0], 20),
         ):
-            orbit_draw.ellipse(bounds, outline=color, width=stroke_width)
-        base = Image.alpha_composite(base, logo_orbits.filter(ImageFilter.GaussianBlur(2.8)))
+            aurora_draw.ellipse(bounds, fill=(*color, alpha))
+        base = Image.alpha_composite(base, aurora.filter(ImageFilter.GaussianBlur(96)))
 
-        star_field = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        star_draw = ImageDraw.Draw(star_field)
-        for x, y, radius, alpha, color in (
-            (355, 42, 1.2, 44, (135, 235, 245)),
-            (420, 238, 1.0, 36, (132, 169, 255)),
-            (820, 39, 1.3, 38, (105, 221, 224)),
-            (965, 258, 1.1, 34, (156, 187, 255)),
-            (1250, 43, 1.3, 42, (132, 223, 236)),
-            (1500, 252, 1.1, 36, (124, 174, 255)),
-            (1620, 74, 1.0, 32, (125, 223, 220)),
+        # Feathered oval rings give the header a celestial shimmer while the
+        # almost-white field keeps all certificate text crisp in print.
+        orbit_glow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        orbit_lines = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        glow_draw = ImageDraw.Draw(orbit_glow)
+        line_draw = ImageDraw.Draw(orbit_lines)
+        for bounds, color, width_px in (
+            ((-76, 20, 330, 340), brand[1], 3),
+            ((-38, 38, 362, 322), brand[2], 2),
+            ((62, 57, 455, 295), brand[3], 1),
+            ((1125, -35, 1718, 395), brand[1], 3),
+            ((1175, -8, 1690, 368), brand[0], 2),
+            ((1220, 15, 1650, 345), brand[3], 1),
         ):
-            star_draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=(*color, alpha))
-        base = Image.alpha_composite(base, star_field.filter(ImageFilter.GaussianBlur(0.6)))
+            glow_draw.ellipse(bounds, outline=(*color, 38), width=width_px + 8)
+            line_draw.ellipse(bounds, outline=(*color, 34), width=width_px)
+        base = Image.alpha_composite(base, orbit_glow.filter(ImageFilter.GaussianBlur(11)))
+        base = Image.alpha_composite(base, orbit_lines)
 
-        # A restrained oval spiral carries the halo into the existing ribbons
-        # and makes the transition feel continuous across the certificate top.
-        logo_spiral = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        logo_spiral_draw = ImageDraw.Draw(logo_spiral)
-        spiral_points = []
-        for step in range(321):
-            progress = step / 320
-            angle = progress * math.tau * 1.28 - 0.35
-            radius = 22 + progress * 145
-            spiral_points.append((
-                170 + math.cos(angle) * radius,
-                150 + math.sin(angle) * radius * 0.7,
-            ))
-        for step, (start, end) in enumerate(zip(spiral_points, spiral_points[1:])):
-            progress = step / max(1, len(spiral_points) - 1)
-            color = (77, 215, 224) if progress < 0.55 else (99, 155, 241)
-            logo_spiral_draw.line((start, end), fill=(*color, 28), width=7, joint="curve")
-        base = Image.alpha_composite(base, logo_spiral.filter(ImageFilter.GaussianBlur(12)))
-
-        ribbons = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        ribbon_draw = ImageDraw.Draw(ribbons)
-        palette = ((49, 202, 214), (68, 142, 246), (105, 126, 231), (43, 190, 158))
-
-        def ribbon_color(progress: float) -> tuple[int, int, int]:
-            position = (progress % 1.0) * len(palette)
-            index = int(position)
-            blend = position - index
-            first, second = palette[index], palette[(index + 1) % len(palette)]
-            return tuple(round(a + (b - a) * blend) for a, b in zip(first, second))
-
-        for offset, turns, alpha, line_width in ((0.1, 1.45, 78, 88), (2.25, 1.55, 58, 46), (4.35, 1.35, 48, 17)):
+        # Two gentle oval spirals flow through the colored halos, with enough
+        # transparency to stay behind the information rather than compete.
+        spirals = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        spiral_draw = ImageDraw.Draw(spirals)
+        for center_x, center_y, max_radius, offset, y_scale, alpha, stroke in (
+            (188, 180, 235, 0.15, 0.50, 24, 5),
+            (1460, 180, 470, 2.05, 0.35, 19, 4),
+            (1050, 185, 520, 4.00, 0.28, 14, 3),
+        ):
             points = []
-            steps = 460
-            for step in range(steps + 1):
-                progress = step / steps
-                angle = progress * turns * math.tau + offset
-                radius = 18 + progress * 930
+            segments = 380
+            for step in range(segments + 1):
+                progress = step / segments
+                angle = progress * math.tau * 1.12 + offset
+                radius = 12 + progress * max_radius
                 points.append((
                     center_x + math.cos(angle) * radius,
-                    center_y + math.sin(angle) * radius * 0.48,
+                    center_y + math.sin(angle) * radius * y_scale,
                 ))
             for step, (start, end) in enumerate(zip(points, points[1:])):
-                ribbon_draw.line(
-                    (start, end),
-                    fill=(*ribbon_color(step / steps), alpha),
-                    width=line_width,
-                    joint="curve",
-                )
+                progress = step / segments
+                position = progress * len(brand)
+                index = int(position) % len(brand)
+                blend = position - int(position)
+                next_color = brand[(index + 1) % len(brand)]
+                color = tuple(round(a + (b - a) * blend) for a, b in zip(brand[index], next_color))
+                spiral_draw.line((start, end), fill=(*color, alpha), width=stroke, joint="curve")
+        base = Image.alpha_composite(base, spirals.filter(ImageFilter.GaussianBlur(2.1)))
 
-        ribbons = ribbons.filter(ImageFilter.GaussianBlur(19))
-        base = Image.alpha_composite(base, ribbons)
+        sparkles = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        sparkle_draw = ImageDraw.Draw(sparkles)
+        for index in range(54):
+            x = (index * 137 + 83) % width
+            y = (index * 79 + 41) % height
+            radius = 0.8 if index % 4 else 1.25
+            color = brand[index % len(brand)]
+            alpha = 16 if index % 3 else 24
+            sparkle_draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=(*color, alpha))
+        base = Image.alpha_composite(base, sparkles.filter(ImageFilter.GaussianBlur(0.45)))
 
-        # Soft deep text zones retain contrast over the brighter gradients
-        # without interrupting the continuous color transition.
-        text_scrims = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        scrim_draw = ImageDraw.Draw(text_scrims)
-        scrim_draw.rounded_rectangle((265, 55, 950, 240), radius=52, fill=(3, 13, 31, 102))
-        scrim_draw.rounded_rectangle((1015, 47, 1645, 253), radius=50, fill=(3, 13, 31, 96))
-        base = Image.alpha_composite(base, text_scrims.filter(ImageFilter.GaussianBlur(25)))
+        # A hairline spectrum at the lower edge unifies the company colors.
+        accent = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        accent_draw = ImageDraw.Draw(accent)
+        accent_y = height - 7
+        for x in range(width):
+            progress = x / max(1, width - 1)
+            position = progress * (len(brand) - 1)
+            index = min(int(position), len(brand) - 2)
+            blend = position - index
+            color = tuple(round(a + (b - a) * blend) for a, b in zip(brand[index], brand[index + 1]))
+            accent_draw.line((x, accent_y, x, accent_y + 1), fill=(*color, 112))
+        base = Image.alpha_composite(base, accent)
 
         buffer = BytesIO()
         base.save(buffer, format="PNG", optimize=True)
@@ -1591,11 +1513,11 @@ def _draw_header(
         and pdfmetrics.stringWidth(company["name"], BOLD_FONT, company_name_size) > name_width
     ):
         company_name_size -= 0.2
-    c.setFillColor(WHITE)
+    c.setFillColor(NAVY)
     c.setFont(BOLD_FONT, company_name_size)
     c.drawString(text_x, PAGE_HEIGHT - 42, company["name"])
     if company.get("motto"):
-        c.setFillColor(colors.HexColor("#BDEBFF"))
+        c.setFillColor(CYAN_DARK)
         c.setFont(ITALIC_FONT, 7.0)
         c.drawString(text_x, PAGE_HEIGHT - 57, company["motto"][:60])
 
@@ -1612,19 +1534,19 @@ def _draw_header(
             contact_text = contact_text[:-1]
         if len(contact_text) < len(" · ".join(contact_parts)):
             contact_text = contact_text.rstrip(" ·") + "…"
-        c.setFillColor(colors.HexColor("#E2ECF8"))
+        c.setFillColor(SLATE)
         c.setFont(BOLD_FONT, 5.9)
         c.drawString(text_x, PAGE_HEIGHT - 70, contact_text)
     if company.get("email"):
-        c.setFillColor(colors.HexColor("#D7E9F8"))
+        c.setFillColor(colors.HexColor("#3D6E83"))
         c.setFont(BOLD_FONT, 5.9)
         c.drawString(text_x, PAGE_HEIGHT - 81, company["email"])
 
     right_x = PAGE_WIDTH - margin
-    c.setFillColor(colors.HexColor("#77E6D2"))
+    c.setFillColor(colors.HexColor("#17613B"))
     c.setFont(BOLD_FONT, 6.8)
     c.drawRightString(right_x, PAGE_HEIGHT - 31, "QUALITY ASSURANCE  DEPARTMENT")
-    c.setFillColor(WHITE)
+    c.setFillColor(NAVY)
     c.setFont(BOLD_FONT, 14.0)
     c.drawRightString(right_x, PAGE_HEIGHT - 49, "CERTIFICATE OF ANALYSIS")
     certificate_subtitle = str(getattr(coa, "title", "") or "").strip()
@@ -1640,7 +1562,7 @@ def _draw_header(
             right_x - PAGE_WIDTH * 0.54,
             font_size=6.2,
             leading=7.2,
-            color=colors.HexColor("#D7E9F8"),
+            color=SLATE,
             alignment=TA_RIGHT,
         )
 
@@ -1659,7 +1581,7 @@ def _draw_header(
     pill_y = PAGE_HEIGHT - 78
     c.saveState()
     try:
-        c.setFillAlpha(0.52)
+        c.setFillAlpha(0.90)
     except Exception:
         pass
     c.setFillColor(GREEN_BG if approved else RED_BG if nonconforming else LIGHT_BLUE)
@@ -1671,11 +1593,16 @@ def _draw_header(
     c.setFont(BOLD_FONT, 6.2)
     c.drawCentredString(pill_x + pill_w / 2, pill_y + 5.4, status_pill_text)
 
-    c.setStrokeColor(GREEN)
+    brand_line = (GREEN, CYAN, BLUE, GOLD)
+    segment_width = (right_x - margin) / len(brand_line)
     c.setLineWidth(1.5)
-    c.line(margin, header_bottom, right_x, header_bottom)
-    c.setStrokeColor(CYAN)
-    c.setLineWidth(0.6)
+    for index, color in enumerate(brand_line):
+        c.setStrokeColor(color)
+        start_x = margin + segment_width * index
+        end_x = right_x if index == len(brand_line) - 1 else start_x + segment_width
+        c.line(start_x, header_bottom, end_x, header_bottom)
+    c.setStrokeColor(CYAN_GLOW)
+    c.setLineWidth(0.45)
     c.line(margin, header_bottom - 2.2, margin + 98, header_bottom - 2.2)
 
     return header_bottom - 3
